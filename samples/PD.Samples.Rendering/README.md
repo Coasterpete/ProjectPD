@@ -24,6 +24,8 @@ dotnet build samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj -c Release
 
 Capture the two Phase C variants and the exported SVG with `--capture-assets <directory>`. Capture uses the same CPU frame, at 100% display scale for the full sheet and 150% for the zoom view. Run `--benchmark-assets <report-path>` in Release to write the local workload measurements. [Asset fixtures and limits](../../docs/PhaseCAssets.md)
 
+Use `--benchmark-rendering <report-path>` for Phase D offscreen timings and replay resource counts. The fixture set includes a high-zoom rational quartic, dense primitives, mathematical paths and graphs, repeated mixed-script labels, raster crops, transformed SVG icons, and a zoom and pan cycle on two independent surfaces. Use `--benchmark-rendering-native <report-path>` on an interactive desktop for live GDI transfer, synchronous paint, and idle monitoring. Run one benchmark process at a time. The native mode opens a diagnostic window and closes it after the idle measurement. [Measurement procedure and baselines](../../docs/PhaseDRendering.md)
+
 Drag a window edge and check the final size in the title. Minimize and restore, or cover and expose the sample, then close it to release the surface and stop the dispatcher.
 
 For offscreen verification use `--offscreen`. This mode checks dimensions and selected pixels for both original variants and all laboratory views at 100%, 125%, 150%, and 200% scale. The mathematics views also check for visible curve ink.

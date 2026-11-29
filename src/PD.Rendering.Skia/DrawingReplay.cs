@@ -10,16 +10,17 @@ internal static class DrawingReplay
     internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale)
     {
         using var gradients = new GradientShaders();
-        Run(canvas, commands, view, scale, gradients);
+        using var paths = new PathReplayCache();
+        using var assets = new AssetReplay(gradients, paths);
+        Run(canvas, commands, view, scale, gradients, paths, assets);
     }
 
     internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale,
-        GradientShaders gradients, AssetReplay.TypefaceCache? typefaces = null)
+        GradientShaders gradients, PathReplayCache paths, AssetReplay assets)
     {
         DeviceTransform transform = DeviceTransform.From(Affine2D.CreateScale(scale, scale)).Prepend(view);
         var stack = new Stack<(DeviceTransform Transform, int SaveCount)>();
         using var paint = new SKPaint { IsAntialias = true };
-        AssetReplay? assets = null;
         int root = canvas.Save();
         try
         {
@@ -33,36 +34,35 @@ internal static class DrawingReplay
                         break;
                     case ClipRectangle or ClipPath:
                         stack.Push((transform, canvas.Save()));
-                        ReplayShape(canvas, command, transform, paint, gradients);
+                        ReplayShape(canvas, command, transform, paint, gradients, paths);
                         break;
                     case Restore:
                         (transform, int saveCount) = stack.Pop();
                         canvas.RestoreToCount(saveCount);
                         break;
                     case TextDraw text:
-                        (assets ??= new(gradients, typefaces)).Text(canvas, text, transform);
+                        assets.Text(canvas, text, transform);
                         break;
                     case ImageDraw image:
-                        (assets ??= new(gradients, typefaces)).Image(canvas, image, transform);
+                        assets.Image(canvas, image, transform);
                         break;
                     case VectorDraw vector:
-                        (assets ??= new(gradients, typefaces)).Vector(canvas, vector, transform);
+                        assets.Vector(canvas, vector, transform);
                         break;
                     case Draw:
-                        ReplayShape(canvas, command, transform, paint, gradients);
+                        ReplayShape(canvas, command, transform, paint, gradients, paths);
                         break;
                 }
             }
         }
         finally
         {
-            try { canvas.RestoreToCount(root); }
-            finally { assets?.Dispose(); }
+            canvas.RestoreToCount(root);
         }
     }
 
     internal static void ReplayShape(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, SKPaint paint,
-        GradientShaders gradients, VectorPaint? vector = null)
+        GradientShaders gradients, PathReplayCache paths, VectorPaint? vector = null)
     {
         if (transform.IsSingular || IsEmpty(command))
         {
@@ -80,23 +80,23 @@ internal static class DrawingReplay
         if (Math.Abs(anchor.X) >= 65_536 || Math.Abs(anchor.Y) >= 65_536 ||
             (anchor != default && (transform.X.Abs() > 1_048_576d || transform.Y.Abs() > 1_048_576d)))
         {
-            Submit(canvas, command, transform, anchor, paint, gradients, vector);
+            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector);
             return;
         }
 
         try
         {
-            Submit(canvas, command, transform, default, paint, gradients, vector);
+            Submit(canvas, command, transform, default, paint, gradients, paths, vector);
         }
         catch (DrawingConversionException) when (anchor != default)
         {
             // All conversion checks precede any change to canvas state.
-            Submit(canvas, command, transform, anchor, paint, gradients, vector);
+            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector);
         }
     }
 
     private static void Submit(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, Point2D origin,
-        SKPaint paint, GradientShaders gradients, VectorPaint? vector)
+        SKPaint paint, GradientShaders gradients, PathReplayCache paths, VectorPaint? vector)
     {
         var conversion = new DrawingConversion(transform, origin, command.GetType().Name);
         if (command is Draw draw)
@@ -111,14 +111,14 @@ internal static class DrawingReplay
             {
                 // Shader coordinates share the shape's origin, with independent
                 // precision checks so paint data cannot affect path topology.
-                var gradientConversion = new DrawingConversion(transform, origin, draw.Brush.GetType().Name);
-                using SKShader shader = vector is null ? gradients.Create(draw.Brush, gradientConversion) :
-                    AssetReplay.VectorShader(draw.Brush, vector, transform, gradientConversion, gradients);
+                using BorrowedResource<SKShader> shader = vector is null
+                    ? gradients.Get(draw.Brush, conversion, brushDiagnostic: true)
+                    : AssetReplay.VectorShader(draw.Brush, vector, conversion, gradients);
                 paint.Color = SKColors.White.WithAlpha(AssetReplay.Alpha(vector?.Opacity ?? 1));
-                paint.Shader = shader;
+                paint.Shader = shader.Value;
                 try
                 {
-                    SubmitGeometry(canvas, command, conversion, paint);
+                    SubmitGeometry(canvas, command, conversion, paint, paths);
                 }
                 finally
                 {
@@ -128,10 +128,11 @@ internal static class DrawingReplay
             }
         }
 
-        SubmitGeometry(canvas, command, conversion, paint);
+        SubmitGeometry(canvas, command, conversion, paint, paths);
     }
 
-    private static void SubmitGeometry(SKCanvas canvas, DrawingCommand command, DrawingConversion conversion, SKPaint paint)
+    private static void SubmitGeometry(SKCanvas canvas, DrawingCommand command, DrawingConversion conversion, SKPaint paint,
+        PathReplayCache paths)
     {
         switch (command)
         {
@@ -170,10 +171,10 @@ internal static class DrawingReplay
                 DrawLine(canvas, conversion, start, end, paint, line.Style!);
                 break;
             case PathDraw drawPath:
-                using (SKPath path = BuildPath(drawPath.Shape, conversion, filling: drawPath.Style is null))
+                using (var path = paths.Get(drawPath.Shape, conversion, filling: drawPath.Style is null))
                 {
                     SetMatrix(canvas, conversion, paint, drawPath.Style);
-                    canvas.DrawPath(path, paint);
+                    canvas.DrawPath(path.Value, paint);
                 }
                 break;
             case ClipRectangle clip:
@@ -182,10 +183,10 @@ internal static class DrawingReplay
                 canvas.ClipRect(rectangle, SKClipOperation.Intersect, antialias: true);
                 break;
             case ClipPath clip:
-                using (SKPath path = BuildPath(clip.Shape, conversion, filling: true))
+                using (var path = paths.Get(clip.Shape, conversion, filling: true))
                 {
                     canvas.SetMatrix(conversion.Matrix);
-                    canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
+                    canvas.ClipPath(path.Value, SKClipOperation.Intersect, antialias: true);
                 }
                 break;
         }

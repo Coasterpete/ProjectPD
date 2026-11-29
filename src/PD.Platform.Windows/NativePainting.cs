@@ -21,6 +21,15 @@ internal static partial class NativeMethods
     internal static partial int EndPaint(nint hwnd, in PaintStruct paint);
 
     [LibraryImport("user32.dll")]
+    internal static partial int UpdateWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    internal static partial nint GetDC(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    internal static partial int ReleaseDC(nint hwnd, nint dc);
+
+    [LibraryImport("user32.dll")]
     internal static partial nuint SetTimer(nint hwnd, nuint id, uint milliseconds, nint callback);
 
     [LibraryImport("user32.dll")]

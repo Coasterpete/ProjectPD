@@ -76,6 +76,8 @@ The scene copies commands and preserves their order. Coordinates, bounds, stroke
 
 Drawing validates finite nonnegative logical extents, finite positive scale representable by the raster adapter, and exact agreement between the viewport and surface in pixels. Each draw clears in pixel space and rasterizes logical vector commands at the current scale.
 
+Each CPU surface owns bounded caches for certified paths, gradient shaders, text blobs, typefaces, and decoded image realizations. Native replay resources use the surface's thread affinity and are disposed on replacement or detach. Path and text reuse requires the exact device-space inputs used for numerical acceptance. Windows presentation continues to borrow a completed frame synchronously. [Cache ownership, limits, and measurements](PhaseDRendering.md)
+
 ## Native deployment and redistribution
 
 The Skia adapter pins both stable packages to `[4.158.0]`. NuGet also resolves the managed package’s matching macOS native assets transitively. Windows RID output selects the matching Windows binary. The published archive contains a neutral .NET 10 managed DLL and Win32 x64, x86, and ARM64 DLLs.

@@ -24,6 +24,12 @@ if (args is ["--benchmark-assets", string report])
     return;
 }
 
+if (args is ["--benchmark-rendering" or "--benchmark-rendering-native", string renderingReport])
+{
+    RenderingBenchmarks.Run(renderer, renderingReport, native: args[0] == "--benchmark-rendering-native");
+    return;
+}
+
 bool assetView = args is ["--assets"] or ["--assets-zoom"];
 string mode = args switch
 {
@@ -38,7 +44,7 @@ string mode = args switch
     ["--assets-zoom"] => "Asset Zoom",
     ["--diagnostic"] => "Original Diagnostic",
     ["--diagnostic-alternate"] => "Alternate Diagnostic",
-    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --assets, --assets-zoom, --capture-assets, --benchmark-assets, --diagnostic, --diagnostic-alternate, or --offscreen.")
+    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --assets, --assets-zoom, --capture-assets, --benchmark-assets, --benchmark-rendering, --benchmark-rendering-native, --diagnostic, --diagnostic-alternate, or --offscreen.")
 };
 PortableFrame initialFrame = args switch
 {

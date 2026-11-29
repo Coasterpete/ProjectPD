@@ -166,7 +166,7 @@ count. Unresolved joins or topology, unresolved rational denominators, and
 out-of-budget conversions report a conversion failure. Self-intersections and
 cusps that require a proof stronger than the available checks may fail.
 Stroke outline and antialiasing measurements remain coverage observations.
-No derived-path cache is used.
+Phase B measurements ran without a derived-path cache. Phase D retains certified native paths on each surface using the immutable path identity, exact composed device transform, rebase origin, and fill or stroke topology mode. [Phase D numerical policy and verification](PhaseDRendering.md#conversion-and-resource-ownership)
 
 ### Verification
 

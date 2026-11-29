@@ -80,6 +80,7 @@ internal readonly record struct SpanBounds(double Left, double Top, double Right
 
 internal sealed class CertifiedSpan
 {
+    private static readonly (Interval Forward, Interval Reverse)[][] ChordRatios = CreateChordRatios();
     private readonly HomogeneousPoint[] _controls;
     private readonly Func<ParameterInterval, CertifiedSpan>? _angularBuilder;
 
@@ -159,23 +160,38 @@ internal sealed class CertifiedSpan
     {
         SpanPoint start = Start;
         SpanPoint end = End;
-        int elevatedDegree = Degree + 1;
+        var ratios = ChordRatios[Degree];
         double upper = 0;
         double denominator = double.PositiveInfinity;
         for (int i = 0; i <= Degree; i++)
         {
             denominator = Math.Min(denominator, _controls[i].Weight.Low);
         }
-        for (int i = 1; i < elevatedDegree; i++)
+        for (int i = 1; i <= Degree; i++)
         {
-            Interval t = IntervalInput.Ratio(0, elevatedDegree, i);
-            Interval reverse = (1d.AsInterval() - t).Unit();
+            (Interval t, Interval reverse) = ratios[i - 1];
             SpanPoint l = _controls[i - 1].Numerator - end * _controls[i - 1].Weight;
             SpanPoint r = _controls[i].Numerator - start * _controls[i].Weight;
             SpanPoint delta = l * t + r * reverse;
             upper = Math.Max(upper, (delta.X.AbsoluteMaximum.AsInterval() + delta.Y.AbsoluteMaximum.AsInterval()).High);
         }
         return CurveNumerics.Finite(upper.AsInterval().DividePositive(denominator.AsInterval()).High);
+    }
+
+    private static (Interval, Interval)[][] CreateChordRatios()
+    {
+        var result = new (Interval, Interval)[SplineDefinition.MaximumDegree + 1][];
+        for (int degree = 0; degree < result.Length; degree++)
+        {
+            var ratios = new (Interval, Interval)[degree];
+            for (int i = 1; i <= degree; i++)
+            {
+                Interval ratio = IntervalInput.Ratio(0, degree + 1, i);
+                ratios[i - 1] = (ratio, (Interval.One - ratio).Unit());
+            }
+            result[degree] = ratios;
+        }
+        return result;
     }
 
     internal double NativeConicWeight()
@@ -342,17 +358,31 @@ internal static class CertifiedSpans
         // A Bernstein control is the spline blossom with p-i copies of the
         // left endpoint and i copies of the right endpoint. These are local
         // Boehm interpolations restricted to the active controls of this span.
+        // Each (level, j) uses the same two interval ratios in every blossom.
+        Span<(Interval Left, Interval Right)> ratios = stackalloc (Interval, Interval)[p * (p + 1) / 2];
+        int nextRatio = 0;
+        for (int level = 1; level <= p; level++)
+        {
+            for (int j = p; j >= level; j--)
+            {
+                int index = span - p + j;
+                double low = knots[index];
+                double high = knots[index + p - level + 1];
+                ratios[nextRatio++] = (IntervalInput.Ratio(low, high, domain.Minimum),
+                    IntervalInput.Ratio(low, high, domain.Maximum));
+            }
+        }
         for (int i = 0; i <= p; i++)
         {
             active.CopyTo(scratch);
+            nextRatio = 0;
             for (int level = 1; level <= p; level++)
             {
-                double parameter = level <= p - i ? domain.Minimum : domain.Maximum;
+                bool useLeft = level <= p - i;
                 for (int j = p; j >= level; j--)
                 {
-                    int index = span - p + j;
-                    Interval ratio = IntervalInput.Ratio(knots[index], knots[index + p - level + 1], parameter);
-                    scratch[j] = HomogeneousPoint.Lerp(scratch[j - 1], scratch[j], ratio);
+                    var ratio = ratios[nextRatio++];
+                    scratch[j] = HomogeneousPoint.Lerp(scratch[j - 1], scratch[j], useLeft ? ratio.Left : ratio.Right);
                 }
             }
             controls[i] = scratch[p];

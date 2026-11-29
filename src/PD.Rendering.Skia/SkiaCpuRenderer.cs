@@ -3,6 +3,10 @@ using SkiaSharp;
 
 namespace PD.Rendering.Skia;
 
+internal readonly record struct ReplayStatistics(
+    ResourceCacheStatistics Paths, ResourceCacheStatistics Gradients, ResourceCacheStatistics Images,
+    ResourceCacheStatistics TextBlobs, ResourceCacheStatistics Typefaces, long LayerAllocations, int PeakLayerBytes);
+
 internal sealed class SkiaCpuRenderer : ICpuRenderer
 {
     internal const int MaximumBufferBytes = 128 * 1024 * 1024;
@@ -22,7 +26,8 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
         private readonly int _stride;
         private readonly int _length;
         private readonly GradientShaders _gradients = new();
-        private readonly AssetReplay.TypefaceCache _typefaces = new();
+        private readonly PathReplayCache _paths = new();
+        private readonly AssetReplay _assets;
         private void* _pixels;
         private SKSurface? _surface;
         private bool _hasFrame;
@@ -42,6 +47,7 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             _height = height;
             _stride = stride;
             _length = checked((int)length);
+            _assets = new(_gradients, _paths);
             using SKColorSpace colorSpace = SKColorSpace.CreateSrgb();
             _pixels = NativeMemory.Alloc((nuint)_length);
             try
@@ -83,8 +89,15 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
 
             SKCanvas canvas = surface.Canvas;
             canvas.Clear(DrawingReplay.ToColor(frame.ClearColor));
-            DrawingReplay.Run(canvas, frame.Commands, frame.SceneToViewport, viewport.ScaleFactor, _gradients, _typefaces);
+            DrawingReplay.Run(canvas, frame.Commands, frame.SceneToViewport, viewport.ScaleFactor, _gradients, _paths, _assets);
             _hasFrame = true;
+        }
+
+        internal ReplayStatistics GetReplayStatistics()
+        {
+            VerifyAccess();
+            return new(_paths.Statistics, _gradients.Statistics, _assets.Images,
+                _assets.TextBlobs, _assets.Typefaces, _assets.LayerAllocations, _assets.PeakLayerBytes);
         }
 
         public ReadOnlySpan<byte> GetPixels()
@@ -109,8 +122,12 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             _surface = null;
             try
             {
-                try { _typefaces.Dispose(); }
-                finally { _gradients.Dispose(); }
+                try { _assets.Dispose(); }
+                finally
+                {
+                    try { _paths.Dispose(); }
+                    finally { _gradients.Dispose(); }
+                }
             }
             finally
             {

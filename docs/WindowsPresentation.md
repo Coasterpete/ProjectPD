@@ -64,3 +64,5 @@ Each table cell reports p50 / p95 / p99 in milliseconds from 200 operations afte
 | 3840 × 2160 | 33,177,600 | 0.0032 / 0.0051 / 0.0073 | 1.1820 / 1.5267 / 1.6671 | 1.2291 / 2.6462 / 2.8443 | 2.5358 / 3.2364 / 3.7199 |
 
 The 4K surface rasterized all 2160 rows. The desktop constrained the GDI clip bounds to 3840 × 1409, so its presentation measurement covers clipped output. A 120-step resize sequence cycling through all three sizes took 2.9791 / 7.9920 / 8.6308 ms per resize and paint. It created 120 replacement surfaces, peaked at 41,472,000 live backing bytes, returned to 3,686,400 bytes at 1280 × 720, and released all tracked backing bytes on detach. The unchanged window submitted zero new frames during a 2.015-second dispatcher idle interval. These timings describe the reduced CPU diagnostic fixture on this desktop.
+
+Phase D repeats the live client transfer and synchronous paint measurements on x64 and x86. It also tests cached path reuse across explicit invalidation, resize, and close with the existing native presenter and bounded restore verification. [Phase D native measurements](PhaseDRendering.md#native-presentation-and-idle)

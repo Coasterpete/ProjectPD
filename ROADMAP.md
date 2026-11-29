@@ -82,12 +82,10 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 | --- | --- |
 | A. Complete portable drawing and native frame integration | Present immutable command lists through the portable CPU frame boundary. Add linear and radial gradients, establish independent zoom and pan diagnostics, and verify native painting and byte-identical original diagnostic frames. [Drawing API](docs/DrawingApiProposal.md) · [Reference verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification) |
 | B. Advanced mathematical vector geometry and spline capabilities | Share numerical kernels with QuantumDynamixLib. Add authored curve and graph mathematics, fitting, arc length, geometric queries, bounded Skia conversion, and diagnostic views. [Implementation and public API](docs/QuantumDynamixLibMathematicsReviewProposal.md) |
-| C. Typography, images, and vector assets | Design portable text, raster image drawing, and an editable vector asset model with interchange requirements. |
-| D. Rendering laboratory, optimization, and consolidation | Expand coverage across rendering features, measure representative workloads, and optimize replay and resource reuse against recorded baselines. |
+| C. Typography, images, and vector assets | Provide portable text, raster image drawing, and editable vector assets with bounded SVG interchange. [Implementation and verification](docs/PhaseCAssets.md) |
+| D. Rendering laboratory, optimization, and consolidation | Profile certified conversion and native replay, reuse bounded resources, and measure matched rendering workloads. [Performance and verification](docs/PhaseDRendering.md) |
 
-Phases A through C are implemented. Phase C adds portable typography, raster resources, and editable vector assets with bounded SVG interchange. Phase D awaits owner review. [Fidelity verification](docs/VectorFidelityTestPlan.md)
-
-Phase D candidates include profiling and reducing certified conversion and replay costs, plus bounded resource caches where the Phase C measurements justify them. The recorded QuantumDynamixLib quadrature slowdown is a separate optimization candidate. [Phase C evidence and limits](docs/PhaseCAssets.md)
+M2 Phase D is ready for owner review. The recorded QuantumDynamixLib quadrature slowdown remains a separate SDK optimization item. Review the proposed visual tree, layout, property, and input boundaries before authorizing the next milestone. [Phase D readiness](docs/PhaseDRendering.md#readiness-for-the-next-milestone)
 
 ## Permanent visual designer and code-generation objectives
 

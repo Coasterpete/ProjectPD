@@ -26,8 +26,19 @@ internal sealed class GradientShaders : IDisposable
 
     private SKRuntimeEffect? _combineRamps;
     private SKRuntimeEffect? _combineStraightRamps;
+    private readonly ReplayResourceCache<Key, SKShader> _shaders = new(128, 1024 * 1024);
+    internal ResourceCacheStatistics Statistics => _shaders.Statistics;
 
-    internal SKShader Create(DrawingBrush brush, DrawingConversion conversion, bool straight = false)
+    internal BorrowedResource<SKShader> Get(DrawingBrush brush, DrawingConversion conversion, bool straight = false,
+        bool brushDiagnostic = false)
+    {
+        var key = new Key(new(brush), conversion.Transform, conversion.Origin, conversion.Matrix, straight);
+        if (_shaders.TryGet(key, out var cached)) { return cached; }
+        SKShader shader = Create(brush, brushDiagnostic ? conversion.ForBrush(brush) : conversion, straight, out int stops);
+        return _shaders.Add(key with { Brush = key.Brush.Weaken() }, shader, 512 + 64L * stops);
+    }
+
+    private SKShader Create(DrawingBrush brush, DrawingConversion conversion, bool straight, out int stopCount)
     {
         (bool radial, SKMatrix geometry, ExactBinary span, IReadOnlyList<GradientStop> stops) = brush switch
         {
@@ -35,6 +46,7 @@ internal sealed class GradientShaders : IDisposable
             RadialGradientBrush circle => Radial(circle, conversion),
             _ => throw conversion.Failure("brush", $"Unsupported brush {brush.GetType().Name}.")
         };
+        stopCount = stops.Count;
         if (!geometry.TryInvert(out _) || !SKMatrix.Concat(conversion.Matrix, geometry).TryInvert(out _))
         {
             throw conversion.Failure("gradient map", "Skia cannot invert the submitted gradient transform.");
@@ -100,9 +112,13 @@ internal sealed class GradientShaders : IDisposable
 
     public void Dispose()
     {
+        _shaders.Dispose();
         _combineStraightRamps?.Dispose();
         _combineRamps?.Dispose();
     }
+
+    private readonly record struct Key(ReplayIdentity<DrawingBrush> Brush, DeviceTransform Transform, Point2D Origin,
+        SKMatrix Matrix, bool Straight);
 
     private static (bool, SKMatrix, ExactBinary, IReadOnlyList<GradientStop>) Linear(
         LinearGradientBrush brush, DrawingConversion conversion)

@@ -23,6 +23,45 @@ public sealed class WindowsRenderingTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public void CachedPathFollowsNativeSurfaceLifetimeAcrossInvalidationResizeAndClose()
+    {
+        OnDesktop(() =>
+        {
+            using var backend = CreateBackend();
+            using var window = NewWindow(backend);
+            var renderer = new RecordingRenderer();
+            var draw = new DrawingContext();
+            var path = new Path2D([new(new(10, 10),
+                [new LinePathSegment2D(new(80, 10)), new LinePathSegment2D(new(10, 80))], isClosed: true)]);
+            draw.FillPath(path, new SolidBrush(new(0, 0, 255)));
+            var frame = new PortableFrame(draw.Finish(), new(255, 255, 255));
+            using var attachment = WindowsRendering.Attach(window, renderer, frame);
+            window.IsVisible = true;
+            nint handle = window.Handle;
+            PaintNow(handle);
+            SkiaCpuRenderer.Surface first = renderer.LastSurface!;
+            for (int i = 0; i < 12; i++)
+            {
+                attachment.Invalidate();
+                PaintNow(handle);
+            }
+            Assert.AreEqual(1L, first.GetReplayStatistics().Paths.Created);
+            Assert.AreEqual(12L, first.GetReplayStatistics().Paths.Hits);
+            Assert.AreNotEqual(0, NativeMethods.SetWindowPos(handle, 0, 0, 0, 420, 290,
+                SwpNoMove | SwpNoZOrder | SwpNoActivate));
+            PaintNow(handle);
+            SkiaCpuRenderer.Surface replacement = renderer.LastSurface!;
+            Assert.AreNotSame(first, replacement);
+            Assert.AreEqual(0, first.GetReplayStatistics().Paths.Live);
+            Assert.AreEqual(1L, replacement.GetReplayStatistics().Paths.Created);
+            int sample = (int)(20 * window.ScaleFactor);
+            Assert.AreEqual(0x00FF0000u, ReadClientPixel(handle, sample, sample));
+            window.Close();
+            Assert.AreEqual(0, replacement.GetReplayStatistics().Paths.Live);
+        });
+    }
+
+    [TestMethod]
     public void PhaseCResourcesPresentThroughNativeWindow()
     {
         OnDesktop(() =>
@@ -664,7 +703,7 @@ public sealed class WindowsRenderingTests
 
     private sealed class RecordingRenderer : ICpuRenderer
     {
-        private readonly ICpuRenderer _renderer = new SkiaCpuRenderer();
+        private readonly SkiaCpuRenderer _renderer = new();
 
         internal int Allocations { get; private set; }
         internal int Releases { get; private set; }
@@ -675,12 +714,14 @@ public sealed class WindowsRenderingTests
         internal Action? BeforeDraw { get; set; }
         internal RenderViewport LastViewport { get; private set; }
         internal PortableFrame? LastFrame { get; private set; }
+        internal SkiaCpuRenderer.Surface? LastSurface { get; private set; }
 
         public ICpuRenderSurface CreateSurface(int pixelWidth, int pixelHeight)
         {
             Allocations++;
             BeforeAllocate?.Invoke();
-            return new RecordingSurface(this, _renderer.CreateSurface(pixelWidth, pixelHeight));
+            LastSurface = _renderer.CreateSurface(pixelWidth, pixelHeight);
+            return new RecordingSurface(this, LastSurface);
         }
 
         private sealed class RecordingSurface(RecordingRenderer owner, ICpuRenderSurface surface) : ICpuRenderSurface

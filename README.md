@@ -44,6 +44,8 @@ ProjectPD will preserve editable mathematical geometry for scalable icons, borde
 
 Phase C adds immutable text layouts, PNG and JPEG assets, and editable vector assets with a documented SVG subset. The rendering sample exercises these resources through the same Skia CPU and GDI path. [Typography and assets](docs/PhaseCAssets.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
 
+Phase D reuses certified native paths and realized assets on each CPU surface. The rendering sample includes repeatable offscreen and native benchmarks for geometry, text, images, SVG, zoom and pan, and GDI presentation. [Performance and verification](docs/PhaseDRendering.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
+
 ## Visual designer and code generation
 
 The planned native cross-platform designer will support drag-and-drop control placement, property editing, live previews, zoom and panning, alignment guides and snapping, and Undo and Redo. Vector tools will support editing shapes, clipping paths, custom icons and controls, Bézier and spline control points, and applicable knots and weights. Automatic raster-to-vector tracing is a future designer objective. Designs will be stored in portable, editable, versioned interface documents. Code generation will produce readable, compilable C# deterministically from those documents.
@@ -104,3 +106,5 @@ The M2.2 suite verifies native Skia loading, offscreen scaling and pixel correct
 The M2.3.1 suite adds contract, numerical conversion, coverage, replay recovery, and diagnostic parity tests to the 169 baseline cases. [M2.3.1 verification](docs/VectorFidelityTestPlan.md#m231-verification)
 
 Phase A adds gradient interpolation, portable frame replacement, replay recovery, and hash checks against the original diagnostic bytes. [M2 Phase A verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification)
+
+Phase D verifies all 289 existing cases and the eight diagnostic frame hashes in the Windows x64 and x86 matrix. Additional cases exercise cache keys, memory limits, replay recovery, invalidation, resizing, and teardown. [M2 Phase D verification](docs/PhaseDRendering.md#verification)

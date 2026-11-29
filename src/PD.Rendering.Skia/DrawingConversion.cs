@@ -12,6 +12,7 @@ internal readonly record struct DeviceTransform(
     // Keep ancestor, view, and DPI composition exact until the native handoff.
     internal DeviceTransform Prepend(Affine2D local)
     {
+        if (local == Affine2D.Identity) { return this; }
         (ExactBinary a, ExactBinary c) = MapVector(local.M11, local.M21);
         (ExactBinary b, ExactBinary d) = MapVector(local.M12, local.M22);
         (ExactBinary x, ExactBinary y) = MapPoint(local.OffsetX, local.OffsetY);
@@ -71,7 +72,19 @@ internal sealed class DrawingConversion
     }
 
     internal SKMatrix Matrix { get; }
+    internal DeviceTransform Transform => _source;
     internal Point2D Origin => _origin;
+    internal DrawingConversion ForBrush(DrawingBrush brush) => new(this, brush.GetType().Name);
+
+    private DrawingConversion(DrawingConversion source, string shape)
+    {
+        _source = source._source;
+        _native = source._native;
+        _origin = source._origin;
+        _shape = shape;
+        Matrix = source.Matrix;
+    }
+
     internal bool PathDefinitionIsExact { get; private set; } = true;
     internal double ErrorBound
     {

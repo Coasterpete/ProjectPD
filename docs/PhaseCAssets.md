@@ -154,6 +154,6 @@ Separate process-scoped Xperf capture of the two diagnostic frame saves reported
 
 Local captures, the exported SVG, the verification logs, and performance evidence are under ignored `artifacts/phase-c`.
 
-## Suggested Phase D scope
+## Phase D follow-up
 
-Profile certified span generation, topology checks, and replay with matched Release x86 and x64 controls. The sample’s certified SVG export and combined replay dominate the measured workload. Establish native heap attribution and quantify cache residency before adding more persistent caches. Retain the existing numerical gates and diagnostic hashes as acceptance criteria. Keep the shared quadrature regression in a separately approved SDK optimization.
+Phase D rebuilt the Phase B and Phase C controls for the x86 replay comparison and measured new representative workloads on the same desktop. The report records adapter-tracked resource costs, cache residency, and the remaining limits on native heap attribution. The shared quadrature regression remains a separate SDK optimization item. [Phase D report](PhaseDRendering.md)

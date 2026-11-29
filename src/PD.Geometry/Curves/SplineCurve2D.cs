@@ -5,6 +5,7 @@ namespace PD.Geometry;
 /// <summary>Authored degree, knots, and optional positive weights for a scalar or planar spline.</summary>
 public sealed class SplineDefinition
 {
+    internal const int MaximumDegree = 16;
     private readonly double[] _knots;
     private readonly double[] _weights;
     private readonly double[] _scaledWeights;
@@ -160,7 +161,7 @@ public sealed class SplineDefinition
 
     private static void ValidateDegree(int degree)
     {
-        if (degree is < 1 or > 16)
+        if (degree is < 1 or > MaximumDegree)
         {
             throw new ArgumentOutOfRangeException(nameof(degree), "Supported spline degrees are 1 through 16.");
         }
