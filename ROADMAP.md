@@ -81,17 +81,18 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 | Phase | Scope |
 | --- | --- |
 | A. Complete portable drawing and native frame integration | Present immutable command lists through the portable CPU frame boundary. Add linear and radial gradients, establish independent zoom and pan diagnostics, and verify native painting and byte-identical original diagnostic frames. [Drawing API](docs/DrawingApiProposal.md) · [Reference verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification) |
-| B. Advanced mathematical vector geometry and spline capabilities | Design and verify advanced curve and spline evaluation, fitting, bounds, and device-space approximation. The earlier proposed M2.4 review of reusable mathematics remains a separate owner decision within planning for this phase. [Mathematics review proposal](docs/QuantumDynamixLibMathematicsReviewProposal.md) |
+| B. Advanced mathematical vector geometry and spline capabilities | Share numerical kernels with QuantumDynamixLib. Add authored curve and graph mathematics, fitting, arc length, geometric queries, bounded Skia conversion, and diagnostic views. [Implementation and public API](docs/QuantumDynamixLibMathematicsReviewProposal.md) |
 | C. Typography, images, and vector assets | Design portable text, raster image drawing, and an editable vector asset model with interchange requirements. |
 | D. Rendering laboratory, optimization, and consolidation | Expand coverage across rendering features, measure representative workloads, and optimize replay and resource reuse against recorded baselines. |
 
-Phase A is implemented and ready for owner review.
+Phases A and B are implemented. Phase B is ready for owner review before any Phase C work begins. [Fidelity verification](docs/VectorFidelityTestPlan.md)
 
 ## Permanent visual designer and code-generation objectives
 
 - Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.
 - Provide zoom and panning, alignment guides and snapping, and Undo and Redo.
 - Support editable vector shapes, clipping paths, icons, and custom controls. Provide Bézier, B-spline, and NURBS control-point editing, including knot and weight editing where appropriate.
+- Build reusable GraphEditor and TimelineEditor controls on scalar functions, region boundaries, parametric geometry, and sided continuity diagnostics.
 - Support SVG import and export, including bounded conversions for geometry outside the SVG path model. Retain authoritative definitions in native interface documents.
 - Add raster-to-vector tracing in a later milestone, with editing and SVG-compatible path export.
 - Store designs and authoritative geometry in portable, editable, versioned interface documents.

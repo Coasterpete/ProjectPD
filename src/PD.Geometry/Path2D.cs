@@ -64,6 +64,15 @@ public sealed class PathContour2D
     {
         Start = start;
         Segments = Path2D.CopyEntries(segments, nameof(segments));
+        Point2D current = start;
+        foreach (PathSegment2D segment in Segments)
+        {
+            if (segment is CurvePathSegment2D advanced && advanced.Start != current)
+            {
+                throw new ArgumentException("An advanced segment must start at the preceding endpoint.", nameof(segments));
+            }
+            current = segment.End;
+        }
         IsClosed = isClosed;
     }
 

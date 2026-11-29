@@ -179,6 +179,11 @@ internal static class DrawingReplay
 
     internal static SKPath BuildPath(Path2D path, DrawingConversion conversion, bool filling)
     {
+        if (path.Contours.Any(contour => contour.Segments.Any(segment => segment is CurvePathSegment2D)))
+        {
+            return AdvancedPathConversion.Build(path, conversion, filling);
+        }
+
         using var builder = new SKPathBuilder
         {
             FillType = path.FillRule == FillRule.EvenOdd ? SKPathFillType.EvenOdd : SKPathFillType.Winding
@@ -262,7 +267,9 @@ internal static class DrawingReplay
         }
     }
 
-    private static bool HasExtent(PathContour2D contour) => PathTopology.Points(contour).Any(point => point != contour.Start);
+    private static bool HasExtent(PathContour2D contour) =>
+        contour.Segments.Any(segment => segment is CurvePathSegment2D) ||
+        PathTopology.Points(contour).Any(point => point != contour.Start);
 
     private static bool IsEmpty(DrawingCommand command) => command switch
     {

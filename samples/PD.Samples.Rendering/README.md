@@ -14,12 +14,15 @@ dotnet build samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj -c Release
 | `--zoom` | 125% view zoom about logical position (64, 64). |
 | `--pan` | Fractional panning by (28.5, 17.25) logical units at identity zoom. |
 | `--zoom-pan` | Both view transforms. Display scale still comes from the window. |
+| `--curves` | Bézier, B-spline, NURBS, Catmull–Rom, exact circular conic references, arcs, and control polygons. The sheet includes repeated knots and a closed periodic curve. |
+| `--curves-zoom` | The same authored curves at 300% zoom and fractional pan, centered near the degree-five NURBS fixture. |
+| `--graphs` | Linear and cubic eased keyframes, a scalar quadratic spline, and two scalar regions separated by a value jump. |
 | `--diagnostic` | Original fixture. The rectangle changes from blue to orange after about two seconds through frame replacement. |
 | `--diagnostic-alternate` | Original alternate fixture immediately. |
 
 Drag a window edge and check the final size in the title. Minimize and restore, or cover and expose the sample, then close it to release the surface and stop the dispatcher.
 
-For offscreen verification use `--offscreen`. This mode checks dimensions and selected pixels for both original variants and all laboratory views at 100%, 125%, 150%, and 200% scale.
+For offscreen verification use `--offscreen`. This mode checks dimensions and selected pixels for both original variants and all laboratory views at 100%, 125%, 150%, and 200% scale. The mathematics views also check for visible curve ink.
 
 ```powershell
 $exe = 'samples/PD.Samples.Rendering/bin/Release/net10.0/win-x64/PD.Samples.Rendering.exe'

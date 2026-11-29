@@ -45,6 +45,7 @@ internal sealed class DrawingConversion
     private readonly string _shape;
     private ExactBinary _positionError;
     private ExactBinary _shapeError;
+    private ExactBinary _approximationError;
 
     internal DrawingConversion(DeviceTransform transform, Point2D origin, string shape)
     {
@@ -70,6 +71,7 @@ internal sealed class DrawingConversion
     }
 
     internal SKMatrix Matrix { get; }
+    internal Point2D Origin => _origin;
     internal bool PathDefinitionIsExact { get; private set; } = true;
     internal double ErrorBound
     {
@@ -82,6 +84,70 @@ internal sealed class DrawingConversion
     }
 
     internal SKPoint Point(Point2D point, string? family = null) => Point(point.X, point.Y, family);
+
+    internal SKPoint BoundedPoint(SpanPoint enclosure, string family, SKPoint? shared = null)
+    {
+        Point2D center = enclosure.Representative;
+        SKPoint native = shared ?? Point((ExactBinary)_origin.X + center.X, (ExactBinary)_origin.Y + center.Y, family);
+        (ExactBinary x, ExactBinary y) = _source.MapPoint((ExactBinary)_origin.X + center.X, (ExactBinary)_origin.Y + center.Y);
+        (ExactBinary nx, ExactBinary ny) = _native.MapPoint(native.X, native.Y);
+        ExactBinary dx = ExactBinary.Max(((ExactBinary)enclosure.MinX - center.X).Abs(), ((ExactBinary)enclosure.MaxX - center.X).Abs());
+        ExactBinary dy = ExactBinary.Max(((ExactBinary)enclosure.MinY - center.Y).Abs(), ((ExactBinary)enclosure.MaxY - center.Y).Abs());
+        ExactBinary bound = (x - nx).Abs() + (y - ny).Abs()
+            + (_source.A.Abs() + _source.C.Abs()) * dx + (_source.B.Abs() + _source.D.Abs()) * dy;
+        _positionError = ExactBinary.Max(_positionError, bound);
+        RequireBudget(family + " enclosed position");
+        return native;
+    }
+
+    // Induced L1 norm of the exact composed device transform. Translation
+    // cancels from approximation differences and is checked in BoundedPoint.
+    internal bool AcceptsAdvancedChord(double localError)
+    {
+        ExactBinary norm = ExactBinary.Max(_source.A.Abs() + _source.C.Abs(), _source.B.Abs() + _source.D.Abs());
+        return !(norm * localError > 0.1875);
+    }
+
+    internal double AdvancedApproximationBound
+    {
+        get
+        {
+            double rounded = _approximationError.ToDouble();
+            return _approximationError > rounded ? Math.BitIncrement(rounded) : rounded;
+        }
+    }
+
+    internal void RecordAdvancedChord(double localError)
+    {
+        ExactBinary norm = ExactBinary.Max(_source.A.Abs() + _source.C.Abs(), _source.B.Abs() + _source.D.Abs());
+        _approximationError = ExactBinary.Max(_approximationError, norm * localError);
+    }
+
+    internal void BoundAdvancedWeight(CertifiedSpan span, float weight, string family)
+    {
+        SpanBounds bounds = span.GetBounds(Affine2D.Identity);
+        ExactBinary dx = (ExactBinary)bounds.Right - bounds.Left;
+        ExactBinary dy = (ExactBinary)bounds.Bottom - bounds.Top;
+        ExactBinary diameter = (_source.A.Abs() + _source.C.Abs()) * dx + (_source.B.Abs() + _source.D.Abs()) * dy;
+        double error = span.ConicWeightError(weight);
+        if (!double.IsFinite(error))
+        {
+            throw Failure(family + " weight", "The rational weight error could not be bounded.");
+        }
+        // The change in the middle control's normalized share is at most
+        // |w-w'| / max(1,w,w'). Lower-bound that divisor by a power of two.
+        int exponent = Math.ILogB(Math.Max(1, weight));
+        _shapeError = ExactBinary.Max(_shapeError, (diameter * error).Scale(-exponent));
+        RequireBudget(family + " enclosed weight");
+    }
+
+    internal (ExactBinary Position, ExactBinary Shape, bool Exact) SaveBounds() =>
+        (_positionError, _shapeError, PathDefinitionIsExact);
+
+    internal void RestoreBounds((ExactBinary Position, ExactBinary Shape, bool Exact) bounds)
+    {
+        (_positionError, _shapeError, PathDefinitionIsExact) = bounds;
+    }
 
     internal (SKMatrix Matrix, ExactBinary Span) LinearGradient(Point2D start, Point2D end)
     {

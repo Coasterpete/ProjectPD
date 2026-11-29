@@ -126,3 +126,125 @@ Release x64 measurements on the same Windows desktop compare warmed replay of th
 | 3840 × 2160 | 1.157–1.179 | 0.963–1.129 | 27,364 | 27,364 |
 
 The original draw has comparable managed allocations. The 4K timing varied during the two passes. The expanded laboratory measured 0.703 ms p50 at 800 × 420 and 1.880–1.892 ms p50 at 1600 × 840, with about 113 KB of managed allocations per draw. It exercises more commands and gradient shader realization.
+
+## M2 Phase B advanced path conversion
+
+The source family, controls, knots and angular definitions remain attached to
+the drawing command. The Skia CPU adapter derives homogeneous Bézier spans at
+knot boundaries. Catmull–Rom interpolation yields cubic spans. Circles and
+ellipses yield native conic candidates over angular spans of at most one eighth
+of a turn. Each conic has a monotone reparameterization of its angular span.
+
+For high-order or unsupported native spans, the adapter evaluates the
+Bernstein coefficients of `N - WQ`, where `N/W` is the source and `Q` is the
+endpoint chord. An upper bound on the coefficient norm divided by the minimum
+positive weight bounds the same-parameter separation over the entire span.
+The induced L1 norm of the exact composed linear transform maps this
+conservative bound to physical pixels. Chord error can spend at most
+**0.1875 px**. Derived control enclosures, rebase origin, affine narrowing and
+native weight or position rounding share a **0.0625 px** numerical allowance.
+The total handoff bound is **0.25 px**. Translation cancels in the span error
+calculation and still contributes to the numerical handoff check.
+
+An advanced path with any changed local geometry uses a separate topology
+proof. A strictly increasing projected control sequence gives a strictly
+monotone piece even for positive rational weights. Within an adjacent pair,
+both source and submitted pieces must increase along a common direction.
+Every corresponding interpolation of their positions increases along that
+direction as well. Nonadjacent pieces and different contours require
+separating projections for the convex hulls containing each source and
+submitted piece. Each intermediate piece stays in its joint hull. This proves
+injectivity and separation through the deformation, including closing edges.
+Geometrically closed curves share the submitted seam vertex. The contour flag
+still controls the native close verb and the stroke's cap and join behavior.
+The source and native affine maps must have the same orientation. A path whose
+pieces are provably exact in local space can retain its existing contacts.
+
+Limits are 24 subdivision levels, 16,384 submitted segments and 262,144
+topology-pair checks per conversion attempt, plus a bounded subdivision work
+count. Unresolved joins or topology, unresolved rational denominators, and
+out-of-budget conversions report a conversion failure. Self-intersections and
+cusps that require a proof stronger than the available checks may fail.
+Stroke outline and antialiasing measurements remain coverage observations.
+No derived-path cache is used.
+
+### Verification
+
+Both original Phase A fixture variants retained all eight SHA-256 frame hashes
+across the test matrix. The suite covers exact analytical identities,
+independent decimal reference evaluation of a rational quartic, bounds under
+shear and fractional translation, high-zoom rebasing from coordinates near
+2^40, sided repeated knots, exact circle curvature and numerical lengths,
+scalar joins and fitting, closest-point queries, nested fill topology,
+ambiguous contacts, and renderer recovery.
+
+The shared geometry was also evaluated side by side against the pre-extraction
+SDK on a weighted nonuniform cubic. The maximum position and first through
+third derivative deltas were 9.16×10⁻¹⁶, 4.44×10⁻¹⁵, 2.66×10⁻¹⁴ and
+3.41×10⁻¹³, respectively. The estimated total length delta was 8.88×10⁻¹⁶.
+The half-length inverse parameter delta was 2.22×10⁻¹⁶. All built-in easing
+values and first through third jets agreed exactly over the comparison grid.
+These comparisons are observations against the original library.
+
+| Windows configuration | Passed | Failed | Skipped | Native Skia machine |
+| --- | ---: | ---: | ---: | --- |
+| Debug x64 | 256 | 0 | 0 | `0x8664` |
+| Debug x86 | 256 | 0 | 0 | `0x014C` |
+| Release x64 | 256 | 0 | 0 | `0x8664` |
+| Release x86 | 256 | 0 | 0 | `0x014C` |
+
+The .NET SDK 11.0.100 restored the solution and built Debug and Release with
+zero warnings and errors. MSTest discovered the original 231 cases and 25
+new cases. The two standalone samples exercised resize, minimize, restore and
+clean shutdown at 96 DPI. The rendering sample also exercised timed fixture
+replacement, exposure, portable offscreen rendering, and the three
+mathematics modes. No full SDK engineering DLL was required in the Windows
+sample output. Genuine mixed-DPI transitions, ARM64, and non-Windows execution
+remain unverified.
+
+For the measured rational quartic at high zoom, the certified handoff bounds
+were **0.185477 px mathematical** and **0.000017261 px numerical**, rounded
+upward. An independent 2,049-point decimal reference found a maximum
+point-to-submitted-polyline residual of **0.071677 px**. That last value is a
+sampled centerline observation. Pixel probes and the eight original hashes
+are separate raster observations.
+
+### ProjectPD performance
+
+Measured on an Intel Core i7-14700KF with Windows 11 Pro build 26300, .NET
+10.0.15, and SkiaSharp 4.158.0 CPU. Release x64 and x86 were pinned to one
+logical processor with tiered compilation disabled. The harness warmed up to
+300 calls and collected five batches. Times are the median of the batch
+means. Allocations use current-thread managed bytes. The benchmark excludes
+native allocations and GDI presentation.
+
+The math fixture was a five-control quartic with points (0,0), (1,2), (2,1),
+(3,-1), (4,0) and weights 1, 2, 1, 0.5, 1. The basis test used a cached
+delegate bound to the internal basis method. The scalar graph was a two-part
+quintic transition. Rendering reused the same immutable command and an
+800 × 420 BGRA8 backing surface at 100% display scale. The normal view used a
+30× transform, and the high-zoom view used linear coefficients
+(120, 14.25, 7.5, 132) plus fractional translation (100.25, 200.375). The
+resulting polylines had 44 and 93 vertices respectively.
+
+| Workload | x64 µs/op | x64 managed B/op | x86 µs/op | x86 managed B/op |
+| --- | ---: | ---: | ---: | ---: |
+| Spline definition and curve construction | 0.182 | 904 | 0.149 | 644 |
+| Local basis through third order | 0.409 | 0 | 0.383 | 0 |
+| Position evaluation | 0.095 | 0 | 0.125 | 0 |
+| Position and derivatives through third order | 0.218 | 0 | 0.298 | 0 |
+| Arc-length map construction | 26.218 | 1,240 | 37.269 | 952 |
+| Distance-to-parameter inversion | 42.695 | 1,623 | 61.044 | 1,292 |
+| Scalar graph evaluation | 0.085 | 0 | 0.137 | 0 |
+| Normal adaptive conversion | 3,643.940 | 403,397 | 3,047.185 | 261,102 |
+| High-zoom adaptive conversion | 8,228.172 | 990,836 | 6,453.515 | 637,876 |
+| Original diagnostic replay | 122.486 | 28,442 | 125.836 | 17,564 |
+| Repeated unchanged spline replay | 3,691.406 | 404,242 | 2,937.090 | 261,620 |
+| Repeated high-zoom spline replay | 8,433.939 | 992,073 | 6,604.938 | 638,638 |
+
+The math timing batches used 1,000 to 80,000 calls, conversion used 400, and
+replay used 300. On x64 the high-zoom conversion ranged from 8.219 to 8.241 ms
+per call. Repeated high-zoom replay ranged from 8.378 to 8.667 ms. The majority
+of this fixture's replay time is in certified conversion. The original
+diagnostic replay figure uses its smaller 800 × 420 backing surface and
+describes a different workload from the Phase A resolution series.

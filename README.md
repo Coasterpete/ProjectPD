@@ -50,9 +50,24 @@ Generated source will live in separate files so regeneration preserves handwritt
 
 ## Build and test
 
-Install the .NET 10 SDK and run these commands from the repository root.
+Install the .NET 10 SDK and make the owner-built
+`QuantumDynamix.Mathematics` package available from a local NuGet source.
+`PD.Geometry` pins `[0.1.0-phaseb.1]`. From the QuantumDynamixLib checkout,
+pack the approved Phase B source into an ignored feed directory.
 
 ```powershell
+$package = 'artifacts/phase-b/feed/QuantumDynamix.Mathematics.0.1.0-phaseb.1.nupkg'
+if (!(Test-Path -LiteralPath $package)) {
+    dotnet pack QuantumDynamix.Mathematics/QuantumDynamix.Mathematics.csproj -c Release -o artifacts/phase-b/feed
+}
+```
+
+From the ProjectPD checkout, set the feed to your local directory and restore.
+The original checkout layout is shown below. The same setting is used by the
+architecture-specific builds further down the page. [Shared mathematics and package provenance](docs/QuantumDynamixLibMathematicsReviewProposal.md)
+
+```powershell
+$env:RestoreAdditionalProjectSources = (Resolve-Path '../QuantumDynamixLib/artifacts/phase-b/feed').Path
 dotnet restore ProjectPD.slnx
 dotnet build ProjectPD.slnx -c Debug --no-restore
 dotnet build ProjectPD.slnx -c Release --no-restore

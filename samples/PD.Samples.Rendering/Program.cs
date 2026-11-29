@@ -18,14 +18,20 @@ string mode = args switch
     ["--zoom"] => "Zoom",
     ["--pan"] => "Pan",
     ["--zoom-pan"] => "Zoom + Pan",
+    ["--curves"] => "Advanced Curves",
+    ["--curves-zoom"] => "Advanced Curves Zoom",
+    ["--graphs"] => "Scalar Graphs",
     ["--diagnostic"] => "Original Diagnostic",
     ["--diagnostic-alternate"] => "Alternate Diagnostic",
-    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --diagnostic, --diagnostic-alternate, or --offscreen.")
+    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --diagnostic, --diagnostic-alternate, or --offscreen.")
 };
 PortableFrame initialFrame = args switch
 {
     ["--diagnostic"] => DiagnosticFrame(),
     ["--diagnostic-alternate"] => DiagnosticFrame(alternate: true),
+    ["--curves"] => MathematicsFrame(graphs: false, zoom: 1),
+    ["--curves-zoom"] => MathematicsFrame(graphs: false, zoom: 3),
+    ["--graphs"] => MathematicsFrame(graphs: true, zoom: 1),
     _ => new(RenderingLaboratory.Record(), RenderingLaboratory.Background, LaboratoryView(mode))
 };
 PortableFrame? nextFrame = args is ["--diagnostic"] ? DiagnosticFrame(alternate: true) : null;
@@ -68,6 +74,12 @@ void UpdateTitle()
 static PortableFrame DiagnosticFrame(bool alternate = false) =>
     PrototypeDrawing.FrameFor(PrototypeDiagnosticScene.Create(alternate));
 
+static PortableFrame MathematicsFrame(bool graphs, double zoom) => new(
+    graphs ? MathematicsLaboratory.Graphs() : MathematicsLaboratory.Curves(), RenderingLaboratory.Background,
+    zoom == 1 ? Affine2D.Identity :
+        Affine2D.CreateTranslation(-195, -285).Then(Affine2D.CreateScale(zoom, zoom))
+            .Then(Affine2D.CreateTranslation(395.25, 213.5)));
+
 static Affine2D LaboratoryView(string mode) => RenderingLaboratory.View(
     mode is "Zoom" or "Zoom + Pan" ? 1.25 : 1,
     mode is "Pan" or "Zoom + Pan" ? new(28.5, 17.25) : default);
@@ -79,6 +91,7 @@ static void VerifyOffscreen(ICpuRenderer renderer)
     DrawingCommandList laboratory = RenderingLaboratory.Record();
     PortableFrame[] views = new[] { "Laboratory", "Zoom", "Pan", "Zoom + Pan" }
         .Select(mode => new PortableFrame(laboratory, RenderingLaboratory.Background, LaboratoryView(mode))).ToArray();
+    PortableFrame[] mathematics = [MathematicsFrame(false, 1), MathematicsFrame(false, 3), MathematicsFrame(true, 1)];
     foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
     {
         const int width = 800;
@@ -114,6 +127,24 @@ static void VerifyOffscreen(ICpuRenderer renderer)
             {
                 throw new InvalidOperationException($"The laboratory clear pixel check failed at {scale:P0}.");
             }
+        }
+
+        foreach (PortableFrame frame in mathematics)
+        {
+            surface.Draw(frame, viewport);
+            bool hasCurve = false;
+            ReadOnlySpan<byte> framePixels = surface.GetPixels();
+            ColorRgba32 accent = MathematicsLaboratory.AccentColor;
+            ReadOnlySpan<byte> expectedCurve = [accent.Blue, accent.Green, accent.Red, accent.Alpha];
+            for (int offset = 0; offset < framePixels.Length; offset += 4)
+            {
+                if (framePixels.Slice(offset, 4).SequenceEqual(expectedCurve))
+                {
+                    hasCurve = true;
+                    break;
+                }
+            }
+            if (!hasCurve) { throw new InvalidOperationException("The mathematics view has no visible curve in the accent color."); }
         }
     }
 }

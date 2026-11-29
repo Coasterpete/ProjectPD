@@ -22,11 +22,13 @@ Drawing commands refer to geometry in logical coordinates. A render pass compose
 
 Curve conversion should adapt to an error bound in screen space. A tolerance in physical pixels can guide subdivision in transformed space or be mapped conservatively into the curve's local space. Zoom, fractional DPI, and non-uniform affine transforms can change the required approximation density. Approximate more finely where curvature or magnification warrants it. Cache derived paths or tessellation only for compatible geometry revisions and approximation conditions. Apply antialiasing and selective pixel snapping during drawing so the source geometry retains its coordinates. M2.3 proposes double-precision source geometry and a certified 0.25 physical pixel target at the adapter handoff, with separate verification of raster coverage. [Geometry proposal](GeometryArchitectureProposal.md) · [Fidelity test plan](VectorFidelityTestPlan.md)
 
-## Potential shared mathematics
+## Shared mathematics
 
-A proposed owner-approved M2.4 review would assess vector and matrix mathematics, Bézier, B-spline, and NURBS evaluation, derivatives, curvature, arc length, parameter inversion, and adaptive approximation in QuantumDynamixLib. Examine dimensional assumptions, numerical accuracy, tolerances, and API suitability for two-dimensional GUI geometry. [M2.4 review proposal](QuantumDynamixLibMathematicsReviewProposal.md)
-
-Two candidates are a dedicated `PD.Geometry` library and a neutral mathematics and geometry library independently reusable by ProjectPD and QuantumDynamixLib. Any shared library would have a standalone dependency boundary that excludes coaster-specific physics, heartline reconstruction, train mechanics, wheel contact, and track engineering. Library selection, extraction, implementation reuse, and dependencies require a future decision.
+Phase B put the common numerical kernels in the `QuantumDynamix.Mathematics`
+assembly with no engineering dependencies. `PD.Geometry` owns the public
+geometry and scalar-function APIs. `PD.Rendering.Skia` consumes the resulting
+authored geometry through the existing drawing and presentation boundary.
+[Shared mathematics and curve APIs](QuantumDynamixLibMathematicsReviewProposal.md)
 
 ## Vector assets and interoperability
 
@@ -48,4 +50,4 @@ Editable, versioned interface documents should preserve portable geometry and as
 
 - Keep authoritative geometry independent of the operating system, renderer, and serialized representation. Preserve it in editable documents and generated C#.
 - Let a logical drawing or scene layer reference that geometry. Renderer adapters own derived paths, tessellation, caches, and CPU or GPU resources. Platform adapters own native window lifetime and supply presentation targets through an owner-approved attachment.
-- Review the M2.3 geometry and drawing signatures, numeric representation, tolerances, and geometry library placement before implementation. Shared mathematics, the native interface document format, new renderer selection, spline algorithms, interchange, tracing, and designer tooling require separate milestones. [Geometry proposal](GeometryArchitectureProposal.md) · [Drawing proposal](DrawingApiProposal.md)
+- Use the Phase B geometry and scalar definitions as input to future document and editor design. The native interface document format, interchange and tracing remain separate design decisions. [Geometry proposal](GeometryArchitectureProposal.md) · [Drawing proposal](DrawingApiProposal.md)
