@@ -7,8 +7,10 @@
   <Project Path="src/PD.Platform/PD.Platform.csproj" />
   <Project Path="src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
   <Project Path="src/PD.Rendering/PD.Rendering.csproj" />
+  <Project Path="src/PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
   <Project Path="src/PD.Serialization/PD.Serialization.csproj" />
   <Project Path="src/PD.Themes/PD.Themes.csproj" />
   <Project Path="samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj" />
+  <Project Path="samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj" />
   <Project Path="tests/PD.Tests/PD.Tests.csproj" />
 </Solution>

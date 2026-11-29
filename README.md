@@ -4,7 +4,7 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## Solution structure
 
-`ProjectPD.slnx` includes ten class libraries in `src/`, an MSTest project in `tests/PD.Tests/`, and the windowing sample in `samples/`. All twelve projects target `net10.0` with nullable reference types and implicit usings enabled. `PD.Platform.Windows` references `PD.Platform`. `PD.Tests` references both projects for platform contract and Windows windowing verification. The sample references `PD.Platform.Windows` and uses its transitive `PD.Platform` reference.
+`ProjectPD.slnx` contains eleven class libraries, one MSTest project, and two standalone samples. All fourteen projects target `net10.0` with nullable reference types and implicit usings enabled.
 
 | Project | Planned area |
 | --- | --- |
@@ -15,11 +15,13 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 | `PD.Layout` | Layout |
 | `PD.Platform` | Platform-independent windowing contracts |
 | `PD.Platform.Windows` | Windows platform integration |
-| `PD.Rendering` | Rendering |
+| `PD.Rendering` | Renderer-independent CPU pixel exchange and logical diagnostic scene |
+| `PD.Rendering.Skia` | SkiaSharp CPU rasterization adapter |
 | `PD.Serialization` | Serialization |
 | `PD.Themes` | Themes |
 | `PD.Tests` | MSTest verification |
 | `PD.Samples.Windowing` | Standalone Windows windowing sample |
+| `PD.Samples.Rendering` | Standalone Windows rendering sample and offscreen check |
 
 ## Platform design
 
@@ -32,6 +34,8 @@ The standalone sample opens a resizable native window, displays its scale and ef
 Future input, clipboard, display, DPI, cursor, and system integration APIs will use platform-independent abstractions. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
 
 ## Vector-first rendering
+
+The M2.2 prototype draws ProjectPD scene data offscreen with SkiaSharp CPU and presents opaque window frames with Win32 GDI. Paint is on demand, with live backing dimensions and display scale on each eligible frame. The Skia dependency belongs to the adapter, the GDI bridge belongs to the Windows backend, and application composition chooses the renderer. The prototype contracts are internal. [Rendering foundation](docs/RenderingFoundation.md) · [Windows presentation](docs/WindowsPresentation.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
 
 ProjectPD will preserve editable mathematical geometry for scalable icons, borders, shapes, clipping paths, and custom controls. Interfaces will be authored in logical coordinates and rendered at the effective backing-surface resolution. Designer zoom and operating-system display scaling will remain independent. Curve approximation will adapt to the transformed geometry's screen-space accuracy requirements, and raster images will be supported as assets. [Vector geometry requirements](docs/VectorGeometryRequirements.md) · [Rendering requirements](docs/RenderingRequirements.md)
 
@@ -60,11 +64,13 @@ The headless suite covers MSTest discovery, windowing data types, Win32 structur
 Run the complete matrix on an interactive Windows desktop with the x64 and x86 .NET 10 runtimes installed. The architecture flag supplies a single runtime identifier, which solution-level builds reject with `NETSDK1134`. Use it on the sample and test projects. Native tests record the test process architecture.
 
 ```powershell
-$sampleProject = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
+$windowingSample = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
+$renderingSample = 'samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj'
 $testProject = 'tests/PD.Tests/PD.Tests.csproj'
 foreach ($configuration in 'Debug', 'Release') {
     foreach ($architecture in 'x64', 'x86') {
-        dotnet build $sampleProject -c $configuration -a $architecture
+        dotnet build $windowingSample -c $configuration -a $architecture
+        dotnet build $renderingSample -c $configuration -a $architecture
         dotnet build $testProject -c $configuration -a $architecture
         dotnet test $testProject -c $configuration -a $architecture --no-build --blame-hang-timeout 30s --blame-hang-dump-type none
     }
@@ -72,3 +78,5 @@ foreach ($configuration in 'Debug', 'Release') {
 ```
 
 The native suite covers window DPI and frame sizing, simulated DPI transitions, reentrant geometry and teardown, host callback failure reporting, exception ordering, rollback retry, concurrent dispatch, and cleanup after dispatch faults. It reports an inconclusive result when an interactive Windows desktop with Per-Monitor V2 support is unavailable. [Windowing foundation review and M1.6.1 verification](docs/WindowingFoundationReview.md) · [M1.5 scaling verification](docs/DisplayScaling.md#verification) · [Roadmap](ROADMAP.md)
+
+The M2.2 suite verifies native Skia loading, offscreen scaling and pixel correctness, GDI presentation, paint invalidation, resizing, and surface lifetime. [M2.2 verification](docs/WindowsPresentation.md#verification)

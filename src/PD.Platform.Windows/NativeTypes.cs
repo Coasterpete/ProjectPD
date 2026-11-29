@@ -52,6 +52,33 @@ internal static class NativeTypes
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct PaintStruct
+    {
+        internal nint Dc;
+        internal int Erase;
+        internal Rect PaintRect;
+        internal int Restore;
+        internal int IncrementalUpdate;
+        internal fixed byte Reserved[32];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BitmapInfoHeader
+    {
+        internal uint Size;
+        internal int Width;
+        internal int Height;
+        internal ushort Planes;
+        internal ushort BitCount;
+        internal uint Compression;
+        internal uint SizeImage;
+        internal int XPelsPerMeter;
+        internal int YPelsPerMeter;
+        internal uint ColorsUsed;
+        internal uint ColorsImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Rect
     {
         internal int Left;

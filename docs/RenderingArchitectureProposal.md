@@ -1,5 +1,9 @@
 # M2.1 rendering architecture proposal
 
+The owner approved the Skia CPU and Win32 GDI architecture for M2.2. The implementation uses the internal exchange below, an expanded reduced fixture, `PD.Samples.Rendering` as the composition root, and a direct test reference to the Skia adapter. The following proposal records the M2.1 design and original scope. [Implemented contracts and dependencies](RenderingFoundation.md#projects-and-internal-contracts) · [Windows paint lifecycle](WindowsPresentation.md)
+
+For the M2.3 owner decision, review `PD.Geometry` as the home of double-precision mathematical definitions, `PD.Rendering` as the owner of portable drawing and immutable lists, and the adapter as the boundary for native path conversion. The proposed signatures supersede the illustrative portable API in this historical proposal. The M2.2 CPU exchange and Win32 presenter are the migration baseline. [Geometry proposal](GeometryArchitectureProposal.md) · [Drawing API and dependency graph](DrawingApiProposal.md) · [Device-space fidelity](VectorFidelityTestPlan.md)
+
 **Recommendation for owner review.** Use SkiaSharp CPU rasterization for a bounded Windows prototype. Keep the pixel surface reusable offscreen and transfer the completed opaque client image through Win32 GDI. The prototype would test the boundary between drawing and presentation on Windows x64 and x86. See the [backend evaluation](RenderingBackendEvaluation.md) for package evidence, alternatives, costs, and the full diagnostic scene.
 
 ## Responsibilities and dependency directions

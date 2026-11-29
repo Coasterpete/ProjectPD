@@ -5,7 +5,7 @@ using static PD.Platform.Windows.NativeTypes;
 
 namespace PD.Platform.Windows;
 
-internal sealed class Win32Window(
+internal sealed partial class Win32Window(
     Win32WindowClass windowClass, Func<nint, Rect, PixelSize, int>? setDpiBounds = null) : IDisposable
 {
     [ThreadStatic]
@@ -38,6 +38,8 @@ internal sealed class Win32Window(
     }
 
     internal bool HasNativeWindow => _handle != 0;
+    private void VerifyRenderingAccess() => windowClass.VerifyAccess();
+
     internal static bool IsInWindowProcedure => s_procedureDepth != 0;
     internal double ScaleFactor => Win32DisplayScaling.GetScaleFactor(_dpi);
 
@@ -190,6 +192,7 @@ internal sealed class Win32Window(
         _destroying = true;
         try
         {
+            DetachRenderingForDestruction();
             int result = NativeMethods.DestroyWindow(hwnd);
             int error = result == 0 ? Marshal.GetLastPInvokeError() : 0;
             if (result != 0 && _handle == hwnd)
@@ -306,6 +309,14 @@ internal sealed class Win32Window(
             _processingGeometry = false;
             _pendingDpiChange = null;
             _pendingSize = false;
+            try
+            {
+                ObserveRenderingTarget(hwnd);
+            }
+            catch (Exception failure)
+            {
+                Win32CallbackErrors.Capture(failure, _backend);
+            }
         }
     }
 
@@ -435,6 +446,27 @@ internal sealed class Win32Window(
                     }
 
                     return 0;
+                case WmPaint when window?._rendering is { } attachment:
+                    window.Paint(hwnd, attachment);
+                    return 0;
+                case WmTimer when window?._rendering?.HandleRestoreTimer(hwnd, wParam) == true:
+                    return 0;
+                case WmEraseBackground when window?._rendering is not null:
+                    return 1;
+                case WmWindowPosChanged when window?._rendering is not null:
+                case WmShowWindow when window?._rendering is not null:
+                    window!._windowPositionDepth++;
+                    nint positioned;
+                    try
+                    {
+                        positioned = NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
+                    }
+                    finally
+                    {
+                        window._windowPositionDepth--;
+                    }
+                    window.ObserveRenderingTarget(hwnd);
+                    return positioned;
                 case WmClose when window?._contract is not null:
                     if (!window._destroying)
                     {
@@ -445,9 +477,12 @@ internal sealed class Win32Window(
                 case WmDestroy when window is not null:
                     window._destroying = true;
                     window._contract?.OnNativeDestroying();
+                    window.DetachRenderingForDestruction();
                     break;
                 case WmNcDestroy when window is not null:
+                    window._destroying = true;
                     window._contract?.OnNativeDestroying();
+                    window.DetachRenderingForDestruction();
                     window.Detach(hwnd);
                     nint result = NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
                     window.NotifyNativeClosed();

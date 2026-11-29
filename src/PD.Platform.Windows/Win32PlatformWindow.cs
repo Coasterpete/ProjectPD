@@ -1,4 +1,5 @@
 using PD.Platform;
+using PD.Rendering;
 
 namespace PD.Platform.Windows;
 
@@ -184,6 +185,9 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
             FinishDisposal();
         }
     }
+
+    internal IWindowRenderAttachment AttachRendering(ICpuRenderer renderer, PrototypeScene scene) =>
+        GetOpenWindow().AttachRendering(renderer, scene);
 
     internal void Attach(Win32Window window)
     {

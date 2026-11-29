@@ -66,15 +66,26 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 - Compare SkiaSharp, Cairo, Direct2D and DirectWrite, WebGPU, and independent rasterization using common geometry, quality, deployment, typography, lifecycle, and performance criteria. Record package evidence and define a shared diagnostic scene. [Backend evaluation](docs/RenderingBackendEvaluation.md)
 - Recommend SkiaSharp CPU rasterization with Win32 GDI presentation for an initial Windows x64/x86 prototype. Propose renderer-independent drawing and geometry, internal Windows attachment, and on-demand paint scheduling. Approve the backend and prototype scope before proceeding. [Architecture proposal](docs/RenderingArchitectureProposal.md)
 
-## Proposed M2.2 Windows rendering prototype
+## M2.2 Windows rendering prototype
 
-- Subject to owner approval, prove one CPU raster surface per active window, native paint and presentation, coalesced invalidation, resize and DPI handling, offscreen verification, and deterministic teardown. Use a reduced fixture and verify Windows x64 and x86. [Exact proposed M2.2 scope](docs/RenderingArchitectureProposal.md#exact-proposed-m22-scope)
+- Implement an internal CPU pixel exchange, a SkiaSharp CPU adapter, and Win32 GDI presentation. Verify offscreen drawing, native paint and invalidation, resize and DPI handling, and deterministic teardown with the rendering sample on Windows x64 and x86. [Rendering foundation](docs/RenderingFoundation.md) · [Windows presentation and verification](docs/WindowsPresentation.md)
+- Preserve the bounded diagnostic fixture and track the baseline placement assertion, bounded restore follow-up, genuine mixed-DPI behavior, ARM64, non-Windows runtime, and Windows-owned nested loops. [M2.2 follow-up register](docs/WindowsPresentation.md#m22-follow-up-register)
+
+## M2.3 portable drawing and vector geometry proposal
+
+- Review exact C# signatures for double-precision primitives and typed mathematical paths in a proposed independent `PD.Geometry` assembly. Retain source definitions for future spline editing, SVG interoperability, and deterministic C# generation. [Geometry proposal](docs/GeometryArchitectureProposal.md)
+- Review a portable drawing context that records immutable command lists for replay. Verify the 0.25 physical pixel conversion target independently of antialiased coverage. After approval, first implement solid-brush drawing and native-verb paths offscreen through the existing Skia adapter. Stage gradient realization and native seam migration separately. [Drawing proposal](docs/DrawingApiProposal.md) · [Fidelity test plan](docs/VectorFidelityTestPlan.md)
+
+## Proposed M2.4 mathematics review
+
+- Seek separate approval to review reusable numerical and spline functionality in QuantumDynamixLib. Keep ProjectPD-specific `PD.Geometry` mathematics and a neutral shared library open as ownership options. Any extraction or repository dependency is a separate decision. [M2.4 review proposal](docs/QuantumDynamixLibMathematicsReviewProposal.md)
 
 ## Permanent visual designer and code-generation objectives
 
 - Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.
 - Provide zoom and panning, alignment guides and snapping, and Undo and Redo.
 - Support editable vector shapes, clipping paths, icons, and custom controls. Provide Bézier, B-spline, and NURBS control-point editing, including knot and weight editing where appropriate.
+- Support SVG import and export, including bounded conversions for geometry outside the SVG path model. Retain authoritative definitions in native interface documents.
 - Add raster-to-vector tracing in a later milestone, with editing and SVG-compatible path export.
 - Store designs and authoritative geometry in portable, editable, versioned interface documents.
 - Generate readable, compilable C# deterministically for interfaces and mathematical geometry.
@@ -89,7 +100,6 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 - Linux and macOS backends are candidates for later milestones.
 - Define platform-independent input, clipboard, display, DPI, cursor, and other system integration contracts as needed.
 - Develop the layout, input, controls, and themes needed for desktop interfaces in later approved work.
-- Review reusable mathematics from QuantumDynamixLib and the architecture for a geometry library. Consider a dedicated `PD.Geometry` or an independently reusable library shared with QuantumDynamixLib. [Potential shared mathematics](docs/VectorGeometryRequirements.md#potential-shared-mathematics)
 - Define the versioned interface document format and design serialization, then develop code generation and designer capabilities.
 - Validate the framework against the needs of applications such as QUANTUM DYNAMIX and SOUNDWAVE#.
 

@@ -31,10 +31,15 @@ internal static class NativeConstants
 
     internal const uint WmCreate = 0x0001;
     internal const uint WmSize = 0x0005;
+    internal const uint WmPaint = 0x000F;
     internal const uint WmClose = 0x0010;
+    internal const uint WmEraseBackground = 0x0014;
+    internal const uint WmShowWindow = 0x0018;
+    internal const uint WmWindowPosChanged = 0x0047;
     internal const uint WmQuit = 0x0012;
     internal const uint WmDestroy = 0x0002;
     internal const uint WmNcCreate = 0x0081;
     internal const uint WmNcDestroy = 0x0082;
+    internal const uint WmTimer = 0x0113;
     internal const uint WmDpiChanged = 0x02E0;
 }

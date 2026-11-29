@@ -60,4 +60,4 @@ Successful destruction detaches the HWND association and marks the window closed
 
 Once closed, `Close()` is a no-op, existing subscriptions can be removed, and properties and new subscriptions throw `InvalidOperationException`. Disposal also releases event references and backend tracking. Calls to contract members on the owner thread after disposal throw `ObjectDisposedException`, with repeated disposal remaining harmless. Window operations, event subscriptions, and event delivery belong to the owning UI thread. [Dispatcher architecture](DispatcherArchitecture.md)
 
-Rendering, custom decorations, controls, input routing, application lifecycle, additional platform backends, and visual designer integration remain future work.
+M2.2 adds an internal renderer-independent Windows attachment. See [Windows presentation](WindowsPresentation.md) for the paint, frame scheduling, and teardown rules. Custom decorations, controls, input routing, application lifecycle, additional platform backends, and visual designer integration remain future work.

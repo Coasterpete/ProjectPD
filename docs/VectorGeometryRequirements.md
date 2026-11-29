@@ -7,7 +7,7 @@ ProjectPD is a vector-first GUI framework. Layout and vector authoring use resol
 | Area | Future support |
 | --- | --- |
 | Fundamental geometry | Two-dimensional vectors, points and directions, rectangles and bounding boxes, affine transformation matrices, line segments, polylines, circles and ellipses, and circular and elliptical arcs. |
-| Mathematical curves | Quadratic and cubic Bézier curves, B-splines, non-uniform rational B-splines (NURBS), and Catmull–Rom splines. Support open, closed, and periodic curves where applicable. |
+| Mathematical curves | Quadratic and cubic Bézier curves, rational quadratics, B-splines, non-uniform rational B-splines (NURBS), and Catmull–Rom splines. Support open, closed, and periodic curves where applicable. |
 | Authoritative data | Preserve the curve family, control points, weights, knot vectors, degree, parameter domain, and closure or periodicity where applicable. Preserve path segment and contour order, transforms, and fill rules when editing or serializing. |
 
 ## Geometry operations
@@ -20,11 +20,11 @@ ProjectPD is a vector-first GUI framework. Layout and vector authoring use resol
 
 Drawing commands refer to geometry in logical coordinates. A render pass composes object and scene transforms, the preview's zoom and pan when present, and the backing-surface scale to map geometry to physical pixels. Designer zoom changes the view of a document. Operating-system scale changes the conversion from logical units to backing pixels. Editing, selection, and hit testing need a consistent mapping back to document coordinates.
 
-Curve conversion should adapt to an error bound in screen space. A tolerance in physical pixels can guide subdivision in transformed space or be mapped conservatively into the curve's local space. Zoom, fractional DPI, and non-uniform affine transforms can change the required approximation density. Approximate more finely where curvature or magnification warrants it. Cache derived paths or tessellation only for compatible geometry revisions and approximation conditions. Apply antialiasing and selective pixel snapping during drawing so the source geometry retains its coordinates. [Rendering requirements](RenderingRequirements.md)
+Curve conversion should adapt to an error bound in screen space. A tolerance in physical pixels can guide subdivision in transformed space or be mapped conservatively into the curve's local space. Zoom, fractional DPI, and non-uniform affine transforms can change the required approximation density. Approximate more finely where curvature or magnification warrants it. Cache derived paths or tessellation only for compatible geometry revisions and approximation conditions. Apply antialiasing and selective pixel snapping during drawing so the source geometry retains its coordinates. M2.3 proposes double-precision source geometry and a certified 0.25 physical pixel target at the adapter handoff, with separate verification of raster coverage. [Geometry proposal](GeometryArchitectureProposal.md) · [Fidelity test plan](VectorFidelityTestPlan.md)
 
 ## Potential shared mathematics
 
-A future owner-approved review can assess vector and matrix mathematics, Bézier, B-spline, and NURBS evaluation, analytical derivatives, arc-length integration, parameter inversion, and curve fitting and interpolation in QuantumDynamixLib. Examine dimensional assumptions, numerical accuracy, tolerances, and API suitability before considering reuse of its three-dimensional implementations for two-dimensional GUI geometry.
+A proposed owner-approved M2.4 review would assess vector and matrix mathematics, Bézier, B-spline, and NURBS evaluation, derivatives, curvature, arc length, parameter inversion, and adaptive approximation in QuantumDynamixLib. Examine dimensional assumptions, numerical accuracy, tolerances, and API suitability for two-dimensional GUI geometry. [M2.4 review proposal](QuantumDynamixLibMathematicsReviewProposal.md)
 
 Two candidates are a dedicated `PD.Geometry` library and a neutral mathematics and geometry library independently reusable by ProjectPD and QuantumDynamixLib. Any shared library would have a standalone dependency boundary that excludes coaster-specific physics, heartline reconstruction, train mechanics, wheel contact, and track engineering. Library selection, extraction, implementation reuse, and dependencies require a future decision.
 
@@ -48,4 +48,4 @@ Editable, versioned interface documents should preserve portable geometry and as
 
 - Keep authoritative geometry independent of the operating system, renderer, and serialized representation. Preserve it in editable documents and generated C#.
 - Let a logical drawing or scene layer reference that geometry. Renderer adapters own derived paths, tessellation, caches, and CPU or GPU resources. Platform adapters own native window lifetime and supply presentation targets through an owner-approved attachment.
-- Reserve public geometry APIs, numeric representations and tolerances, geometry library placement, shared mathematics, native interface document format, renderer selection, algorithms, interchange, tracing, and designer tooling for later owner-approved work.
+- Review the M2.3 geometry and drawing signatures, numeric representation, tolerances, and geometry library placement before implementation. Shared mathematics, the native interface document format, new renderer selection, spline algorithms, interchange, tracing, and designer tooling require separate milestones. [Geometry proposal](GeometryArchitectureProposal.md) · [Drawing proposal](DrawingApiProposal.md)
