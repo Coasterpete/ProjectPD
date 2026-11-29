@@ -1,0 +1,74 @@
+# ProjectPD
+
+ProjectPD is an original C# desktop GUI framework designed for multiple platforms, with Windows as the first implementation target. It is intended to support both handwritten and visually designed interfaces for applications such as QUANTUM DYNAMIX and SOUNDWAVE#.
+
+## Solution structure
+
+`ProjectPD.slnx` includes ten class libraries in `src/`, an MSTest project in `tests/PD.Tests/`, and the windowing sample in `samples/`. All twelve projects target `net10.0` with nullable reference types and implicit usings enabled. `PD.Platform.Windows` references `PD.Platform`. `PD.Tests` references both projects for platform contract and Windows windowing verification. The sample references `PD.Platform.Windows` and uses its transitive `PD.Platform` reference.
+
+| Project | Planned area |
+| --- | --- |
+| `PD.Core` | Shared framework foundations |
+| `PD.Controls` | GUI controls |
+| `PD.Designer` | Visual interface designer |
+| `PD.Input` | Input handling |
+| `PD.Layout` | Layout |
+| `PD.Platform` | Platform-independent windowing contracts |
+| `PD.Platform.Windows` | Windows platform integration |
+| `PD.Rendering` | Rendering |
+| `PD.Serialization` | Serialization |
+| `PD.Themes` | Themes |
+| `PD.Tests` | MSTest verification |
+| `PD.Samples.Windowing` | Standalone Windows windowing sample |
+
+## Platform design
+
+`PD.Platform` defines the backend, dispatcher, and window contracts and the data types they share. A window reports its effective client size in logical units and backing pixels, plus its current scale factor. [Platform architecture](docs/PlatformArchitecture.md) · [Display scaling](docs/DisplayScaling.md)
+
+Create an uninitialized Windows backend with `WindowsPlatform.CreateBackend()` from `PD.Platform.Windows`, then call `Initialize()` on the UI thread before creating windows or running the dispatcher. Windows windows use Per-Monitor V2 awareness and update their client geometry and scale as the effective DPI changes. [Dispatcher architecture](docs/DispatcherArchitecture.md) · [Windows windowing](docs/WindowsWindowing.md)
+
+The standalone sample opens a resizable native window, displays its scale and effective client dimensions in the title, and requests dispatcher shutdown when the window closes. Build and run it on Windows with the matching .NET 10 runtime. [Windowing sample guide](samples/PD.Samples.Windowing/README.md)
+
+Future input, clipboard, display, DPI, cursor, and system integration APIs will use platform-independent abstractions. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
+
+## Vector-first rendering
+
+ProjectPD will preserve editable mathematical geometry for scalable icons, borders, shapes, clipping paths, and custom controls. Interfaces will be authored in logical coordinates and rendered at the effective backing-surface resolution. Designer zoom and operating-system display scaling will remain independent. Curve approximation will adapt to the transformed geometry's screen-space accuracy requirements, and raster images will be supported as assets. [Vector geometry requirements](docs/VectorGeometryRequirements.md) · [Rendering requirements](docs/RenderingRequirements.md)
+
+## Visual designer and code generation
+
+The planned native cross-platform designer will support drag-and-drop control placement, property editing, live previews, zoom and panning, alignment guides and snapping, and Undo and Redo. Vector tools will support editing shapes, clipping paths, custom icons and controls, Bézier and spline control points, and applicable knots and weights. Automatic raster-to-vector tracing is a future designer objective. Designs will be stored in portable, editable, versioned interface documents. Code generation will produce readable, compilable C# deterministically from those documents.
+
+Generated source will live in separate files so regeneration preserves handwritten application logic. Generated and handwritten interfaces will use the same public geometry, control, layout, styling, and event APIs. Generated applications will run independently of the designer. `PD.CodeGeneration` is reserved as a proposed future component. [Designer and code generation](docs/VectorGeometryRequirements.md#designer-and-code-generation)
+
+## Build and test
+
+Install the .NET 10 SDK and run these commands from the repository root.
+
+```powershell
+dotnet restore ProjectPD.slnx
+dotnet build ProjectPD.slnx -c Debug --no-restore
+dotnet build ProjectPD.slnx -c Release --no-restore
+dotnet test ProjectPD.slnx -c Debug --no-build --list-tests
+foreach ($configuration in 'Debug', 'Release') {
+    dotnet test ProjectPD.slnx -c $configuration --no-build --filter 'TestCategory!=WindowsIntegration'
+}
+```
+
+The headless suite covers MSTest discovery, windowing data types, Win32 structure layouts and callback ABI, geometry and styles, DPI conversion and validation, uninitialized backend behavior, and nested callback failure scopes.
+
+Run the complete matrix on an interactive Windows desktop with the x64 and x86 .NET 10 runtimes installed. The architecture flag supplies a single runtime identifier, which solution-level builds reject with `NETSDK1134`. Use it on the sample and test projects. Native tests record the test process architecture.
+
+```powershell
+$sampleProject = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
+$testProject = 'tests/PD.Tests/PD.Tests.csproj'
+foreach ($configuration in 'Debug', 'Release') {
+    foreach ($architecture in 'x64', 'x86') {
+        dotnet build $sampleProject -c $configuration -a $architecture
+        dotnet build $testProject -c $configuration -a $architecture
+        dotnet test $testProject -c $configuration -a $architecture --no-build --blame-hang-timeout 30s --blame-hang-dump-type none
+    }
+}
+```
+
+The native suite covers window DPI and frame sizing, simulated DPI transitions, reentrant geometry and teardown, host callback failure reporting, exception ordering, rollback retry, concurrent dispatch, and cleanup after dispatch faults. It reports an inconclusive result when an interactive Windows desktop with Per-Monitor V2 support is unavailable. [Windowing foundation review and M1.6.1 verification](docs/WindowingFoundationReview.md) · [M1.5 scaling verification](docs/DisplayScaling.md#verification) · [Roadmap](ROADMAP.md)

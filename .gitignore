@@ -1,0 +1,28 @@
+# .NET build and publish output
+[Bb]in/
+[Oo]bj/
+/artifacts/
+*.binlog
+
+# Test and coverage output
+[Tt]est[Rr]esults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Visual Studio and other per-user IDE state
+.vs/
+*.suo
+*.user
+*.rsuser
+*.userosscache
+*.sln.docstates
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/shelf/
+
+# Temporary development files
+*.tmp
+*.swp
+Thumbs.db
+.DS_Store
