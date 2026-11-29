@@ -1,6 +1,6 @@
-# M2.3 device-space vector fidelity test plan
+# M2.3.1 device-space vector fidelity and test plan
 
-Accept **0.25 physical pixel** as the initial maximum geometric deviation for a certified conversion from mathematical geometry to a renderer's path or mesh. This carries forward the M2.1 proposal and makes the conversion boundary measurable. Pixel coverage is a separate raster result influenced by antialiasing, compositing, sample positions, and the renderer's internal processing. A pixel comparison cannot certify a curve bound. The following tests are proposed for implementation after approval. [M2.1 correctness criteria](RenderingBackendEvaluation.md#correctness-and-performance-criteria)
+The conversion budget is **0.25 physical pixel** from authoritative geometry to the submitted path or primitive. M2.3.1 implements the direct-verb checks described below. Pixel coverage is measured independently and depends on Skia's antialiasing, compositing, sample positions, and internal processing. The broader fixtures remain the test plan for later approved increments. [M2.1 correctness criteria](RenderingBackendEvaluation.md#correctness-and-performance-criteria)
 
 ## Reference frames
 
@@ -17,11 +17,18 @@ Map a source point through its local and ancestor transforms into scene coordina
 
 For a curve approximated in spans, compare the source curve in device space with the emitted representation over the corresponding parameter interval. Require an upper bound of 0.25 px in Euclidean distance over the whole interval. A same-parameter bound after an explicit parameter mapping supplies a conservative two-sided distance bound. Preserve endpoints, contour order and closure, and the intended winding and topology. A small positional deviation can still close a narrow hole or change a self-intersection. Near contacts, narrow gaps, or crossings require refinement, a compatible direct representation, or an explicit conversion failure.
 
-| Budget | Proposed bound |
+| Budget | Limit |
 | --- | --- |
 | Mathematical approximation | At most 0.1875 px for simplification or subdivision in the reference adapter. Exact verb mappings spend zero here when expressed in exact arithmetic. |
 | Numerical conversion | At most 0.0625 px for evaluating and composing transforms, constructing derived values, and rounding coordinates, parameters, weights, and adapter matrices. Bound the cumulative effect at the device boundary. |
 | Combined | At most 0.25 px by the triangle inequality. Report both contributions and the combined maximum. Preserve narrower budgets needed for topology. |
+
+### Implemented Skia boundary checks
+
+- The adapter evaluates ancestor, view, and display transforms and measures the submitted binary32 residuals with exact binary arithmetic. For a path, it bounds lines and polynomial Béziers over the whole parameter interval by the largest device-space L1 residual of the control points. For a positive-weight conic, it also bounds movement from the rounded middle weight. With `u = 2t(1-t)` and `v = (1-t)^2 + t^2`, the change in the middle share `uw/(v+uw)` is bounded by `|w-w'|/max(1,w,w')`. The adapter rounds that denominator down to a power of two for an exact comparison and multiplies by the farthest control-to-endpoint L1 distance. All these handoffs use direct native verbs and spend **0 px** of the mathematical approximation budget.
+- Rectangle edges use the authoritative extents, including when adding a width or height rounds back to the origin in binary64. The maximum mapped corner residual bounds the submitted rectangle and the ellipse defined by its bounds. Rounded corners add the mapped radius residuals. Stroke width and miter narrowing have a parameter check. The full ink outline also depends on the native stroker, including tangent, cap, and join decisions. Straight lines projecting below 0.5 px in perpendicular width use Skia's local filled stroke outline to avoid its hairline shortcut.
+- The adapter tries local coordinates when a direct cast fails and rebases proactively at large anchors or pans. The initial thresholds are an anchor coordinate at magnitude `2^16` or a translation above `2^20` device pixels with a nonzero anchor. Native local coordinates and linear coefficients are limited to magnitude `2^48`, and submitted device coordinates to `2^25`. Native conic weights must narrow into `[2^-12, 2^12]`. A zero, collapsed, orientation-changing, or out-of-budget conversion is handled according to the source degeneracy rules or yields an explicit replay failure. The adapter can reject oversized offscreen geometry because it does not perform conservative ink culling.
+- Exact local path points and weights preserve mathematical winding and contacts under the submitted affine map. For lossy fills and path clips, the initial guard accepts a single strictly convex polygon of up to 64 segments or a demonstrably simple single curve closed by its chord. Other lossy compound or complex fills and clips may fail even when positional error is within budget. Native flattening, coverage, and the full stroked outline remain observed behavior. [Implemented drawing contracts](DrawingApiProposal.md#fills-strokes-transforms-and-clips)
 
 ### Conversion procedures
 
@@ -57,6 +64,65 @@ Use deterministic source coordinates and command order. Check structural geometr
 2. Run offscreen reference tests over the matrix, retaining measured bounds, failure diagnostics, and individual coverage metrics. Track direct verb fidelity, approximation fidelity, and pixel coverage separately. Keep the 0.25 px threshold for certified routes unless evidence and owner review change it. Surfaces with unsupported precision cases must fail in a diagnosable way rather than silently change the original geometry or submit an incomplete frame.
 3. Preserve all 169 baseline cases and the original M2.2 fixture. Run solution restore, Debug and Release builds, MSTest discovery, and full test runs, with architecture-specific sample and native tests where supported. Track native observations independently from synthetic scale tests. [Existing test commands](../README.md#build-and-test) · [Windows presentation verification](WindowsPresentation.md#verification)
 
-## Baseline verified during M2.3
+## M2.3.1 verification
 
-The existing `net10.0` solution restored and built in Debug and Release with zero warnings and errors. MSTest discovery succeeded. All 169 existing tests passed with zero skipped in each of Debug x64, Release x64, Debug x86, and Release x86 on Windows. The unchanged rendering sample's offscreen checks passed in all four runs. These results cover the M2.2 implementation. The proposed APIs and fidelity tests above await approval and implementation. [Native follow-up register](WindowsPresentation.md#m22-follow-up-register)
+The .NET SDK 10.0.404 restored the solution, built the solution in Debug and Release, and discovered all 214 MSTest cases. The sample and test project builds below reported zero warnings and errors, as did the solution builds. The matrix includes the 169 original cases with their existing assertions and 45 new cases.
+
+| Configuration | Passed | Failed | Skipped | Loaded Skia PE machine |
+| --- | ---: | ---: | ---: | --- |
+| Debug x64 | 214 | 0 | 0 | `0x8664` |
+| Debug x86 | 214 | 0 | 0 | `0x014c` |
+| Release x64 | 214 | 0 | 0 | `0x8664` |
+| Release x86 | 214 | 0 | 0 | `0x014c` |
+
+The suites used the pinned SkiaSharp 4.158.0 CPU adapter with antialiased draws and top-down premultiplied sRGB BGRA8 surfaces. Both diagnostic variants matched byte for byte through the legacy and portable offscreen calls at 100%, 125%, 150%, and 200% scale in every matrix cell. A separate Debug x64 capture of the pre-change renderer matched all eight full-frame SHA-256 hashes after the change.
+
+| Device-space handoff fixture | Analytical bound | Maximum observed sample residual |
+| --- | ---: | ---: |
+| Quadratic | 0.000871648 px | 0.000862454 px |
+| Cubic | 0.001900950 px | 0.000862454 px |
+| Quarter-circle conic, weight `sqrt(1/2)` | 0.002070810 px | 0.000815517 px |
+| Conic weight endpoints `2^-12` and `2^12` | 0.001018050 px | 0.000815517 px |
+
+Polynomial fixtures sampled 1,025 parameters using de Casteljau evaluation. Conic fixtures sampled 4,097 parameters against the original binary64 definition and the verb, points, and weight read back from Skia's path iterator. The table rounds bounds and observations upward. The direct conversions have a per-command analytical upper limit of 0.0625 px, including transform and narrowing effects. Sample maxima and raster coverage provide separate observations.
+
+- Tests exercise affine composition and the inversion cutoff immediately above, at, and below `2^-40`. Uniform scales from `2^-1023` through `double.MaxValue` invert when their coefficients are representable. Reciprocal overflow, translation overflow, rank loss, and poor conditioning return failure.
+- Pixel fixtures include all five display scales crossed with preview zoom through 16×, fractional pans, a reflected and sheared rotation, nested clipping, a one-pixel compound hole rebased from `2^40`, and a positive rectangle extent below its absolute origin's binary64 spacing. Cases also exercise exact singularity, a usable nearly singular forward map, distinct points that collapse on narrowing, and an over-budget finite cast. Successful recovery after failed replay is checked on both the CPU surface and the canvas.
+- The fractional rectangle strip measured 5.25490 px against 5.25 px analytically. A sheared line at widths 0.25, 0.75, 1.25, and 4 measured 20.62353, 61.89412, 103.16471, and 330.01569 px² respectively, against 20.625, 61.875, 103.125, and 330 px² analytically. Cap and join tests use clear and opaque samples or an explicit AA tolerance at the miter tip. These comparisons measure raster behavior.
+
+Both samples passed the existing desktop checks in all four configurations at 96 DPI. The rendering sample passed offscreen mode and verified the initial and alternate colors, native resize, restore repaint, and a native update region. A separate Debug x64 check exercised the native sizing loop. The windowing sample verified launch, the client-size title after resize, minimize, and restore. The harness also checked the native Skia PE machines and packaged third-party notices.
+
+The native placement regression and one-shot restore-paint test passed in all four matrix cells. The placement assertion remains tracked as intermittent. The one-shot restore follow-up retains the existing 350 ms timing and idle check. Genuine mixed-DPI moves, ARM64, and non-Windows replay remain open. [Native follow-up register](WindowsPresentation.md#m22-follow-up-register)
+
+## M2 Phase A verification
+
+Phase A uses the existing direct-verb geometry conversion. Its mathematical approximation spend remains 0 px, with independent limits of 0.1875 px for mathematical approximation and 0.0625 px for numerical conversion within the 0.25 px policy. Skia's raster coverage and stroke outlines remain observational results. Brush coordinate conversion checks the mapped anchors and extents separately from the shape and rejects collapsed stops, overflowing intervals, and gradient maps Skia cannot invert.
+
+Independent pixel references evaluate linear projection or radial distance in the draw's local coordinates, interpolate premultiplied encoded sRGB and opacity, and apply source-over at pixel centers. The tests use the existing three-value per-channel allowance for fully covered gradient pixels. Coverage includes clamps, transparent RGB, translucent backgrounds, gradient strokes and paths, reflected and sheared transforms, nested clips, rebasing from large coordinates, and replay after conversion failure.
+
+The new Windows tests verify that a view-only frame replacement keeps the original command list and backing surface, presents at the new position, and rejects invalid replacement frames. A failed gradient replay propagates through the native paint callback, yields no borrowed pixels, and recovers on the next valid replacement. The original diagnostic variants are checked against eight full-frame SHA-256 values captured from M2.3.1 before migration.
+
+The Windows test matrix used .NET SDK 11.0.100 with the existing `net10.0` target. Solution restore, Debug and Release builds, and RID-specific sample and test builds succeeded with zero warnings and errors. MSTest discovered 231 cases, including the 214 baseline cases and 17 new cases.
+
+| Configuration | Passed | Failed | Skipped | Loaded Skia PE machine |
+| --- | ---: | ---: | ---: | --- |
+| Debug x64 | 231 | 0 | 0 | `0x8664` |
+| Debug x86 | 231 | 0 | 0 | `0x014c` |
+| Release x64 | 231 | 0 | 0 | `0x8664` |
+| Release x86 | 231 | 0 | 0 | `0x014c` |
+
+Both standalone samples passed the desktop checks in all four configurations. The rendering sample verified offscreen output, the timed diagnostic replacement, native resize, repeated minimize and restore, exposure, and laboratory paint. Debug x64 also exercised the standalone zoom, pan, and combined modes. The windowing sample verified launch, resize and title reporting, minimize, restore, and clean shutdown.
+
+The intermittent placement assertion and the one-shot restore-paint regression passed in the matrix and in five additional Release x64 runs. Both monitors on the test desktop reported 96 DPI. Genuine mixed-DPI transitions, ARM64, and non-Windows execution remain unverified. [Native follow-up register](WindowsPresentation.md#m22-follow-up-register)
+
+### CPU replay measurements
+
+Release x64 measurements on the same Windows desktop compare warmed replay of the same original diagnostic commands before and after migration. Each pass used a fixed 100% display scale, one existing backing surface, 300 warm-up draws, and 1,000 measured draws per size. Ranges span two passes. Allocations are managed bytes on the rendering thread. Native allocation and GDI transfer are outside these measurements.
+
+| Backing pixels | M2.3.1 p50 (ms) | Phase A p50 (ms) | M2.3.1 managed B/draw | Phase A managed B/draw |
+| --- | ---: | ---: | ---: | ---: |
+| 1280 × 720 | 0.277–0.279 | 0.276–0.279 | 27,748 | 27,748 |
+| 1920 × 1080 | 0.315–0.317 | 0.317 | 27,674–27,691 | 27,641–27,666 |
+| 3840 × 2160 | 1.157–1.179 | 0.963–1.129 | 27,364 | 27,364 |
+
+The original draw has comparable managed allocations. The 4K timing varied during the two passes. The expanded laboratory measured 0.703 ms p50 at 800 × 420 and 1.880–1.892 ms p50 at 1600 × 840, with about 113 KB of managed allocations per draw. It exercises more commands and gradient shader realization.

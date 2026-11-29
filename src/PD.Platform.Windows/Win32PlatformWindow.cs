@@ -186,8 +186,8 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
         }
     }
 
-    internal IWindowRenderAttachment AttachRendering(ICpuRenderer renderer, PrototypeScene scene) =>
-        GetOpenWindow().AttachRendering(renderer, scene);
+    internal IWindowRenderAttachment AttachRendering(ICpuRenderer renderer, PortableFrame frame) =>
+        GetOpenWindow().AttachRendering(renderer, frame);
 
     internal void Attach(Win32Window window)
     {

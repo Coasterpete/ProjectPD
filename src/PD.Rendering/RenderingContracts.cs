@@ -1,4 +1,21 @@
+using PD.Geometry;
+
 namespace PD.Rendering;
+
+internal sealed class PortableFrame
+{
+    internal PortableFrame(DrawingCommandList commands, ColorRgba32 clearColor, Affine2D? sceneToViewport = null)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        Commands = commands;
+        ClearColor = clearColor;
+        SceneToViewport = sceneToViewport ?? Affine2D.Identity;
+    }
+
+    internal DrawingCommandList Commands { get; }
+    internal ColorRgba32 ClearColor { get; }
+    internal Affine2D SceneToViewport { get; }
+}
 
 internal readonly record struct RenderViewport(
     double LogicalWidth, double LogicalHeight,
@@ -11,7 +28,7 @@ internal interface ICpuRenderer
 
 internal interface ICpuRenderSurface : IDisposable
 {
-    void Draw(PrototypeScene scene, RenderViewport viewport);
+    void Draw(PortableFrame frame, RenderViewport viewport);
 
     // Borrowed until the next Draw or Dispose. The caller must finish consuming it synchronously.
     ReadOnlySpan<byte> GetPixels();

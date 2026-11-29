@@ -2,6 +2,7 @@
   <Project Path="src/PD.Core/PD.Core.csproj" />
   <Project Path="src/PD.Controls/PD.Controls.csproj" />
   <Project Path="src/PD.Designer/PD.Designer.csproj" />
+  <Project Path="src/PD.Geometry/PD.Geometry.csproj" />
   <Project Path="src/PD.Input/PD.Input.csproj" />
   <Project Path="src/PD.Layout/PD.Layout.csproj" />
   <Project Path="src/PD.Platform/PD.Platform.csproj" />

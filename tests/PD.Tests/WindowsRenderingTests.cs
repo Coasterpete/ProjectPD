@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PD.Geometry;
 using PD.Platform;
 using PD.Platform.Windows;
 using PD.Rendering;
@@ -16,8 +17,8 @@ namespace PD.Tests;
 [TestCategory("WindowsIntegration")]
 public sealed class WindowsRenderingTests
 {
-    private static readonly PrototypeScene Red = new(new(255, 0, 0), []);
-    private static readonly PrototypeScene Blue = new(new(0, 0, 255), []);
+    private static readonly PortableFrame Red = new(new DrawingCommandList(), new(255, 0, 0));
+    private static readonly PortableFrame Blue = new(new DrawingCommandList(), new(0, 0, 255));
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -32,7 +33,7 @@ public sealed class WindowsRenderingTests
                 [new PrototypeCommand.FillRectangle(new(24, 20, 40, 40), new(187, 53, 29)),
                  new PrototypeCommand.FillRectangle(new(24, 120, 40, 40), new(31, 103, 191))]);
             var renderer = new RecordingRenderer();
-            using var attachment = WindowsRendering.Attach(window, renderer, scene);
+            using var attachment = WindowsRendering.Attach(window, renderer, PrototypeDrawing.FrameFor(scene));
             window.IsVisible = true;
             PaintNow(window.Handle);
             Assert.AreEqual(1, renderer.Draws);
@@ -75,26 +76,107 @@ public sealed class WindowsRenderingTests
                 attachment.Invalidate();
             }
             Assert.AreEqual(queued + 1, invalidations);
-            attachment.SetScene(Blue);
+            attachment.SetFrame(Blue);
             Assert.AreEqual(queued + 1, invalidations);
             renderer.BeforeDraw = () =>
             {
                 renderer.BeforeDraw = null;
-                attachment.SetScene(Red);
+                attachment.SetFrame(Red);
                 Assert.AreNotEqual(0, NativeMethods.InvalidateRect(window.Handle, 0, 0));
                 PaintNow(window.Handle);
                 Assert.AreEqual(2, renderer.Draws);
             };
 
             PaintNow(window.Handle);
-            Assert.AreSame(Blue, renderer.LastScene);
+            Assert.AreSame(Blue, renderer.LastFrame);
             Assert.AreEqual(1, renderer.Reads, "The obsolete frame must never be borrowed for GDI.");
             Assert.AreNotEqual(0, NativeMethods.GetUpdateRect(window.Handle, 0, 0));
             PaintNow(window.Handle);
             Assert.AreEqual(3, renderer.Draws);
-            Assert.AreSame(Red, renderer.LastScene);
+            Assert.AreSame(Red, renderer.LastFrame);
             Assert.AreEqual(2, renderer.Reads);
             Assert.AreEqual(0, NativeMethods.GetUpdateRect(window.Handle, 0, 0));
+        });
+    }
+
+    [TestMethod]
+    public void ReplacingTheViewPresentsTheSameCommandsAtTheNewPosition()
+    {
+        OnDesktop(() =>
+        {
+            using var backend = CreateBackend();
+            using var window = NewWindow(backend);
+            var renderer = new RecordingRenderer();
+            var context = new DrawingContext();
+            context.FillRectangle(new(8, 8, 14, 14),
+                new LinearGradientBrush(new(12, 8), new(20, 8), [new(0, new(242, 64, 39)), new(1, new(50, 180, 201))]));
+            DrawingCommandList commands = context.Finish();
+            var initial = new PortableFrame(commands, new(8, 16, 24));
+            var replaced = new PortableFrame(commands, initial.ClearColor, new(2, 0, 0, 2, 34, 18));
+            using var attachment = WindowsRendering.Attach(window, renderer, initial);
+            window.IsVisible = true;
+            nint hwnd = window.Handle;
+            PaintNow(hwnd);
+            Assert.AreSame(initial, renderer.LastFrame);
+            double scale = renderer.LastViewport.ScaleFactor;
+            Assert.AreEqual(0x002740F2u, At(10, 12));
+            Assert.AreEqual(0x00181008u, At(54, 42));
+
+            attachment.SetFrame(replaced);
+            PaintNow(hwnd);
+            Assert.AreSame(replaced, renderer.LastFrame);
+            Assert.AreSame(initial.Commands, renderer.LastFrame!.Commands);
+            Assert.AreEqual(scale, renderer.LastViewport.ScaleFactor);
+            Assert.AreEqual(0x00181008u, At(10, 12));
+            Assert.AreEqual(0x002740F2u, At(54, 42));
+            Assert.AreEqual(1, renderer.Allocations);
+            Assert.AreEqual(0, renderer.Releases);
+
+            Assert.ThrowsExactly<ArgumentException>(() => attachment.SetFrame(new(commands, default)));
+            Assert.ThrowsExactly<ArgumentNullException>(() => attachment.SetFrame(null!));
+            Assert.AreEqual(0, NativeMethods.GetUpdateRect(hwnd, 0, 0));
+            ForceExposure(hwnd);
+            PaintNow(hwnd);
+            Assert.AreSame(replaced, renderer.LastFrame);
+            Assert.AreEqual(0x002740F2u, At(54, 42));
+            attachment.Dispose();
+            Assert.AreEqual(1, renderer.Releases);
+
+            uint At(int x, int y) => ReadClientPixel(hwnd, (int)(x * scale), (int)(y * scale));
+        });
+    }
+
+    [TestMethod]
+    public void FailedGradientFrameNeverLendsPixelsAndReplacementRecovers()
+    {
+        OnDesktop(() =>
+        {
+            using var backend = CreateBackend();
+            using var window = NewWindow(backend);
+            var renderer = new RecordingRenderer();
+            using var attachment = WindowsRendering.Attach(window, renderer, Red);
+            window.IsVisible = true;
+            nint hwnd = window.Handle;
+            PaintNow(hwnd);
+
+            var context = new DrawingContext();
+            context.FillRectangle(new(0, 0, 32, 32), new RadialGradientBrush(default, double.Epsilon,
+                [new(0, new(0, 0, 0, 120)), new(1, new(0, 0, 255))]));
+            attachment.SetFrame(new(context.Finish(), new(0, 255, 0)));
+            var failure = Assert.ThrowsExactly<DrawingConversionException>(() => PaintNow(hwnd));
+            StringAssert.Contains(failure.Message, "gradient radius");
+            StringAssert.Contains(failure.StackTrace!, nameof(SkiaCpuRenderer.Surface.Draw));
+            Assert.AreEqual(1, renderer.Reads);
+            Assert.AreEqual(0, NativeMethods.GetUpdateRect(hwnd, 0, 0));
+            PaintNow(hwnd);
+            Assert.AreEqual(2, renderer.Draws);
+
+            attachment.SetFrame(Blue);
+            PaintNow(hwnd);
+            Assert.AreSame(Blue, renderer.LastFrame);
+            Assert.AreEqual(2, renderer.Reads);
+            Assert.AreEqual(1, renderer.Allocations);
+            Assert.AreEqual(0x00FF0000u, ReadClientPixel(hwnd, 8, 8));
         });
     }
 
@@ -158,7 +240,7 @@ public sealed class WindowsRenderingTests
             PaintNow(hwnd);
             Assert.AreEqual(1, renderer.Draws);
             window.State = WindowState.Minimized;
-            attachment.SetScene(Blue);
+            attachment.SetFrame(Blue);
             ForceExposure(hwnd);
             PaintNow(hwnd);
             Assert.AreEqual(1, renderer.Draws);
@@ -166,7 +248,7 @@ public sealed class WindowsRenderingTests
             window.State = WindowState.Normal;
             PaintNow(hwnd);
             Assert.IsTrue(renderer.Draws >= 2);
-            Assert.AreSame(Blue, renderer.LastScene);
+            Assert.AreSame(Blue, renderer.LastFrame);
             Assert.AreNotEqual(0, GetWindowRect(hwnd, out Rect bounds));
             PixelSize visibleSize = window.ClientSizeInPixels;
             const uint noSendChanging = 0x0400;
@@ -176,7 +258,7 @@ public sealed class WindowsRenderingTests
                 bounds.Bottom - bounds.Top - visibleSize.Height, resizeFlags));
             Assert.IsTrue(window.ClientSizeInPixels.Width == 0 || window.ClientSizeInPixels.Height == 0);
             int drawsBeforeEmpty = renderer.Draws;
-            attachment.SetScene(Red);
+            attachment.SetFrame(Red);
             ForceExposure(hwnd);
             PaintNow(hwnd);
             Assert.AreEqual(drawsBeforeEmpty, renderer.Draws);
@@ -185,18 +267,18 @@ public sealed class WindowsRenderingTests
                 bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, resizeFlags));
             PaintNow(hwnd);
             Assert.IsTrue(renderer.Draws > drawsBeforeEmpty);
-            Assert.AreSame(Red, renderer.LastScene);
+            Assert.AreSame(Red, renderer.LastFrame);
 
             window.IsVisible = false;
             int drawsBeforeHide = renderer.Draws;
-            attachment.SetScene(Blue);
+            attachment.SetFrame(Blue);
             ForceExposure(hwnd);
             PaintNow(hwnd);
             Assert.AreEqual(drawsBeforeHide, renderer.Draws);
             window.IsVisible = true;
             PaintNow(hwnd);
             Assert.IsTrue(renderer.Draws > drawsBeforeHide);
-            Assert.AreSame(Blue, renderer.LastScene);
+            Assert.AreSame(Blue, renderer.LastFrame);
         });
     }
 
@@ -212,7 +294,7 @@ public sealed class WindowsRenderingTests
             var native = Win32Window.FindAssociatedWindow(window.Handle)!;
             Assert.ThrowsExactly<Win32Exception>(() => native.AttachRendering(renderer, Red, _ => 0));
             Assert.AreEqual(0, renderer.Allocations);
-            Assert.ThrowsExactly<ArgumentException>(() => WindowsRendering.Attach(window, renderer, new(default, [])));
+            Assert.ThrowsExactly<ArgumentException>(() => WindowsRendering.Attach(window, renderer, new(new DrawingCommandList(), default)));
 
             using var attachment = WindowsRendering.Attach(window, renderer, Red);
             Assert.ThrowsExactly<InvalidOperationException>(() => WindowsRendering.Attach(window, renderer, Red));
@@ -553,7 +635,7 @@ public sealed class WindowsRenderingTests
         internal Action? BeforeAllocate { get; set; }
         internal Action? BeforeDraw { get; set; }
         internal RenderViewport LastViewport { get; private set; }
-        internal PrototypeScene? LastScene { get; private set; }
+        internal PortableFrame? LastFrame { get; private set; }
 
         public ICpuRenderSurface CreateSurface(int pixelWidth, int pixelHeight)
         {
@@ -566,13 +648,13 @@ public sealed class WindowsRenderingTests
         {
             public int Stride => owner.BadStride ? surface.Stride + 4 : surface.Stride;
 
-            public void Draw(PrototypeScene scene, RenderViewport viewport)
+            public void Draw(PortableFrame frame, RenderViewport viewport)
             {
                 owner.Draws++;
-                owner.LastScene = scene;
+                owner.LastFrame = frame;
                 owner.LastViewport = viewport;
                 owner.BeforeDraw?.Invoke();
-                surface.Draw(scene, viewport);
+                surface.Draw(frame, viewport);
             }
 
             public ReadOnlySpan<byte> GetPixels()

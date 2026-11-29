@@ -8,32 +8,32 @@ namespace PD.Platform.Windows;
 internal static class WindowsRendering
 {
     internal static IWindowRenderAttachment Attach(
-        IPlatformWindow window, ICpuRenderer renderer, PrototypeScene scene)
+        IPlatformWindow window, ICpuRenderer renderer, PortableFrame frame)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(renderer);
-        ValidateWindowScene(scene);
+        ValidateWindowFrame(frame);
         if (window is not Win32PlatformWindow windowsWindow)
         {
             throw new ArgumentException("The window must belong to ProjectPD's Windows backend.", nameof(window));
         }
 
-        return windowsWindow.AttachRendering(renderer, scene);
+        return windowsWindow.AttachRendering(renderer, frame);
     }
 
-    internal static void ValidateWindowScene(PrototypeScene scene)
+    internal static void ValidateWindowFrame(PortableFrame frame)
     {
-        ArgumentNullException.ThrowIfNull(scene);
-        if (scene.ClearColor.Alpha != byte.MaxValue)
+        ArgumentNullException.ThrowIfNull(frame);
+        if (frame.ClearColor.Alpha != byte.MaxValue)
         {
-            throw new ArgumentException("Window frames require an opaque clear color.", nameof(scene));
+            throw new ArgumentException("Window frames require an opaque clear color.", nameof(frame));
         }
     }
 }
 
 internal interface IWindowRenderAttachment : IDisposable
 {
-    void SetScene(PrototypeScene scene);
+    void SetFrame(PortableFrame frame);
     void Invalidate();
 }
 

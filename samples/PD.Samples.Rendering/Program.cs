@@ -1,7 +1,9 @@
+using PD.Geometry;
 using PD.Platform;
 using PD.Platform.Windows;
 using PD.Rendering;
 using PD.Rendering.Skia;
+using PD.Samples.Rendering;
 
 ICpuRenderer renderer = new SkiaCpuRenderer();
 if (args is ["--offscreen"])
@@ -10,26 +12,43 @@ if (args is ["--offscreen"])
     return;
 }
 
+string mode = args switch
+{
+    [] => "Laboratory",
+    ["--zoom"] => "Zoom",
+    ["--pan"] => "Pan",
+    ["--zoom-pan"] => "Zoom + Pan",
+    ["--diagnostic"] => "Original Diagnostic",
+    ["--diagnostic-alternate"] => "Alternate Diagnostic",
+    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --diagnostic, --diagnostic-alternate, or --offscreen.")
+};
+PortableFrame initialFrame = args switch
+{
+    ["--diagnostic"] => DiagnosticFrame(),
+    ["--diagnostic-alternate"] => DiagnosticFrame(alternate: true),
+    _ => new(RenderingLaboratory.Record(), RenderingLaboratory.Background, LaboratoryView(mode))
+};
+PortableFrame? nextFrame = args is ["--diagnostic"] ? DiagnosticFrame(alternate: true) : null;
 using IPlatformBackend backend = WindowsPlatform.CreateBackend();
 backend.Initialize();
 using IPlatformWindow window = backend.CreateWindow(new WindowOptions
 {
     Title = "ProjectPD — Rendering Sample",
-    InitialClientSize = new WindowSize(800, 420)
+    InitialClientSize = new WindowSize(RenderingLaboratory.Width, RenderingLaboratory.Height)
 });
 IPlatformDispatcher dispatcher = backend.Dispatcher;
-using IWindowRenderAttachment attachment = WindowsRendering.Attach(window, renderer, PrototypeDiagnosticScene.Create());
+using IWindowRenderAttachment attachment = WindowsRendering.Attach(window, renderer, initialFrame);
 window.Closed += (_, _) => dispatcher.RequestStop();
 window.SizeChanged += (_, _) => UpdateTitle();
 window.ScaleChanged += (_, _) => UpdateTitle();
 
 UpdateTitle();
 window.IsVisible = true;
-using var changeColor = new Timer(_ =>
+using var changeColor = nextFrame is null ? null : new Timer(_ =>
 {
     try
     {
-        dispatcher.Post(() => attachment.SetScene(PrototypeDiagnosticScene.Create(alternate: true)));
+        dispatcher.Post(() => attachment.SetFrame(nextFrame));
     }
     catch (InvalidOperationException)
     {
@@ -43,12 +62,23 @@ void UpdateTitle()
     WindowSize logical = window.ClientSize;
     PixelSize pixels = window.ClientSizeInPixels;
     window.Title = FormattableString.Invariant(
-        $"ProjectPD — Rendering Sample | {logical.Width:0.#} × {logical.Height:0.#} logical | {pixels.Width} × {pixels.Height} px | {window.ScaleFactor:P0}");
+        $"ProjectPD — Rendering Sample | {mode} | {logical.Width:0.#} × {logical.Height:0.#} logical | {pixels.Width} × {pixels.Height} px | {window.ScaleFactor:P0}");
 }
+
+static PortableFrame DiagnosticFrame(bool alternate = false) =>
+    PrototypeDrawing.FrameFor(PrototypeDiagnosticScene.Create(alternate));
+
+static Affine2D LaboratoryView(string mode) => RenderingLaboratory.View(
+    mode is "Zoom" or "Zoom + Pan" ? 1.25 : 1,
+    mode is "Pan" or "Zoom + Pan" ? new(28.5, 17.25) : default);
 
 static void VerifyOffscreen(ICpuRenderer renderer)
 {
-    PrototypeScene scene = PrototypeDiagnosticScene.Create();
+    PortableFrame diagnostic = DiagnosticFrame();
+    PortableFrame alternate = DiagnosticFrame(alternate: true);
+    DrawingCommandList laboratory = RenderingLaboratory.Record();
+    PortableFrame[] views = new[] { "Laboratory", "Zoom", "Pan", "Zoom + Pan" }
+        .Select(mode => new PortableFrame(laboratory, RenderingLaboratory.Background, LaboratoryView(mode))).ToArray();
     foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
     {
         const int width = 800;
@@ -56,7 +86,8 @@ static void VerifyOffscreen(ICpuRenderer renderer)
         int pixelWidth = (int)(width * scale);
         int pixelHeight = (int)(height * scale);
         using ICpuRenderSurface surface = renderer.CreateSurface(pixelWidth, pixelHeight);
-        surface.Draw(scene, new RenderViewport(width, height, pixelWidth, pixelHeight, scale));
+        var viewport = new RenderViewport(width, height, pixelWidth, pixelHeight, scale);
+        surface.Draw(diagnostic, viewport);
         ReadOnlySpan<byte> pixels = surface.GetPixels();
         int rectangle = (int)(50 * scale) * surface.Stride + (int)(50 * scale) * 4;
         ReadOnlySpan<byte> expectedRectangle = [135, 88, 38, 255];
@@ -68,5 +99,33 @@ static void VerifyOffscreen(ICpuRenderer renderer)
         {
             throw new InvalidOperationException($"The offscreen pixel check failed at {scale:P0}.");
         }
+
+        surface.Draw(alternate, viewport);
+        if (!surface.GetPixels().Slice(rectangle, 4).SequenceEqual(new byte[] { 31, 95, 167, 255 }))
+        {
+            throw new InvalidOperationException($"The alternate diagnostic pixel check failed at {scale:P0}.");
+        }
+
+        foreach (PortableFrame frame in views)
+        {
+            surface.Draw(frame, viewport);
+            VerifyPixel(surface, viewport, frame, new(68, 86), RenderingLaboratory.SolidSample);
+            if (surface.GetPixels()[..4].SequenceEqual(new byte[] { 228, 234, 237, 255 }) is false)
+            {
+                throw new InvalidOperationException($"The laboratory clear pixel check failed at {scale:P0}.");
+            }
+        }
+    }
+}
+
+static void VerifyPixel(ICpuRenderSurface surface, RenderViewport viewport, PortableFrame frame, Point2D point, ColorRgba32 color)
+{
+    Point2D logical = frame.SceneToViewport.Transform(point);
+    int x = (int)(logical.X * viewport.ScaleFactor);
+    int y = (int)(logical.Y * viewport.ScaleFactor);
+    ReadOnlySpan<byte> expected = [color.Blue, color.Green, color.Red, color.Alpha];
+    if (!surface.GetPixels().Slice(y * surface.Stride + x * 4, 4).SequenceEqual(expected))
+    {
+        throw new InvalidOperationException($"The laboratory draw did not match its view at {viewport.ScaleFactor:P0}.");
     }
 }

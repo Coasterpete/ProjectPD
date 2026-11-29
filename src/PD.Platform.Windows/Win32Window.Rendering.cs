@@ -16,7 +16,7 @@ internal sealed partial class Win32Window
     private nuint _nextRestoreTimerId = 0x50440000;
 
     internal IWindowRenderAttachment AttachRendering(
-        ICpuRenderer renderer, PrototypeScene scene, Func<nint, int>? invalidate = null)
+        ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate = null)
     {
         nint hwnd = Handle;
         if (_rendering is not null)
@@ -24,7 +24,7 @@ internal sealed partial class Win32Window
             throw new InvalidOperationException("The window already has a rendering attachment.");
         }
 
-        var attachment = new RenderAttachment(this, renderer, scene, invalidate);
+        var attachment = new RenderAttachment(this, renderer, frame, invalidate);
         _rendering = attachment;
         try
         {
@@ -232,10 +232,10 @@ internal sealed partial class Win32Window
     }
 
     private sealed class RenderAttachment(
-        Win32Window owner, ICpuRenderer renderer, PrototypeScene scene, Func<nint, int>? invalidate)
+        Win32Window owner, ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate)
         : IWindowRenderAttachment
     {
-        private PrototypeScene _scene = scene;
+        private PortableFrame _frame = frame;
         private ICpuRenderSurface? _surface;
         private PixelSize _surfaceSize;
         private RenderViewport? _viewport;
@@ -249,11 +249,11 @@ internal sealed partial class Win32Window
         private bool _wasMinimized;
         private nuint _restoreTimerId;
 
-        public void SetScene(PrototypeScene scene)
+        public void SetFrame(PortableFrame frame)
         {
             VerifyLive();
-            WindowsRendering.ValidateWindowScene(scene);
-            _scene = scene;
+            WindowsRendering.ValidateWindowFrame(frame);
+            _frame = frame;
             Invalidate();
         }
 
@@ -453,7 +453,7 @@ internal sealed partial class Win32Window
 
             ulong requested = _requested;
             ulong target = _targetGeneration;
-            PrototypeScene scene = _scene;
+            PortableFrame frame = _frame;
             var size = new PixelSize(viewport.PixelWidth, viewport.PixelHeight);
             if (_surface is null || _surfaceSize != size)
             {
@@ -469,7 +469,7 @@ internal sealed partial class Win32Window
                 return;
             }
 
-            _surface.Draw(scene, viewport);
+            _surface.Draw(frame, viewport);
             if (!IsCurrent(hwnd, viewport, requested, target))
             {
                 return;

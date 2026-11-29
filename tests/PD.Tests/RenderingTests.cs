@@ -25,7 +25,7 @@ public sealed class RenderingTests
         source[1] = source[0];
         Assert.AreEqual(Blue, ((FillRectangle)scene.Commands[1]).Color);
         using ICpuRenderSurface surface = Renderer.CreateSurface(8, 8);
-        surface.Draw(scene, new(8, 8, 8, 8, 1));
+        surface.Draw(PrototypeDrawing.FrameFor(scene), new(8, 8, 8, 8, 1));
         Assert.AreEqual(0xFF0000FFu, Pixel(surface, 1, 1));
     }
 
@@ -78,13 +78,13 @@ public sealed class RenderingTests
         ];
         foreach (RenderViewport viewport in invalid)
         {
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => surface.Draw(scene, viewport));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => surface.Draw(PrototypeDrawing.FrameFor(scene), viewport));
         }
-        surface.Draw(scene, valid);
+        surface.Draw(PrototypeDrawing.FrameFor(scene), valid);
         Assert.HasCount(216, surface.GetPixels().ToArray());
         surface.Dispose();
         Assert.ThrowsExactly<ObjectDisposedException>(() => surface.GetPixels());
-        Assert.ThrowsExactly<ObjectDisposedException>(() => surface.Draw(scene, valid));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => surface.Draw(PrototypeDrawing.FrameFor(scene), valid));
         Assert.ThrowsExactly<ObjectDisposedException>(() => surface.Stride);
     }
 
@@ -98,7 +98,7 @@ public sealed class RenderingTests
         }
 
         using ICpuRenderSurface surface = Renderer.CreateSurface(3, 3);
-        surface.Draw(new(Red, []), new(3, 3, 3, 3, 1));
+        surface.Draw(PrototypeDrawing.FrameFor(new(Red, [])), new(3, 3, 3, 3, 1));
         using Process process = Process.GetCurrentProcess();
         ProcessModule module = process.Modules.Cast<ProcessModule>()
             .Single(module => module.ModuleName.Equals("libSkiaSharp.dll", StringComparison.OrdinalIgnoreCase));
@@ -125,7 +125,7 @@ public sealed class RenderingTests
             new FillRectangle(new(0, 0, 0, 4), Blue),
             new StrokeLine(new(0, 1), new(0, 1), 1, Blue)
         ]);
-        surface.Draw(scene, new(7, 5, 7, 5, 1));
+        surface.Draw(PrototypeDrawing.FrameFor(scene), new(7, 5, 7, 5, 1));
         Assert.AreEqual(28, surface.Stride);
         Assert.AreEqual(0xFFFF0000u, Pixel(surface, 0, 0));
         Assert.AreEqual(0xFF0000FFu, Pixel(surface, 6, 4));
@@ -136,7 +136,7 @@ public sealed class RenderingTests
         Assert.IsTrue(Math.Abs((int)(overlap >> 24) - 192) <= 1);
         Assert.IsTrue(Math.Abs((int)((overlap >> 16) & 255) - 64) <= 1);
         Assert.AreEqual(128u, overlap & 255);
-        surface.Draw(new(Blue, []), new(7, 5, 7, 5, 1));
+        surface.Draw(PrototypeDrawing.FrameFor(new(Blue, [])), new(7, 5, 7, 5, 1));
         Assert.AreEqual(0xFF0000FFu, Pixel(surface, 6, 2));
     }
 
@@ -150,7 +150,7 @@ public sealed class RenderingTests
         int width = (int)(800 * scale);
         int height = (int)(420 * scale);
         using ICpuRenderSurface surface = Renderer.CreateSurface(width, height);
-        surface.Draw(PrototypeDiagnosticScene.Create(), new(800, 420, width, height, scale));
+        surface.Draw(PrototypeDrawing.FrameFor(PrototypeDiagnosticScene.Create()), new(800, 420, width, height, scale));
         uint At(int x, int y) => Pixel(surface, (int)(x * scale), (int)(y * scale));
 
         const uint clear = 0xFFF2F5F8;

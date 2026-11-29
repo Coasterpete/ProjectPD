@@ -1,0 +1,104 @@
+using PD.Geometry;
+using SkiaSharp;
+
+namespace PD.Rendering.Skia;
+
+internal sealed class GradientShaders : IDisposable
+{
+    // Both ramps are opaque, so Skia's interpolation and premultiplication cannot
+    // alter their alpha weighting. The surface's working space is encoded sRGB.
+    private const string CombineRamps = """
+        uniform shader rgbRamp;
+        uniform shader alphaRamp;
+        half4 main(float2 point) {
+            return half4(rgbRamp.eval(point).rgb, alphaRamp.eval(point).r);
+        }
+        """;
+
+    private SKRuntimeEffect? _combineRamps;
+
+    internal SKShader Create(DrawingBrush brush, DrawingConversion conversion)
+    {
+        (bool radial, SKMatrix geometry, ExactBinary span, IReadOnlyList<GradientStop> stops) = brush switch
+        {
+            LinearGradientBrush linear => Linear(linear, conversion),
+            RadialGradientBrush circle => Radial(circle, conversion),
+            _ => throw conversion.Failure("brush", $"Unsupported brush {brush.GetType().Name}.")
+        };
+        if (!geometry.TryInvert(out _) || !SKMatrix.Concat(conversion.Matrix, geometry).TryInvert(out _))
+        {
+            throw conversion.Failure("gradient map", "Skia cannot invert the submitted gradient transform.");
+        }
+
+        var offsets = new float[stops.Count];
+        var colors = new SKColorF[stops.Count];
+        bool opaque = true;
+        for (int i = 0; i < stops.Count; i++)
+        {
+            GradientStop stop = stops[i];
+            float offset = (float)stop.Offset;
+            float interval = offset - (i == 0 ? 0 : offsets[i - 1]);
+            if (i > 0 && interval <= 0)
+            {
+                throw conversion.Failure("gradient offsets", "Distinct stops collapse after narrowing.");
+            }
+            if (interval > 0 && !float.IsFinite(1 / interval))
+            {
+                throw conversion.Failure("gradient offsets", "The native interval reciprocal exceeds the finite range.");
+            }
+
+            conversion.CheckGradientOffset(stop.Offset, offset, span);
+            offsets[i] = offset;
+            ColorRgba32 color = stop.Color;
+            float alpha = color.Alpha / 255f;
+            colors[i] = new(color.Red / 255f * alpha, color.Green / 255f * alpha, color.Blue / 255f * alpha, 1);
+            opaque &= color.Alpha == byte.MaxValue;
+        }
+
+        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
+        if (opaque)
+        {
+            return Ramp(colors);
+        }
+
+        using SKShader rgb = Ramp(colors);
+        for (int i = 0; i < stops.Count; i++)
+        {
+            float alpha = stops[i].Color.Alpha / 255f;
+            colors[i] = new(alpha, alpha, alpha, 1);
+        }
+
+        using SKShader opacity = Ramp(colors);
+        _combineRamps ??= SKRuntimeEffect.CreateShader(CombineRamps, out string error)
+            ?? throw conversion.Failure("gradient interpolation", error);
+        using var children = new SKRuntimeEffectChildren(_combineRamps)
+        {
+            ["rgbRamp"] = rgb,
+            ["alphaRamp"] = opacity
+        };
+        using var uniforms = new SKRuntimeEffectUniforms(_combineRamps);
+        return _combineRamps.ToShader(uniforms, children)
+            ?? throw conversion.Failure("gradient interpolation", "Skia could not combine the color and opacity ramps.");
+
+        SKShader Ramp(SKColorF[] values) => (radial
+            ? SKShader.CreateRadialGradient(default, 1, values, srgb, offsets, SKShaderTileMode.Clamp, geometry)
+            : SKShader.CreateLinearGradient(default, new(1, 0), values, srgb, offsets, SKShaderTileMode.Clamp, geometry))
+            ?? throw conversion.Failure("gradient shader", "Skia could not create the gradient.");
+    }
+
+    public void Dispose() => _combineRamps?.Dispose();
+
+    private static (bool, SKMatrix, ExactBinary, IReadOnlyList<GradientStop>) Linear(
+        LinearGradientBrush brush, DrawingConversion conversion)
+    {
+        (SKMatrix matrix, ExactBinary span) = conversion.LinearGradient(brush.Start, brush.End);
+        return (false, matrix, span, brush.Stops);
+    }
+
+    private static (bool, SKMatrix, ExactBinary, IReadOnlyList<GradientStop>) Radial(
+        RadialGradientBrush brush, DrawingConversion conversion)
+    {
+        (SKMatrix matrix, ExactBinary span) = conversion.RadialGradient(brush.Center, brush.Radius);
+        return (true, matrix, span, brush.Stops);
+    }
+}

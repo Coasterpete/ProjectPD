@@ -1,0 +1,334 @@
+using PD.Geometry;
+using SkiaSharp;
+using static PD.Rendering.DrawingCommand;
+
+namespace PD.Rendering.Skia;
+
+internal static class DrawingReplay
+{
+    internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale)
+    {
+        using var gradients = new GradientShaders();
+        Run(canvas, commands, view, scale, gradients);
+    }
+
+    internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale,
+        GradientShaders gradients)
+    {
+        DeviceTransform transform = DeviceTransform.From(Affine2D.CreateScale(scale, scale)).Prepend(view);
+        var stack = new Stack<(DeviceTransform Transform, int SaveCount)>();
+        using var paint = new SKPaint { IsAntialias = true };
+        int root = canvas.Save();
+        try
+        {
+            foreach (DrawingCommand command in commands.Commands)
+            {
+                switch (command)
+                {
+                    case Transform push:
+                        stack.Push((transform, canvas.Save()));
+                        transform = transform.Prepend(push.LocalToParent);
+                        break;
+                    case ClipRectangle or ClipPath:
+                        stack.Push((transform, canvas.Save()));
+                        ReplayShape(canvas, command, transform, paint, gradients);
+                        break;
+                    case Restore:
+                        (transform, int saveCount) = stack.Pop();
+                        canvas.RestoreToCount(saveCount);
+                        break;
+                    case Draw:
+                        ReplayShape(canvas, command, transform, paint, gradients);
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            canvas.RestoreToCount(root);
+        }
+    }
+
+    private static void ReplayShape(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, SKPaint paint,
+        GradientShaders gradients)
+    {
+        if (transform.IsSingular || IsEmpty(command))
+        {
+            if (command is ClipRectangle or ClipPath)
+            {
+                canvas.ClipRect(SKRect.Empty);
+            }
+
+            return;
+        }
+
+        Point2D anchor = Anchor(command);
+        // Native primitives derive data such as oval centers in float. Rebase large
+        // local positions and large pans even when the submitted edges are exact.
+        if (Math.Abs(anchor.X) >= 65_536 || Math.Abs(anchor.Y) >= 65_536 ||
+            (anchor != default && (transform.X.Abs() > 1_048_576d || transform.Y.Abs() > 1_048_576d)))
+        {
+            Submit(canvas, command, transform, anchor, paint, gradients);
+            return;
+        }
+
+        try
+        {
+            Submit(canvas, command, transform, default, paint, gradients);
+        }
+        catch (DrawingConversionException) when (anchor != default)
+        {
+            // All conversion checks precede any change to canvas state.
+            Submit(canvas, command, transform, anchor, paint, gradients);
+        }
+    }
+
+    private static void Submit(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, Point2D origin,
+        SKPaint paint, GradientShaders gradients)
+    {
+        var conversion = new DrawingConversion(transform, origin, command.GetType().Name);
+        if (command is Draw draw)
+        {
+            paint.Style = draw.Style is null ? SKPaintStyle.Fill : SKPaintStyle.Stroke;
+            if (draw.Brush is SolidBrush solid)
+            {
+                paint.Color = ToColor(solid.Color);
+            }
+            else
+            {
+                // Shader coordinates share the shape's origin, with independent
+                // precision checks so paint data cannot affect path topology.
+                var gradientConversion = new DrawingConversion(transform, origin, draw.Brush.GetType().Name);
+                using SKShader shader = gradients.Create(draw.Brush, gradientConversion);
+                paint.Color = SKColors.White;
+                paint.Shader = shader;
+                try
+                {
+                    SubmitGeometry(canvas, command, conversion, paint);
+                }
+                finally
+                {
+                    paint.Shader = null;
+                }
+                return;
+            }
+        }
+
+        SubmitGeometry(canvas, command, conversion, paint);
+    }
+
+    private static void SubmitGeometry(SKCanvas canvas, DrawingCommand command, DrawingConversion conversion, SKPaint paint)
+    {
+        switch (command)
+        {
+            case Rectangle rect:
+                SKRect rectBounds = conversion.Rectangle(rect.Bounds);
+                SetMatrix(canvas, conversion, paint, rect.Style);
+                canvas.DrawRect(rectBounds, paint);
+                break;
+            case RoundedRectangle rounded:
+                SKRect roundedBounds = conversion.Rectangle(rounded.Shape.Bounds);
+                Size2D radii = rounded.Shape.CornerRadii;
+                if (radii.Width == 0 || radii.Height == 0)
+                {
+                    SetMatrix(canvas, conversion, paint, rounded.Style);
+                    canvas.DrawRect(roundedBounds, paint);
+                    break;
+                }
+
+                (float rx, float ry) = conversion.Radii(radii, rounded.Shape.Bounds, roundedBounds);
+                SetMatrix(canvas, conversion, paint, rounded.Style);
+                canvas.DrawRoundRect(roundedBounds, rx, ry, paint);
+                break;
+            case Ellipse ellipse:
+                SKRect oval = conversion.Rectangle(ellipse.Shape.Bounds);
+                SetMatrix(canvas, conversion, paint, ellipse.Style);
+                canvas.DrawOval(oval, paint);
+                break;
+            case Line line:
+                SKPoint start = conversion.Point(line.Shape.Start);
+                SKPoint end = conversion.Point(line.Shape.End);
+                if (start == end)
+                {
+                    throw conversion.Failure("line endpoints", "Distinct endpoints collapse after narrowing.");
+                }
+
+                DrawLine(canvas, conversion, start, end, paint, line.Style!);
+                break;
+            case PathDraw drawPath:
+                using (SKPath path = BuildPath(drawPath.Shape, conversion, filling: drawPath.Style is null))
+                {
+                    SetMatrix(canvas, conversion, paint, drawPath.Style);
+                    canvas.DrawPath(path, paint);
+                }
+                break;
+            case ClipRectangle clip:
+                SKRect rectangle = conversion.Rectangle(clip.Bounds);
+                canvas.SetMatrix(conversion.Matrix);
+                canvas.ClipRect(rectangle, SKClipOperation.Intersect, antialias: true);
+                break;
+            case ClipPath clip:
+                using (SKPath path = BuildPath(clip.Shape, conversion, filling: true))
+                {
+                    canvas.SetMatrix(conversion.Matrix);
+                    canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
+                }
+                break;
+        }
+    }
+
+    internal static SKPath BuildPath(Path2D path, DrawingConversion conversion, bool filling)
+    {
+        using var builder = new SKPathBuilder
+        {
+            FillType = path.FillRule == FillRule.EvenOdd ? SKPathFillType.EvenOdd : SKPathFillType.Winding
+        };
+        var submitted = new Dictionary<SKPoint, Point2D>();
+        PathContour2D? soleContour = null;
+        int emittedContours = 0;
+
+        foreach (PathContour2D contour in path.Contours)
+        {
+            if (!HasExtent(contour) || (filling && PathTopology.IsCollinear(contour)))
+            {
+                continue;
+            }
+
+            emittedContours++;
+            soleContour = contour;
+            Point2D start = contour.Start;
+            builder.MoveTo(Convert(start, contour.Segments[0].GetType().Name));
+            foreach (PathSegment2D segment in contour.Segments)
+            {
+                string family = segment.GetType().Name;
+                SKPoint end = Convert(segment.End, family);
+                switch (segment)
+                {
+                    case LinePathSegment2D:
+                        builder.LineTo(end);
+                        break;
+                    case QuadraticBezierSegment2D quadratic:
+                        builder.QuadTo(Convert(quadratic.Control, family), end);
+                        break;
+                    case CubicBezierSegment2D cubic:
+                        builder.CubicTo(Convert(cubic.Control1, family), Convert(cubic.Control2, family), end);
+                        break;
+                    case RationalQuadraticBezierSegment2D conic:
+                        SKPoint control = Convert(conic.Control, family);
+                        float weight = conversion.ConicWeight(start, conic.Control, conic.End, conic.Weight);
+                        if (weight == 1f)
+                        {
+                            builder.QuadTo(control, end);
+                        }
+                        else
+                        {
+                            builder.ConicTo(control, end, weight);
+                        }
+
+                        break;
+                    default:
+                        throw conversion.Failure("path segment", $"Unsupported segment {segment.GetType().Name}.");
+                }
+
+                start = segment.End;
+            }
+
+            if (contour.IsClosed)
+            {
+                builder.Close();
+            }
+        }
+
+        if (filling && !conversion.PathDefinitionIsExact &&
+            (emittedContours != 1 || !PathTopology.PreservesSimpleContour(soleContour!, submitted)))
+        {
+            throw conversion.Failure("path topology",
+                "Narrowing changes the definition of a contour whose winding and contacts cannot be guaranteed.");
+        }
+
+        return builder.Detach();
+
+        SKPoint Convert(Point2D point, string family)
+        {
+            SKPoint native = conversion.Point(point, family);
+            if (submitted.TryGetValue(native, out Point2D previous) && previous != point)
+            {
+                throw conversion.Failure("path points", FormattableString.Invariant(
+                    $"{family} points {previous} and {point} collapse to ({native.X:R}, {native.Y:R})."));
+            }
+
+            submitted[native] = point;
+            return native;
+        }
+    }
+
+    private static bool HasExtent(PathContour2D contour) => PathTopology.Points(contour).Any(point => point != contour.Start);
+
+    private static bool IsEmpty(DrawingCommand command) => command switch
+    {
+        Rectangle rect => IsEmpty(rect.Bounds),
+        RoundedRectangle rounded => IsEmpty(rounded.Shape.Bounds),
+        Ellipse ellipse => IsEmpty(ellipse.Shape.Bounds),
+        Line line => line.Shape.Start == line.Shape.End,
+        PathDraw path => !path.Shape.Contours.Any(HasExtent),
+        ClipRectangle clip => IsEmpty(clip.Bounds),
+        ClipPath clip => !clip.Shape.Contours.Any(HasExtent),
+        _ => false
+    };
+
+    private static bool IsEmpty(Rect2D bounds) => bounds.Width == 0 || bounds.Height == 0;
+
+    private static Point2D Anchor(DrawingCommand command) => command switch
+    {
+        Rectangle rect => new(rect.Bounds.X, rect.Bounds.Y),
+        RoundedRectangle rounded => new(rounded.Shape.Bounds.X, rounded.Shape.Bounds.Y),
+        Ellipse ellipse => new(ellipse.Shape.Bounds.X, ellipse.Shape.Bounds.Y),
+        Line line => line.Shape.Start,
+        PathDraw path => path.Shape.Contours.First(HasExtent).Start,
+        ClipRectangle clip => new(clip.Bounds.X, clip.Bounds.Y),
+        ClipPath clip => clip.Shape.Contours.First(HasExtent).Start,
+        _ => default
+    };
+
+    private static void SetMatrix(SKCanvas canvas, DrawingConversion conversion, SKPaint paint, StrokeStyle? style)
+    {
+        if (style is not null)
+        {
+            conversion.ApplyStroke(paint, style);
+        }
+
+        canvas.SetMatrix(conversion.Matrix);
+    }
+
+    private static void DrawLine(SKCanvas canvas, DrawingConversion conversion, SKPoint start, SKPoint end,
+        SKPaint paint, StrokeStyle style)
+    {
+        conversion.ApplyStroke(paint, style);
+        SKMatrix matrix = conversion.Matrix;
+        double dx = (double)end.X - start.X;
+        double dy = (double)end.Y - start.Y;
+        double deviceLength = double.Hypot(matrix.ScaleX * dx + matrix.SkewX * dy, matrix.SkewY * dx + matrix.ScaleY * dy);
+        double determinant = (double)matrix.ScaleX * matrix.ScaleY - (double)matrix.SkewX * matrix.SkewY;
+        double deviceWidth = paint.StrokeWidth * Math.Abs(determinant) * double.Hypot(dx, dy) / deviceLength;
+        if (deviceWidth >= 0.5)
+        {
+            canvas.SetMatrix(matrix);
+            canvas.DrawLine(start, end, paint);
+            return;
+        }
+
+        // Skia can substitute a hairline when a stroke projects to a fraction of a
+        // pixel. Ask its stroker for the local shape before applying the canvas map.
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(start);
+        builder.LineTo(end);
+        using SKPath centerline = builder.Detach();
+        using SKPath outline = paint.GetFillPath(centerline)
+            ?? throw conversion.Failure("line outline", "Skia could not generate a filled outline.");
+        paint.Style = SKPaintStyle.Fill;
+        canvas.SetMatrix(matrix);
+        canvas.DrawPath(outline, paint);
+    }
+
+    internal static SKColor ToColor(ColorRgba32 color) => new(color.Red, color.Green, color.Blue, color.Alpha);
+}

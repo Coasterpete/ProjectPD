@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using SkiaSharp;
-using static PD.Rendering.PrototypeCommand;
 
 namespace PD.Rendering.Skia;
 
@@ -11,15 +10,18 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
     internal SkiaCpuRenderer() { }
 
     ICpuRenderSurface ICpuRenderer.CreateSurface(int pixelWidth, int pixelHeight) =>
-        new Surface(pixelWidth, pixelHeight);
+        CreateSurface(pixelWidth, pixelHeight);
 
-    private sealed unsafe class Surface : ICpuRenderSurface
+    internal Surface CreateSurface(int pixelWidth, int pixelHeight) => new(pixelWidth, pixelHeight);
+
+    internal sealed unsafe class Surface : ICpuRenderSurface
     {
         private readonly Thread _owner = Thread.CurrentThread;
         private readonly int _width;
         private readonly int _height;
         private readonly int _stride;
         private readonly int _length;
+        private readonly GradientShaders _gradients = new();
         private void* _pixels;
         private SKSurface? _surface;
         private bool _hasFrame;
@@ -64,11 +66,11 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             }
         }
 
-        public void Draw(PrototypeScene scene, RenderViewport viewport)
+        public void Draw(PortableFrame frame, RenderViewport viewport)
         {
             SKSurface surface = VerifyLive();
             _hasFrame = false;
-            ArgumentNullException.ThrowIfNull(scene);
+            ArgumentNullException.ThrowIfNull(frame);
             float scale = (float)viewport.ScaleFactor;
             if (!double.IsFinite(viewport.LogicalWidth) || viewport.LogicalWidth < 0 ||
                 !double.IsFinite(viewport.LogicalHeight) || viewport.LogicalHeight < 0 ||
@@ -79,67 +81,8 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             }
 
             SKCanvas canvas = surface.Canvas;
-            int restoreCount = canvas.Save();
-            try
-            {
-                canvas.Clear(ToColor(scene.ClearColor));
-                canvas.Scale(scale);
-                using var paint = new SKPaint { IsAntialias = true, StrokeCap = SKStrokeCap.Butt };
-                foreach (PrototypeCommand command in scene.Commands)
-                {
-                    switch (command)
-                    {
-                        case FillRectangle rectangle:
-                            Fill(paint, rectangle.Color);
-                            canvas.DrawRect(ToRect(rectangle.Bounds), paint);
-                            break;
-                        case FillRoundedRectangle rounded:
-                            Fill(paint, rounded.Color);
-                            canvas.DrawRoundRect(ToRect(rounded.Bounds), rounded.Radius, rounded.Radius, paint);
-                            break;
-                        case FillEllipse ellipse:
-                            Fill(paint, ellipse.Color);
-                            canvas.DrawOval(ToRect(ellipse.Bounds), paint);
-                            break;
-                        case StrokeLine line:
-                            Stroke(paint, line.Width, line.Color);
-                            canvas.DrawLine(ToPoint(line.Start), ToPoint(line.End), paint);
-                            break;
-                        case StrokeQuadratic quadratic:
-                            Stroke(paint, quadratic.Width, quadratic.Color);
-                            using (var path = new SKPathBuilder())
-                            {
-                                path.MoveTo(ToPoint(quadratic.Start));
-                                path.QuadTo(ToPoint(quadratic.Control), ToPoint(quadratic.End));
-                                DrawPath(canvas, path, paint);
-                            }
-                            break;
-                        case StrokeCubic cubic:
-                            Stroke(paint, cubic.Width, cubic.Color);
-                            using (var path = new SKPathBuilder())
-                            {
-                                path.MoveTo(ToPoint(cubic.Start));
-                                path.CubicTo(ToPoint(cubic.Control1), ToPoint(cubic.Control2), ToPoint(cubic.End));
-                                DrawPath(canvas, path, paint);
-                            }
-                            break;
-                        case StrokeConic conic:
-                            Stroke(paint, conic.Width, conic.Color);
-                            using (var path = new SKPathBuilder())
-                            {
-                                path.MoveTo(ToPoint(conic.Start));
-                                path.ConicTo(ToPoint(conic.Control), ToPoint(conic.End), conic.Weight);
-                                DrawPath(canvas, path, paint);
-                            }
-                            break;
-                    }
-                }
-            }
-            finally
-            {
-                canvas.RestoreToCount(restoreCount);
-            }
-
+            canvas.Clear(DrawingReplay.ToColor(frame.ClearColor));
+            DrawingReplay.Run(canvas, frame.Commands, frame.SceneToViewport, viewport.ScaleFactor, _gradients);
             _hasFrame = true;
         }
 
@@ -165,12 +108,19 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             _surface = null;
             try
             {
-                surface.Dispose();
+                _gradients.Dispose();
             }
             finally
             {
-                NativeMemory.Free(_pixels);
-                _pixels = null;
+                try
+                {
+                    surface.Dispose();
+                }
+                finally
+                {
+                    NativeMemory.Free(_pixels);
+                    _pixels = null;
+                }
             }
         }
 
@@ -188,27 +138,5 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             }
         }
 
-        private static void DrawPath(SKCanvas canvas, SKPathBuilder builder, SKPaint paint)
-        {
-            using SKPath path = builder.Detach();
-            canvas.DrawPath(path, paint);
-        }
-
-        private static void Fill(SKPaint paint, PrototypeColor color)
-        {
-            paint.Style = SKPaintStyle.Fill;
-            paint.Color = ToColor(color);
-        }
-
-        private static void Stroke(SKPaint paint, float width, PrototypeColor color)
-        {
-            paint.Style = SKPaintStyle.Stroke;
-            paint.StrokeWidth = width;
-            paint.Color = ToColor(color);
-        }
-
-        private static SKColor ToColor(PrototypeColor color) => new(color.Red, color.Green, color.Blue, color.Alpha);
-        private static SKPoint ToPoint(PrototypePoint point) => new(point.X, point.Y);
-        private static SKRect ToRect(PrototypeRect rect) => SKRect.Create(rect.X, rect.Y, rect.Width, rect.Height);
     }
 }

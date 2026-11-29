@@ -1,6 +1,6 @@
-# M2.2 rendering foundation
+# Rendering foundation
 
-ProjectPD draws an immutable diagnostic scene into a CPU surface and presents the completed pixels to a native window. The same scene runs offscreen. SkiaSharp converts ProjectPD commands to raster operations. ProjectPD retains the logical coordinates and curve parameters used to describe the scene. Future editable documents and generated C# use ProjectPD geometry and drawing contracts. [Vector geometry requirements](VectorGeometryRequirements.md)
+ProjectPD draws an immutable portable frame into a CPU surface and presents the completed pixels to a native window. The same frame runs offscreen. SkiaSharp converts ProjectPD commands to raster operations. ProjectPD retains the logical coordinates and curve parameters used to describe the scene. Future editable documents and generated C# use ProjectPD geometry and drawing contracts. [Vector geometry requirements](VectorGeometryRequirements.md)
 
 ## Projects and internal contracts
 
@@ -16,15 +16,29 @@ ProjectPD draws an immutable diagnostic scene into a CPU surface and presents th
 `PD.Rendering` grants internal access to the Windows adapter, Skia adapter, rendering sample, and tests. `PD.Platform.Windows` and `PD.Rendering.Skia` grant it to the rendering sample and tests. The existing windowing sample receives `PD.Rendering` through its Windows backend reference. The prototype adds zero exported types or public platform API members.
 
 ```text
+PortableFrame(DrawingCommandList commands, ColorRgba32 clearColor,
+              Affine2D? sceneToViewport = null)
 RenderViewport(double LogicalWidth, double LogicalHeight,
                int PixelWidth, int PixelHeight, double ScaleFactor)
 ICpuRenderer.CreateSurface(int pixelWidth, int pixelHeight) -> ICpuRenderSurface
-ICpuRenderSurface.Draw(PrototypeScene scene, RenderViewport viewport)
+ICpuRenderSurface.Draw(PortableFrame frame, RenderViewport viewport)
 ICpuRenderSurface.GetPixels() -> ReadOnlySpan<byte>
 ICpuRenderSurface.Stride -> int
 ICpuRenderSurface.Dispose()
 SkiaCpuRenderer()
 
+WindowsRendering.Attach(IPlatformWindow window, ICpuRenderer renderer,
+                        PortableFrame frame) -> IWindowRenderAttachment
+IWindowRenderAttachment.SetFrame(PortableFrame frame)
+IWindowRenderAttachment.Invalidate()
+IWindowRenderAttachment.Dispose()
+```
+
+The frame defaults to an identity view. Its transform maps scene geometry to viewport logical units before the target's effective display scale is applied. The viewport and CPU surface supply target dimensions separately. The attachment stores the last frame and borrows the surface's pixels after each successful draw.
+
+### Original M2.2 fixture
+
+```text
 PrototypeColor(byte Red, byte Green, byte Blue, byte Alpha = 255)
 PrototypePoint(float X, float Y)
 PrototypeRect(float X, float Y, float Width, float Height)
@@ -44,12 +58,6 @@ StrokeCubic(PrototypePoint Start, PrototypePoint Control1, PrototypePoint Contro
             PrototypePoint End, float Width, PrototypeColor Color)
 StrokeConic(PrototypePoint Start, PrototypePoint Control, PrototypePoint End,
             float Weight, float Width, PrototypeColor Color)
-
-WindowsRendering.Attach(IPlatformWindow window, ICpuRenderer renderer,
-                        PrototypeScene scene) -> IWindowRenderAttachment
-IWindowRenderAttachment.SetScene(PrototypeScene scene)
-IWindowRenderAttachment.Invalidate()
-IWindowRenderAttachment.Dispose()
 ```
 
 The scene copies commands and preserves their order. Coordinates, bounds, stroke widths, radii, and weights must be finite. A zero-area fill covers zero pixels. The corner radius lies between zero and half the shorter side. Zero radius gives square corners. Strokes use positive widths and butt caps. A segment with all points coincident covers zero area. Curves with coincident endpoints and distinct control points can still draw. Conics use positive middle weights and endpoint weights of one. The fixture includes a quarter circle of radius 78 logical units with a middle weight of `sqrt(1/2)`. The command names and floating-point representation are specific to the prototype.
@@ -59,7 +67,7 @@ The scene copies commands and preserves their order. Coordinates, bounds, stroke
 | Item | Contract |
 | --- | --- |
 | Orientation and channels | Top-down, upper-left origin. Byte order is blue, green, red, alpha. |
-| Color and alpha | sRGB with premultiplied BGRA8 and source-over drawing. Offscreen clears may be transparent. Window scenes composite onto an opaque clear before GDI transfer. |
+| Color and alpha | sRGB with premultiplied BGRA8 and source-over drawing. Offscreen clears may be transparent. Window frames composite onto an opaque clear before GDI transfer. |
 | Stride | Exactly `checked(width × 4)` bytes. The presenter validates the stride and byte length before native access. |
 | Allocation | Strictly positive physical dimensions, checked row and allocation sizes, at most 128 MiB per backing buffer. These checks precede allocation. |
 | Ownership | The Skia adapter allocates native memory and creates a CPU Skia surface over it. The caller owns the disposable surface. Operations use the creating thread. Disposal releases the Skia surface before backing memory. Partial acquisition frees acquired storage. |

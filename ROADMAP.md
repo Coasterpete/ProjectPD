@@ -71,14 +71,21 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 - Implement an internal CPU pixel exchange, a SkiaSharp CPU adapter, and Win32 GDI presentation. Verify offscreen drawing, native paint and invalidation, resize and DPI handling, and deterministic teardown with the rendering sample on Windows x64 and x86. [Rendering foundation](docs/RenderingFoundation.md) · [Windows presentation and verification](docs/WindowsPresentation.md)
 - Preserve the bounded diagnostic fixture and track the baseline placement assertion, bounded restore follow-up, genuine mixed-DPI behavior, ARM64, non-Windows runtime, and Windows-owned nested loops. [M2.2 follow-up register](docs/WindowsPresentation.md#m22-follow-up-register)
 
-## M2.3 portable drawing and vector geometry proposal
+## M2.3.1 portable drawing and vector geometry
 
-- Review exact C# signatures for double-precision primitives and typed mathematical paths in a proposed independent `PD.Geometry` assembly. Retain source definitions for future spline editing, SVG interoperability, and deterministic C# generation. [Geometry proposal](docs/GeometryArchitectureProposal.md)
-- Review a portable drawing context that records immutable command lists for replay. Verify the 0.25 physical pixel conversion target independently of antialiased coverage. After approval, first implement solid-brush drawing and native-verb paths offscreen through the existing Skia adapter. Stage gradient realization and native seam migration separately. [Drawing proposal](docs/DrawingApiProposal.md) · [Fidelity test plan](docs/VectorFidelityTestPlan.md)
+- Implemented double-precision primitives and four typed path segments in the independent `PD.Geometry` assembly. Implemented solid-brush drawing and immutable command lists with shared Skia CPU replay. Verified direct conversion against the physical-pixel budget and checked both original diagnostic variants. [Geometry API](docs/GeometryArchitectureProposal.md) · [Drawing API](docs/DrawingApiProposal.md) · [Fidelity evidence](docs/VectorFidelityTestPlan.md)
+- Kept the prototype attachment and used a compatibility translation for native replay. Identified portable frame integration and gradient realization as the next work. [Prototype migration](docs/DrawingApiProposal.md#prototype-migration) · [Native follow-up register](docs/WindowsPresentation.md#m22-follow-up-register)
 
-## Proposed M2.4 mathematics review
+## M2 portable rendering phases
 
-- Seek separate approval to review reusable numerical and spline functionality in QuantumDynamixLib. Keep ProjectPD-specific `PD.Geometry` mathematics and a neutral shared library open as ownership options. Any extraction or repository dependency is a separate decision. [M2.4 review proposal](docs/QuantumDynamixLibMathematicsReviewProposal.md)
+| Phase | Scope |
+| --- | --- |
+| A. Complete portable drawing and native frame integration | Present immutable command lists through the portable CPU frame boundary. Add linear and radial gradients, establish independent zoom and pan diagnostics, and verify native painting and byte-identical original diagnostic frames. [Drawing API](docs/DrawingApiProposal.md) · [Reference verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification) |
+| B. Advanced mathematical vector geometry and spline capabilities | Design and verify advanced curve and spline evaluation, fitting, bounds, and device-space approximation. The earlier proposed M2.4 review of reusable mathematics remains a separate owner decision within planning for this phase. [Mathematics review proposal](docs/QuantumDynamixLibMathematicsReviewProposal.md) |
+| C. Typography, images, and vector assets | Design portable text, raster image drawing, and an editable vector asset model with interchange requirements. |
+| D. Rendering laboratory, optimization, and consolidation | Expand coverage across rendering features, measure representative workloads, and optimize replay and resource reuse against recorded baselines. |
+
+Phase A is implemented and ready for owner review.
 
 ## Permanent visual designer and code-generation objectives
 
@@ -96,11 +103,12 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 
 ## Provisional future milestones
 
-- Revisit Windows-owned nested loops when rendering or designer functionality establishes a concrete responsiveness requirement.
-- Linux and macOS backends are candidates for later milestones.
-- Define platform-independent input, clipboard, display, DPI, cursor, and other system integration contracts as needed.
-- Develop the layout, input, controls, and themes needed for desktop interfaces in later approved work.
-- Define the versioned interface document format and design serialization, then develop code generation and designer capabilities.
-- Validate the framework against the needs of applications such as QUANTUM DYNAMIX and SOUNDWAVE#.
+| Milestone area | Scope |
+| --- | --- |
+| Visual trees, layout, and input | Establish retained visual composition, measurement and arrangement, invalidation, hit testing, routing, and focus. Revisit Windows-owned nested loops as responsiveness requirements emerge. |
+| Controls and themes | Build foundational desktop controls and the styling and theming contracts exercised by handwritten and generated interfaces. |
+| Cross-platform integration | Qualify Linux and macOS backends and extend portable input, clipboard, display, DPI, cursor, and other system integration. |
+| Visual design, serialization, and C# generation | Build the native drag-and-drop designer around versioned design documents, editable geometry, and deterministic generation of readable C#. |
+| Application validation | Exercise the framework against applications such as QUANTUM DYNAMIX and SOUNDWAVE#. |
 
 Future milestone ordering is provisional. The owner approves the scope, order, and start of each future milestone.

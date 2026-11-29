@@ -6,6 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
     <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
     <PackageReference Include="SkiaSharp" Version="[4.158.0]" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="[4.158.0]" GeneratePathProperty="true" />

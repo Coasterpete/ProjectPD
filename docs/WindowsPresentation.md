@@ -1,13 +1,13 @@
-# M2.2 Windows presentation
+# Windows presentation
 
 The Windows attachment owns a CPU surface for one live ProjectPD window. The renderer supplies completed pixels through the [CPU exchange](RenderingFoundation.md#pixel-exchange-and-ownership). The Windows bridge borrows a paint DC and uses a top-down 32-bit `BI_RGB` DIB with `SetDIBitsToDevice`. GDI transfers 1:1 and clips to the paint DC. A fully clipped region waits for another paint trigger. [SetDIBitsToDevice](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setdibitstodevice)
 
 ## Attachment and paint
 
 - Attach once, on the owning thread, after native creation returns. Failed registration or initial invalidation rolls the attachment back and leaves the HWND available. Surface allocation occurs on the first eligible paint.
-- `SetScene` replaces the immutable snapshot and advances the requested generation. `Invalidate` advances it for unchanged content. Repeated requests share one outstanding full-client invalidation. Native exposure can redraw an already presented generation.
+- `SetFrame` replaces the immutable portable frame and advances the requested generation. It accepts new content, a changed scene-to-viewport transform over the same commands, or both. `Invalidate` advances the generation for unchanged content. Repeated requests share one outstanding full-client invalidation. Native exposure can redraw an already presented generation.
 - An attached window validates a real update region with paired `BeginPaint` and `EndPaint`. A nested paint validates its region and leaves a newer generation pending. The outer paint is the only active frame. It can schedule a follow-up for newer work. Unattached windows take the default processing path. [BeginPaint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-beginpaint)
-- Draw from one scene and viewport snapshot. Recheck lifetime, geometry, eligibility, and requested generation before borrowing and submitting pixels. Advance the presented generation after a successful transfer. Discard obsolete frames.
+- Draw from one portable frame and one measured viewport. Recheck lifetime, geometry, eligibility, and requested generation before borrowing and submitting pixels. Advance the presented generation after a successful transfer. Discard obsolete frames.
 - A minimize-to-restore transition requests an immediate paint and one native follow-up invalidation after 350 ms. On the test desktop, DWM could leave the restored client blank after the first successful GDI transfer. The one-shot timer covers that transition, and cancels on suspension, detach, or a failed frame. Its callback only invalidates. Drawing still runs in `WM_PAINT`.
 - A failed allocation, draw, or presentation leaves work dirty. An explicit invalidation, eligible target transition, or real native update region can retry. Failures surface after cleanup through the original M1.6.1 scope or the backend's host-callback boundary. Secondary cleanup failures accompany the primary exception. [Dispatcher failures](DispatcherArchitecture.md#stop-disposal-and-failures)
 
@@ -22,6 +22,8 @@ Managed close and forced disposal disable frame admission before `DestroyWindow`
 The prototype uses whole-window rasterization, opaque compositing, and one backing buffer per window in steady state. Transparent top-level windows, continuous animation, and accelerated presentation need separate design work.
 
 ## Verification
+
+[M2 Phase A verification](VectorFidelityTestPlan.md#m2-phase-a-verification) covers the portable attachment and original diagnostic bytes. The results below record M2.2.
 
 Solution restore, RID-neutral Debug and Release builds, MSTest discovery, and all project-level builds succeeded with zero build warnings or errors. The final matrix ran 169 tests in each configuration, including the 145 unchanged baseline cases and 24 new rendering cases. All passed with zero skipped. An earlier native placement assertion in `ShowsAndHidesIndependentlyWithoutMovingResizingActivatingOrReordering` failed intermittently and also reproduced on the untouched M2.1 baseline.
 

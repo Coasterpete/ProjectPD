@@ -4,18 +4,19 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## Solution structure
 
-`ProjectPD.slnx` contains eleven class libraries, one MSTest project, and two standalone samples. All fourteen projects target `net10.0` with nullable reference types and implicit usings enabled.
+`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and two standalone samples. All fifteen projects target `net10.0` with nullable reference types and implicit usings enabled.
 
 | Project | Planned area |
 | --- | --- |
 | `PD.Core` | Shared framework foundations |
 | `PD.Controls` | GUI controls |
 | `PD.Designer` | Visual interface designer |
+| `PD.Geometry` | Portable double-precision geometry and immutable mathematical paths |
 | `PD.Input` | Input handling |
 | `PD.Layout` | Layout |
 | `PD.Platform` | Platform-independent windowing contracts |
 | `PD.Platform.Windows` | Windows platform integration |
-| `PD.Rendering` | Renderer-independent CPU pixel exchange and logical diagnostic scene |
+| `PD.Rendering` | Portable drawing recorder, brushes, and internal CPU frame and pixel exchange |
 | `PD.Rendering.Skia` | SkiaSharp CPU rasterization adapter |
 | `PD.Serialization` | Serialization |
 | `PD.Themes` | Themes |
@@ -36,6 +37,8 @@ Future input, clipboard, display, DPI, cursor, and system integration APIs will 
 ## Vector-first rendering
 
 The M2.2 prototype draws ProjectPD scene data offscreen with SkiaSharp CPU and presents opaque window frames with Win32 GDI. Paint is on demand, with live backing dimensions and display scale on each eligible frame. The Skia dependency belongs to the adapter, the GDI bridge belongs to the Windows backend, and application composition chooses the renderer. The prototype contracts are internal. [Rendering foundation](docs/RenderingFoundation.md) · [Windows presentation](docs/WindowsPresentation.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
+
+M2.3.1 adds immutable double-precision primitives and paths, with a drawing context that records solid fills, strokes, transforms, and clips. Phase A adds linear and radial gradients and replays the same immutable command list through the offscreen and native portable frame contract. A frame's view transform is independent of the display scale. Conversion checks the mathematical geometry submitted to Skia against a physical-pixel budget. [Geometry API](docs/GeometryArchitectureProposal.md) · [Drawing API](docs/DrawingApiProposal.md) · [Fidelity and verification](docs/VectorFidelityTestPlan.md)
 
 ProjectPD will preserve editable mathematical geometry for scalable icons, borders, shapes, clipping paths, and custom controls. Interfaces will be authored in logical coordinates and rendered at the effective backing-surface resolution. Designer zoom and operating-system display scaling will remain independent. Curve approximation will adapt to the transformed geometry's screen-space accuracy requirements, and raster images will be supported as assets. [Vector geometry requirements](docs/VectorGeometryRequirements.md) · [Rendering requirements](docs/RenderingRequirements.md)
 
@@ -80,3 +83,7 @@ foreach ($configuration in 'Debug', 'Release') {
 The native suite covers window DPI and frame sizing, simulated DPI transitions, reentrant geometry and teardown, host callback failure reporting, exception ordering, rollback retry, concurrent dispatch, and cleanup after dispatch faults. It reports an inconclusive result when an interactive Windows desktop with Per-Monitor V2 support is unavailable. [Windowing foundation review and M1.6.1 verification](docs/WindowingFoundationReview.md) · [M1.5 scaling verification](docs/DisplayScaling.md#verification) · [Roadmap](ROADMAP.md)
 
 The M2.2 suite verifies native Skia loading, offscreen scaling and pixel correctness, GDI presentation, paint invalidation, resizing, and surface lifetime. [M2.2 verification](docs/WindowsPresentation.md#verification)
+
+The M2.3.1 suite adds contract, numerical conversion, coverage, replay recovery, and diagnostic parity tests to the 169 baseline cases. [M2.3.1 verification](docs/VectorFidelityTestPlan.md#m231-verification)
+
+Phase A adds gradient interpolation, portable frame replacement, replay recovery, and hash checks against the original diagnostic bytes. [M2 Phase A verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification)
