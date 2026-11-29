@@ -17,8 +17,12 @@ dotnet build samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj -c Release
 | `--curves` | Bézier, B-spline, NURBS, Catmull–Rom, exact circular conic references, arcs, and control polygons. The sheet includes repeated knots and a closed periodic curve. |
 | `--curves-zoom` | The same authored curves at 300% zoom and fractional pan, centered near the degree-five NURBS fixture. |
 | `--graphs` | Linear and cubic eased keyframes, a scalar quadratic spline, and two scalar regions separated by a value jump. |
+| `--assets` | Pinned font and script fixtures, PNG crop and sampling comparisons, SVG graphics, and native spline export. |
+| `--assets-zoom` | The asset laboratory under 145% scene zoom and fractional positioning, with display scale still read from the window. |
 | `--diagnostic` | Original fixture. The rectangle changes from blue to orange after about two seconds through frame replacement. |
 | `--diagnostic-alternate` | Original alternate fixture immediately. |
+
+Capture the two Phase C variants and the exported SVG with `--capture-assets <directory>`. Capture uses the same CPU frame, at 100% display scale for the full sheet and 150% for the zoom view. Run `--benchmark-assets <report-path>` in Release to write the local workload measurements. [Asset fixtures and limits](../../docs/PhaseCAssets.md)
 
 Drag a window edge and check the final size in the title. Minimize and restore, or cover and expose the sample, then close it to release the surface and stop the dispatcher.
 

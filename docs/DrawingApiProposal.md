@@ -137,6 +137,10 @@ public sealed class RadialGradientBrush : DrawingBrush
 }
 ```
 
+## M2 Phase C asset drawing
+
+The existing recorder accepts immutable captured layouts, raster images, and editable vector assets through `DrawText`, two `DrawImage` overloads, and `DrawVectorAsset`. Text measurement comes from the shaped layout. Raster source coordinates address oriented image pixels. Text origins and asset destinations use logical geometry. The existing transform and clip states apply during replay. [Phase C API signatures and ownership](PhaseCAssets.md)
+
 ## Prototype migration
 
 | M2.2 source | M2.3.1 compatibility mapping |

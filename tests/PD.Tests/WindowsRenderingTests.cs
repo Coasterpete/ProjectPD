@@ -23,6 +23,45 @@ public sealed class WindowsRenderingTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public void PhaseCResourcesPresentThroughNativeWindow()
+    {
+        OnDesktop(() =>
+        {
+            var services = SkiaAssetServices.Create();
+            using Stream fontStream = typeof(WindowsRenderingTests).Assembly
+                .GetManifestResourceStream("ProjectPD.Fonts.NotoSans-Regular.ttf")!;
+            PD.Rendering.Text.FontFace face = services.Fonts.Load(fontStream);
+            var layout = services.Text.Layout("H", services.CreateFontCollection([face]), new(new(face, 24)));
+            byte[] png = PhaseCImageTests.Encode(SkiaSharp.SKEncodedImageFormat.Png, 1, 1, [SkiaSharp.SKColors.Red]);
+            var svg = PD.Rendering.Vector.SvgAssetCodec.Import("""
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="blue"/></svg>
+                """u8);
+            var draw = new DrawingContext();
+            draw.DrawImage(services.Images.Decode(png), new(10, 10, 24, 24));
+            draw.DrawVectorAsset(svg, new(45, 10, 24, 24));
+            draw.DrawText(layout, new(80, 10), new SolidBrush(new(0, 255, 0)));
+            using var backend = CreateBackend();
+            using var window = NewWindow(backend);
+            using var attachment = WindowsRendering.Attach(window, new SkiaCpuRenderer(), new(draw.Finish(), new(0, 0, 0)));
+            window.IsVisible = true;
+            PaintNow(window.Handle);
+            double scale = window.ScaleFactor;
+
+            Assert.AreEqual(0x000000FFu, ReadClientPixel(window.Handle, (int)(20 * scale), (int)(20 * scale)));
+            Assert.AreEqual(0x00FF0000u, ReadClientPixel(window.Handle, (int)(55 * scale), (int)(20 * scale)));
+            bool visible = false;
+            for (int x = (int)(80 * scale); x < 103 * scale && !visible; x++)
+            {
+                for (int y = (int)(12 * scale); y < 42 * scale && !visible; y++)
+                {
+                    visible = (ReadClientPixel(window.Handle, x, y) & 0x0000FF00u) != 0;
+                }
+            }
+            Assert.IsTrue(visible);
+        });
+    }
+
+    [TestMethod]
     public void InitialPaintPresentsTopDownBgraAndNativeExposureRedraws()
     {
         OnDesktop(() =>

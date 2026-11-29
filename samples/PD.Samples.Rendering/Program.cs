@@ -12,6 +12,19 @@ if (args is ["--offscreen"])
     return;
 }
 
+if (args is ["--capture-assets", string directory])
+{
+    AssetLaboratory.Capture(new(), renderer, directory);
+    return;
+}
+
+if (args is ["--benchmark-assets", string report])
+{
+    AssetBenchmarks.Run(renderer, report);
+    return;
+}
+
+bool assetView = args is ["--assets"] or ["--assets-zoom"];
 string mode = args switch
 {
     [] => "Laboratory",
@@ -21,9 +34,11 @@ string mode = args switch
     ["--curves"] => "Advanced Curves",
     ["--curves-zoom"] => "Advanced Curves Zoom",
     ["--graphs"] => "Scalar Graphs",
+    ["--assets"] => "Typography and Assets",
+    ["--assets-zoom"] => "Asset Zoom",
     ["--diagnostic"] => "Original Diagnostic",
     ["--diagnostic-alternate"] => "Alternate Diagnostic",
-    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --diagnostic, --diagnostic-alternate, or --offscreen.")
+    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --assets, --assets-zoom, --capture-assets, --benchmark-assets, --diagnostic, --diagnostic-alternate, or --offscreen.")
 };
 PortableFrame initialFrame = args switch
 {
@@ -32,6 +47,8 @@ PortableFrame initialFrame = args switch
     ["--curves"] => MathematicsFrame(graphs: false, zoom: 1),
     ["--curves-zoom"] => MathematicsFrame(graphs: false, zoom: 3),
     ["--graphs"] => MathematicsFrame(graphs: true, zoom: 1),
+    ["--assets"] => new AssetLaboratory().Frame(zoom: false),
+    ["--assets-zoom"] => new AssetLaboratory().Frame(zoom: true),
     _ => new(RenderingLaboratory.Record(), RenderingLaboratory.Background, LaboratoryView(mode))
 };
 PortableFrame? nextFrame = args is ["--diagnostic"] ? DiagnosticFrame(alternate: true) : null;
@@ -40,7 +57,8 @@ backend.Initialize();
 using IPlatformWindow window = backend.CreateWindow(new WindowOptions
 {
     Title = "ProjectPD — Rendering Sample",
-    InitialClientSize = new WindowSize(RenderingLaboratory.Width, RenderingLaboratory.Height)
+    InitialClientSize = assetView ? new WindowSize(AssetLaboratory.Width, AssetLaboratory.Height) :
+        new WindowSize(RenderingLaboratory.Width, RenderingLaboratory.Height)
 });
 IPlatformDispatcher dispatcher = backend.Dispatcher;
 using IWindowRenderAttachment attachment = WindowsRendering.Attach(window, renderer, initialFrame);
@@ -91,6 +109,8 @@ static void VerifyOffscreen(ICpuRenderer renderer)
     DrawingCommandList laboratory = RenderingLaboratory.Record();
     PortableFrame[] views = new[] { "Laboratory", "Zoom", "Pan", "Zoom + Pan" }
         .Select(mode => new PortableFrame(laboratory, RenderingLaboratory.Background, LaboratoryView(mode))).ToArray();
+    var assets = new AssetLaboratory();
+    PortableFrame[] assetFrames = [assets.Frame(zoom: false), assets.Frame(zoom: true)];
     PortableFrame[] mathematics = [MathematicsFrame(false, 1), MathematicsFrame(false, 3), MathematicsFrame(true, 1)];
     foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
     {
@@ -126,6 +146,23 @@ static void VerifyOffscreen(ICpuRenderer renderer)
             if (surface.GetPixels()[..4].SequenceEqual(new byte[] { 228, 234, 237, 255 }) is false)
             {
                 throw new InvalidOperationException($"The laboratory clear pixel check failed at {scale:P0}.");
+            }
+        }
+
+        using (ICpuRenderSurface assetSurface = renderer.CreateSurface((int)(AssetLaboratory.Width * scale), (int)(AssetLaboratory.Height * scale)))
+        {
+            var assetViewport = new RenderViewport(AssetLaboratory.Width, AssetLaboratory.Height,
+                (int)(AssetLaboratory.Width * scale), (int)(AssetLaboratory.Height * scale), scale);
+            foreach (PortableFrame frame in assetFrames)
+            {
+                assetSurface.Draw(frame, assetViewport);
+                ReadOnlySpan<byte> framePixels = assetSurface.GetPixels();
+                if (framePixels.Length != assetViewport.PixelHeight * assetSurface.Stride ||
+                    !framePixels[..4].SequenceEqual(new byte[] { 246, 249, 250, 255 }) ||
+                    !framePixels.Contains((byte)27))
+                {
+                    throw new InvalidOperationException($"The asset laboratory check failed at {scale:P0}.");
+                }
             }
         }
 

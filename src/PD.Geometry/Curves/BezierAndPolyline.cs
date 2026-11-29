@@ -11,6 +11,7 @@ public sealed class SegmentCurve2D : Curve2D
     private readonly Point2D[] _controls;
     private readonly double[] _knots;
     private readonly double[] _weights;
+    private readonly Lazy<CertifiedSpan[]>? _arcSpans;
 
     public SegmentCurve2D(Point2D start, PathSegment2D segment)
     {
@@ -18,12 +19,17 @@ public sealed class SegmentCurve2D : Curve2D
         Segment = segment;
         (_controls, _knots) = segment switch
         {
+            EllipticalArcSegment2D arc => (new[] { start, arc.End }, LineKnots),
             LinePathSegment2D line => (new[] { start, line.End }, LineKnots),
             QuadraticBezierSegment2D quad => (new[] { start, quad.Control, quad.End }, QuadraticKnots),
             CubicBezierSegment2D cubic => (new[] { start, cubic.Control1, cubic.Control2, cubic.End }, CubicKnots),
             RationalQuadraticBezierSegment2D conic => (new[] { start, conic.Control, conic.End }, QuadraticKnots),
             _ => throw new ArgumentException("Use the original curve for an advanced path segment.", nameof(segment))
         };
+        if (segment is EllipticalArcSegment2D ellipse && start != ellipse.End)
+        {
+            _arcSpans = new(() => ellipse.Spans(start, start).ToArray());
+        }
         _weights = segment is RationalQuadraticBezierSegment2D { Weight: not 1 } rational
             ? [1 / Math.Max(1, rational.Weight), rational.Weight / Math.Max(1, rational.Weight), 1 / Math.Max(1, rational.Weight)]
             : [];
@@ -33,10 +39,16 @@ public sealed class SegmentCurve2D : Curve2D
     public override ParameterInterval Domain => CurveNumerics.UnitDomain;
     public override bool IsClosed => _controls[0] == _controls[^1];
     internal ReadOnlySpan<Point2D> Controls => _controls;
+    private static readonly IReadOnlyList<double> ArcBreaks = Array.AsReadOnly(new[] { 0.25, 0.5, 0.75 });
+    public override IReadOnlyList<double> Breakpoints => _arcSpans is null ? base.Breakpoints : ArcBreaks;
+
+    internal override int ContinuityCore(double parameter) => _arcSpans is not null && ArcBreaks.Contains(parameter)
+        ? 1 : int.MaxValue;
 
     internal override CurveJet2D EvaluateCore(double parameter, int order, EvaluationSide side)
     {
-        if (Segment is LinePathSegment2D)
+        if (_arcSpans is not null) { return EvaluateArc(parameter, order, side); }
+        if (Segment is LinePathSegment2D or EllipticalArcSegment2D)
         {
             return CurveNumerics.Line(_controls[0], _controls[1], parameter, order);
         }
@@ -55,6 +67,23 @@ public sealed class SegmentCurve2D : Curve2D
                 order >= 3 ? jet.Derivative(3) : default);
         }
         return jet;
+    }
+    private CurveJet2D EvaluateArc(double parameter, int order, EvaluationSide side)
+    {
+        double global = parameter * 4;
+        int piece = Math.Min(3, (int)global);
+        if (side == EvaluationSide.Left && global == piece && piece > 0) { piece--; }
+        CertifiedSpan span = _arcSpans!.Value[piece];
+        Span<Point2D> controls = stackalloc Point2D[3];
+        for (int i = 0; i < controls.Length; i++) { controls[i] = span.Control(i).Representative; }
+        Span<double> weights = stackalloc double[3] { 1, span.NativeConicWeight(), 1 };
+        Span<double> basis = stackalloc double[3 * (order + 1)];
+        SplineBasis.Evaluate(QuadraticKnots, weights, 2, global - piece, false, order, basis);
+        CurveJet2D jet = SplineCurve2D.EvaluateControls(controls, basis, order);
+        Point2D position = parameter == 0 ? _controls[0] :
+            parameter == 1 ? _controls[^1] : _controls[0] + new Vector2D(jet.Position.X, jet.Position.Y);
+        return new(position, order, order >= 1 ? jet.Derivative(1) * 4 : default,
+            order >= 2 ? jet.Derivative(2) * 16 : default, order >= 3 ? jet.Derivative(3) * 64 : default);
     }
 }
 

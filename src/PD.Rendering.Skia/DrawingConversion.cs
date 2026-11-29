@@ -47,7 +47,7 @@ internal sealed class DrawingConversion
     private ExactBinary _shapeError;
     private ExactBinary _approximationError;
 
-    internal DrawingConversion(DeviceTransform transform, Point2D origin, string shape)
+    internal DrawingConversion(DeviceTransform transform, Point2D origin, string shape, SKMatrix? submittedMatrix = null)
     {
         _source = transform;
         _origin = origin;
@@ -60,7 +60,7 @@ internal sealed class DrawingConversion
         }
 
         // SKMatrix uses the same rows for point mapping. The last row disables perspective.
-        Matrix = new SKMatrix(Single(transform.A, "matrix scale X"), Single(transform.B, "matrix skew X"),
+        Matrix = submittedMatrix ?? new SKMatrix(Single(transform.A, "matrix scale X"), Single(transform.B, "matrix skew X"),
             Single(x, "matrix translation X"), Single(transform.C, "matrix skew Y"),
             Single(transform.D, "matrix scale Y"), Single(y, "matrix translation Y"), 0, 0, 1);
         _native = new(Matrix.ScaleX, Matrix.SkewX, Matrix.SkewY, Matrix.ScaleY, Matrix.TransX, Matrix.TransY);
@@ -189,6 +189,22 @@ internal sealed class DrawingConversion
         }
 
         return (new(r, 0, anchor.X, 0, r, anchor.Y, 0, 0, 1), span);
+    }
+
+    internal void CheckFontSize(double authored, float size, double inkWidth, double inkHeight)
+    {
+        if (authored == size) { return; }
+        ExactBinary difference = ((ExactBinary)authored - size).Abs();
+        ExactBinary extent = difference * ((_source.A.Abs() + _source.C.Abs()) * inkWidth
+            + (_source.B.Abs() + _source.D.Abs()) * inkHeight);
+        if (extent > 0)
+        {
+            // Check the size residual without losing precision to division by the font size.
+            if ((NumericalBudget - _positionError - _shapeError) * authored < extent)
+            {
+                throw Failure("font size narrowing", "The scaled glyph extent exceeds the numerical conversion budget.");
+            }
+        }
     }
 
     internal void CheckGradientOffset(double offset, float submitted, ExactBinary span) =>

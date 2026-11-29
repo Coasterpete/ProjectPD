@@ -10,5 +10,6 @@
           Link="ThirdParty/QuantumDynamix.Mathematics/LICENSE"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="PD.Rendering.Skia" />
+    <InternalsVisibleTo Include="PD.Rendering" />
   </ItemGroup>
 </Project>

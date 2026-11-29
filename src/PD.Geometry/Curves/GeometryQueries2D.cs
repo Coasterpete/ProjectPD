@@ -429,7 +429,7 @@ public static class GeometryQueries2D
     {
         foreach (PathContour2D contour in path.Contours)
         {
-            if (!contour.Segments.Any(s => s is CurvePathSegment2D)) { continue; }
+            if (!contour.Segments.Any(s => s is CurvePathSegment2D or EllipticalArcSegment2D)) { continue; }
             SpanPoint? previousEnd = null;
             Point2D current = contour.Start;
             foreach (PathSegment2D segment in contour.Segments)

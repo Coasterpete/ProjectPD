@@ -22,6 +22,7 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
         private readonly int _stride;
         private readonly int _length;
         private readonly GradientShaders _gradients = new();
+        private readonly AssetReplay.TypefaceCache _typefaces = new();
         private void* _pixels;
         private SKSurface? _surface;
         private bool _hasFrame;
@@ -82,7 +83,7 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
 
             SKCanvas canvas = surface.Canvas;
             canvas.Clear(DrawingReplay.ToColor(frame.ClearColor));
-            DrawingReplay.Run(canvas, frame.Commands, frame.SceneToViewport, viewport.ScaleFactor, _gradients);
+            DrawingReplay.Run(canvas, frame.Commands, frame.SceneToViewport, viewport.ScaleFactor, _gradients, _typefaces);
             _hasFrame = true;
         }
 
@@ -108,7 +109,8 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
             _surface = null;
             try
             {
-                _gradients.Dispose();
+                try { _typefaces.Dispose(); }
+                finally { _gradients.Dispose(); }
             }
             finally
             {

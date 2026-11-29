@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/*.ttf;../../samples/PD.Samples.Rendering/Assets/Fonts/*.otf"
+                      LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
+    <None Include="../../samples/PD.Samples.Rendering/Assets/Fonts/*-OFL.txt"
+          TargetPath="ThirdParty/Fonts/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.2" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />

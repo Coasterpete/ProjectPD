@@ -15,9 +15,19 @@ internal sealed class GradientShaders : IDisposable
         }
         """;
 
-    private SKRuntimeEffect? _combineRamps;
+    private const string CombineStraightRamps = """
+        uniform shader rgbRamp;
+        uniform shader alphaRamp;
+        half4 main(float2 point) {
+            half alpha = alphaRamp.eval(point).r;
+            return half4(rgbRamp.eval(point).rgb * alpha, alpha);
+        }
+        """;
 
-    internal SKShader Create(DrawingBrush brush, DrawingConversion conversion)
+    private SKRuntimeEffect? _combineRamps;
+    private SKRuntimeEffect? _combineStraightRamps;
+
+    internal SKShader Create(DrawingBrush brush, DrawingConversion conversion, bool straight = false)
     {
         (bool radial, SKMatrix geometry, ExactBinary span, IReadOnlyList<GradientStop> stops) = brush switch
         {
@@ -51,7 +61,8 @@ internal sealed class GradientShaders : IDisposable
             offsets[i] = offset;
             ColorRgba32 color = stop.Color;
             float alpha = color.Alpha / 255f;
-            colors[i] = new(color.Red / 255f * alpha, color.Green / 255f * alpha, color.Blue / 255f * alpha, 1);
+            float rgbScale = straight ? 1 : alpha;
+            colors[i] = new(color.Red / 255f * rgbScale, color.Green / 255f * rgbScale, color.Blue / 255f * rgbScale, 1);
             opaque &= color.Alpha == byte.MaxValue;
         }
 
@@ -69,15 +80,16 @@ internal sealed class GradientShaders : IDisposable
         }
 
         using SKShader opacity = Ramp(colors);
-        _combineRamps ??= SKRuntimeEffect.CreateShader(CombineRamps, out string error)
+        ref SKRuntimeEffect? effect = ref (straight ? ref _combineStraightRamps : ref _combineRamps);
+        effect ??= SKRuntimeEffect.CreateShader(straight ? CombineStraightRamps : CombineRamps, out string error)
             ?? throw conversion.Failure("gradient interpolation", error);
-        using var children = new SKRuntimeEffectChildren(_combineRamps)
+        using var children = new SKRuntimeEffectChildren(effect)
         {
             ["rgbRamp"] = rgb,
             ["alphaRamp"] = opacity
         };
-        using var uniforms = new SKRuntimeEffectUniforms(_combineRamps);
-        return _combineRamps.ToShader(uniforms, children)
+        using var uniforms = new SKRuntimeEffectUniforms(effect);
+        return effect.ToShader(uniforms, children)
             ?? throw conversion.Failure("gradient interpolation", "Skia could not combine the color and opacity ramps.");
 
         SKShader Ramp(SKColorF[] values) => (radial
@@ -86,7 +98,11 @@ internal sealed class GradientShaders : IDisposable
             ?? throw conversion.Failure("gradient shader", "Skia could not create the gradient.");
     }
 
-    public void Dispose() => _combineRamps?.Dispose();
+    public void Dispose()
+    {
+        _combineStraightRamps?.Dispose();
+        _combineRamps?.Dispose();
+    }
 
     private static (bool, SKMatrix, ExactBinary, IReadOnlyList<GradientStop>) Linear(
         LinearGradientBrush brush, DrawingConversion conversion)

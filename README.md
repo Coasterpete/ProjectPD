@@ -42,6 +42,8 @@ M2.3.1 adds immutable double-precision primitives and paths, with a drawing cont
 
 ProjectPD will preserve editable mathematical geometry for scalable icons, borders, shapes, clipping paths, and custom controls. Interfaces will be authored in logical coordinates and rendered at the effective backing-surface resolution. Designer zoom and operating-system display scaling will remain independent. Curve approximation will adapt to the transformed geometry's screen-space accuracy requirements, and raster images will be supported as assets. [Vector geometry requirements](docs/VectorGeometryRequirements.md) · [Rendering requirements](docs/RenderingRequirements.md)
 
+Phase C adds immutable text layouts, PNG and JPEG assets, and editable vector assets with a documented SVG subset. The rendering sample exercises these resources through the same Skia CPU and GDI path. [Typography and assets](docs/PhaseCAssets.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
+
 ## Visual designer and code generation
 
 The planned native cross-platform designer will support drag-and-drop control placement, property editing, live previews, zoom and panning, alignment guides and snapping, and Undo and Redo. Vector tools will support editing shapes, clipping paths, custom icons and controls, Bézier and spline control points, and applicable knots and weights. Automatic raster-to-vector tracing is a future designer objective. Designs will be stored in portable, editable, versioned interface documents. Code generation will produce readable, compilable C# deterministically from those documents.

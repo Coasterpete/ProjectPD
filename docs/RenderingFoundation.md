@@ -82,4 +82,6 @@ The Skia adapter pins both stable packages to `[4.158.0]`. NuGet also resolves t
 
 Keep the upstream MIT text and native third-party notices with redistributed sample output. Both build and publish copy them to `ThirdParty/SkiaSharp/`. The native notices cover the Skia BSD license and other included material. The managed and Win32 package MIT files are byte-identical. ProjectPD’s own licensing is separate. The root `LICENSE` remains pending owner approval. [SkiaSharp release](https://github.com/mono/SkiaSharp/tree/v4.158.0) · [Win32 native package](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/4.158.0)
 
+Phase C adds the managed Unicode analyzer to `PD.Rendering` and the pinned HarfBuzz bindings and native assets to `PD.Rendering.Skia`. The assembly graph, runtime asset selection, and notice requirements are documented with the portable resource APIs. [Phase C deployment](PhaseCAssets.md#ownership-limits-and-deployment)
+
 See the [Windows presentation guide](WindowsPresentation.md) and [rendering sample guide](../samples/PD.Samples.Rendering/README.md).

@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 using PD.Geometry;
+using PD.Rendering.Images;
+using PD.Rendering.Text;
+using PD.Rendering.Vector;
 using static PD.Rendering.DrawingCommand;
 
 namespace PD.Rendering;
@@ -40,6 +43,45 @@ public sealed class DrawingContext
 
     public void StrokePath(Path2D path, DrawingBrush brush, StrokeStyle style) =>
         Record(new PathDraw(path, brush, style), requiresStroke: true);
+
+    public void DrawText(TextLayout layout, Point2D origin, DrawingBrush brush)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(brush);
+        _commands.Add(new TextDraw(layout, origin, brush));
+    }
+
+    public void DrawImage(RasterImage image, Rect2D destination,
+        ImageFilter filter = ImageFilter.Linear, double opacity = 1)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(image);
+        DrawImage(image, new(0, 0, image.PixelWidth, image.PixelHeight), destination, filter, opacity);
+    }
+
+    public void DrawImage(RasterImage image, ImagePixelRect source, Rect2D destination,
+        ImageFilter filter = ImageFilter.Linear, double opacity = 1)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(image);
+        if (!Enum.IsDefined(filter)) { throw new ArgumentOutOfRangeException(nameof(filter)); }
+        if (source.Width <= 0 || source.Height <= 0 ||
+            source.Width > image.PixelWidth - source.X || source.Height > image.PixelHeight - source.Y)
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), "The source must be inside the image.");
+        }
+        _commands.Add(new ImageDraw(image, source, destination, filter, AssetInput.Opacity(opacity, nameof(opacity))));
+    }
+
+    public void DrawVectorAsset(VectorAsset asset, Rect2D destination, VectorFit fit = VectorFit.Contain,
+        double opacity = 1)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(asset);
+        if (!Enum.IsDefined(fit)) { throw new ArgumentOutOfRangeException(nameof(fit)); }
+        _commands.Add(new VectorDraw(asset, destination, fit, AssetInput.Opacity(opacity, nameof(opacity))));
+    }
 
     public void PushTransform(Affine2D localToParent)
     {

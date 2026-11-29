@@ -85,7 +85,9 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 | C. Typography, images, and vector assets | Design portable text, raster image drawing, and an editable vector asset model with interchange requirements. |
 | D. Rendering laboratory, optimization, and consolidation | Expand coverage across rendering features, measure representative workloads, and optimize replay and resource reuse against recorded baselines. |
 
-Phases A and B are implemented. Phase B is ready for owner review before any Phase C work begins. [Fidelity verification](docs/VectorFidelityTestPlan.md)
+Phases A through C are implemented. Phase C adds portable typography, raster resources, and editable vector assets with bounded SVG interchange. Phase D awaits owner review. [Fidelity verification](docs/VectorFidelityTestPlan.md)
+
+Phase D candidates include profiling and reducing certified conversion and replay costs, plus bounded resource caches where the Phase C measurements justify them. The recorded QuantumDynamixLib quadrature slowdown is a separate optimization candidate. [Phase C evidence and limits](docs/PhaseCAssets.md)
 
 ## Permanent visual designer and code-generation objectives
 

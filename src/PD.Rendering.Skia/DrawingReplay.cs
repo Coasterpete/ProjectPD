@@ -1,4 +1,5 @@
 using PD.Geometry;
+using PD.Rendering.Vector;
 using SkiaSharp;
 using static PD.Rendering.DrawingCommand;
 
@@ -13,11 +14,12 @@ internal static class DrawingReplay
     }
 
     internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale,
-        GradientShaders gradients)
+        GradientShaders gradients, AssetReplay.TypefaceCache? typefaces = null)
     {
         DeviceTransform transform = DeviceTransform.From(Affine2D.CreateScale(scale, scale)).Prepend(view);
         var stack = new Stack<(DeviceTransform Transform, int SaveCount)>();
         using var paint = new SKPaint { IsAntialias = true };
+        AssetReplay? assets = null;
         int root = canvas.Save();
         try
         {
@@ -37,6 +39,15 @@ internal static class DrawingReplay
                         (transform, int saveCount) = stack.Pop();
                         canvas.RestoreToCount(saveCount);
                         break;
+                    case TextDraw text:
+                        (assets ??= new(gradients, typefaces)).Text(canvas, text, transform);
+                        break;
+                    case ImageDraw image:
+                        (assets ??= new(gradients, typefaces)).Image(canvas, image, transform);
+                        break;
+                    case VectorDraw vector:
+                        (assets ??= new(gradients, typefaces)).Vector(canvas, vector, transform);
+                        break;
                     case Draw:
                         ReplayShape(canvas, command, transform, paint, gradients);
                         break;
@@ -45,12 +56,13 @@ internal static class DrawingReplay
         }
         finally
         {
-            canvas.RestoreToCount(root);
+            try { canvas.RestoreToCount(root); }
+            finally { assets?.Dispose(); }
         }
     }
 
-    private static void ReplayShape(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, SKPaint paint,
-        GradientShaders gradients)
+    internal static void ReplayShape(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, SKPaint paint,
+        GradientShaders gradients, VectorPaint? vector = null)
     {
         if (transform.IsSingular || IsEmpty(command))
         {
@@ -68,23 +80,23 @@ internal static class DrawingReplay
         if (Math.Abs(anchor.X) >= 65_536 || Math.Abs(anchor.Y) >= 65_536 ||
             (anchor != default && (transform.X.Abs() > 1_048_576d || transform.Y.Abs() > 1_048_576d)))
         {
-            Submit(canvas, command, transform, anchor, paint, gradients);
+            Submit(canvas, command, transform, anchor, paint, gradients, vector);
             return;
         }
 
         try
         {
-            Submit(canvas, command, transform, default, paint, gradients);
+            Submit(canvas, command, transform, default, paint, gradients, vector);
         }
         catch (DrawingConversionException) when (anchor != default)
         {
             // All conversion checks precede any change to canvas state.
-            Submit(canvas, command, transform, anchor, paint, gradients);
+            Submit(canvas, command, transform, anchor, paint, gradients, vector);
         }
     }
 
     private static void Submit(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, Point2D origin,
-        SKPaint paint, GradientShaders gradients)
+        SKPaint paint, GradientShaders gradients, VectorPaint? vector)
     {
         var conversion = new DrawingConversion(transform, origin, command.GetType().Name);
         if (command is Draw draw)
@@ -92,15 +104,17 @@ internal static class DrawingReplay
             paint.Style = draw.Style is null ? SKPaintStyle.Fill : SKPaintStyle.Stroke;
             if (draw.Brush is SolidBrush solid)
             {
-                paint.Color = ToColor(solid.Color);
+                paint.Color = vector is null ? ToColor(solid.Color) :
+                    ToColor(solid.Color).WithAlpha(AssetReplay.Alpha(solid.Color.Alpha / 255d * vector.Opacity));
             }
             else
             {
                 // Shader coordinates share the shape's origin, with independent
                 // precision checks so paint data cannot affect path topology.
                 var gradientConversion = new DrawingConversion(transform, origin, draw.Brush.GetType().Name);
-                using SKShader shader = gradients.Create(draw.Brush, gradientConversion);
-                paint.Color = SKColors.White;
+                using SKShader shader = vector is null ? gradients.Create(draw.Brush, gradientConversion) :
+                    AssetReplay.VectorShader(draw.Brush, vector, transform, gradientConversion, gradients);
+                paint.Color = SKColors.White.WithAlpha(AssetReplay.Alpha(vector?.Opacity ?? 1));
                 paint.Shader = shader;
                 try
                 {
@@ -179,7 +193,7 @@ internal static class DrawingReplay
 
     internal static SKPath BuildPath(Path2D path, DrawingConversion conversion, bool filling)
     {
-        if (path.Contours.Any(contour => contour.Segments.Any(segment => segment is CurvePathSegment2D)))
+        if (path.Contours.Any(contour => contour.Segments.Any(segment => segment is CurvePathSegment2D or EllipticalArcSegment2D)))
         {
             return AdvancedPathConversion.Build(path, conversion, filling);
         }
@@ -268,7 +282,7 @@ internal static class DrawingReplay
     }
 
     private static bool HasExtent(PathContour2D contour) =>
-        contour.Segments.Any(segment => segment is CurvePathSegment2D) ||
+        contour.Segments.Any(segment => segment is CurvePathSegment2D or EllipticalArcSegment2D) ||
         PathTopology.Points(contour).Any(point => point != contour.Start);
 
     private static bool IsEmpty(DrawingCommand command) => command switch

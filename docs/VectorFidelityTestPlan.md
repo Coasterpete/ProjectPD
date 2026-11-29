@@ -248,3 +248,10 @@ per call. Repeated high-zoom replay ranged from 8.378 to 8.667 ms. The majority
 of this fixture's replay time is in certified conversion. The original
 diagnostic replay figure uses its smaller 800 × 420 backing surface and
 describes a different workload from the Phase A resolution series.
+
+
+## M2 Phase C asset verification
+
+All 289 cases passed in each Debug and Release Windows x64 and x86 run. The 256 Phase B cases retained their assertions and all eight original diagnostic SHA-256 values matched. The new native asset test samples completed text, raster image, and vector frames through GDI. Offscreen checks use 100%, 125%, 150%, and 200% backing scale with an independent view transform. The original Skia device-space limits remain 0.1875 physical pixel for mathematical approximation and 0.0625 physical pixel for numerical conversion.
+
+SVG export applies its own viewport-unit tolerance, 0.01 by default, after accounting for transforms and serialization. The weighted-curve regression separately verifies the certified 0.02-unit test bound, measures distances to the reopened polyline, and checks the declared endpoint and retained source curve. Arc tests compare authored endpoints, radius correction, rotation, and sweep with analytical values. Gradient and compositing tests sample raster coverage and colors independently of these geometry certificates. [Phase C results and performance](PhaseCAssets.md#verification)

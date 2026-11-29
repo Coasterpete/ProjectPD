@@ -11,5 +11,8 @@
     <ProjectReference Include="../../src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
     <ProjectReference Include="../../src/PD.Rendering/PD.Rendering.csproj" />
     <ProjectReference Include="../../src/PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
+    <EmbeddedResource Include="Assets/Fonts/*.ttf;Assets/Fonts/*.otf" LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
+    <None Update="Assets/Fonts/*-OFL.txt" TargetPath="ThirdParty/Fonts/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -252,6 +252,10 @@ internal static class CertifiedSpans
 
         return curve switch
         {
+            SegmentCurve2D { Segment: EllipticalArcSegment2D arc } endpoint =>
+                arc.Spans(endpoint.Start, origin)
+                    .Where(span => span.Domain.Minimum < requested.Maximum && span.Domain.Maximum > requested.Minimum)
+                    .Select(span => span.Trim(Intersect(span.Domain, requested))),
             SegmentCurve2D segment => new[] { Segment(segment, origin).Trim(requested) },
             PolylineCurve2D polyline => Polylines(polyline, origin, requested),
             SplineCurve2D spline => Splines(spline, origin, requested),
