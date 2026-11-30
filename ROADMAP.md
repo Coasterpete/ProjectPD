@@ -94,6 +94,12 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Attach a retained tree through the existing native Windows paint lifecycle. Demonstrate nested layout, resizing, property and visibility changes, and hit diagnostics in the rendering sample.
 - Verify the x64/x86 matrix and measure retained update, replay, and resize costs. [M3 APIs, verification, and performance](docs/M3RetainedVisuals.md)
 
+## M4 Phase A input and interaction infrastructure
+
+- Provide portable pointer, keyboard, text, cursor, routed-event, focus, capture, and drag infrastructure.
+- Associate native spatial input with a successfully presented retained snapshot and validate live ownership throughout routing.
+- Demonstrate keyboard navigation, transformed handles, captured panning, and editable weighted splines in the retained rendering sample. [M4 Phase A APIs and verification](docs/M4InputInfrastructure.md)
+
 ## Permanent visual designer and code-generation objectives
 
 - Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.
@@ -113,8 +119,8 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 | Milestone area | Scope |
 | --- | --- |
-| Input routing and interaction | Build pointer and keyboard routing, focus, capture, and drag-and-drop on retained hit results. Review presentation coherence and Windows-owned loop requirements. |
-| Controls and themes | Build foundational desktop controls and the styling and theming contracts exercised by handwritten and generated interfaces. |
+| Advanced interaction | Qualify additional pointer devices, full IME composition, focus scopes, modal interaction, and operating-system drag-and-drop. |
+| Controls and themes | Build standard desktop controls, customizable themes and templates, property editors, and custom window chrome for handwritten and generated interfaces. |
 | Cross-platform integration | Qualify Linux and macOS backends and extend portable input, clipboard, display, DPI, cursor, and other system integration. |
 | Visual design, serialization, and C# generation | Build the native drag-and-drop designer around versioned design documents, editable geometry, and deterministic generation of readable C#. |
 | Application validation | Exercise the framework against applications such as QUANTUM DYNAMIX and SOUNDWAVE#. |

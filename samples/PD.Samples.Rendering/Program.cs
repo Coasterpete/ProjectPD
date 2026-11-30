@@ -6,6 +6,17 @@ using PD.Rendering.Skia;
 using PD.Samples.Rendering;
 
 ICpuRenderer renderer = new SkiaCpuRenderer();
+if (args is ["--interactive"])
+{
+    InteractiveLaboratory.Run();
+    return;
+}
+if (args is ["--benchmark-input" or "--benchmark-input-native", string inputReport])
+{
+    InputBenchmarks.Run(renderer, inputReport, native: args[0] == "--benchmark-input-native");
+    return;
+}
+
 if (args is ["--retained" or "--retained-check"])
 {
     RetainedLaboratory.Run(check: args[0] == "--retained-check");
@@ -56,7 +67,7 @@ string mode = args switch
     ["--assets-zoom"] => "Asset Zoom",
     ["--diagnostic"] => "Original Diagnostic",
     ["--diagnostic-alternate"] => "Alternate Diagnostic",
-    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --assets, --assets-zoom, --capture-assets, --benchmark-assets, --benchmark-rendering, --benchmark-rendering-native, --diagnostic, --diagnostic-alternate, --offscreen, --retained, --retained-check, --benchmark-retained, or --benchmark-retained-native.")
+    _ => throw new ArgumentException("Use --zoom, --pan, --zoom-pan, --curves, --curves-zoom, --graphs, --assets, --assets-zoom, --capture-assets, --benchmark-assets, --benchmark-rendering, --benchmark-rendering-native, --diagnostic, --diagnostic-alternate, --offscreen, --retained, --retained-check, --interactive, --benchmark-input, --benchmark-input-native, --benchmark-retained, or --benchmark-retained-native.")
 };
 PortableFrame initialFrame = args switch
 {

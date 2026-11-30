@@ -4,4 +4,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PD.Input" />
+    <InternalsVisibleTo Include="PD.Platform.Windows" />
+    <InternalsVisibleTo Include="PD.Tests" />
+    <InternalsVisibleTo Include="PD.Samples.Rendering" />
+  </ItemGroup>
 </Project>

@@ -75,9 +75,21 @@ internal sealed partial class Win32Window
         if (_rendering is { } attachment && IsGeometryStable)
         {
             RenderViewport? viewport = MeasureRenderViewport(hwnd);
-            attachment.ObserveViewport(viewport);
-            attachment.ObserveRestore(hwnd, viewport is not null);
-            attachment.QueuePaint(hwnd);
+            if (_input is null)
+            {
+                Observe();
+            }
+            else
+            {
+                InteractionDispatch.Current.Run(Observe);
+            }
+
+            void Observe()
+            {
+                attachment.ObserveViewport(viewport);
+                attachment.ObserveRestore(hwnd, viewport is not null);
+                attachment.QueuePaint(hwnd);
+            }
         }
     }
 
@@ -117,6 +129,7 @@ internal sealed partial class Win32Window
         Exception? failure = null;
         try
         {
+            InputPaintTarget? fullUpdate = outer ? attachment.EnsureInputUpdate(hwnd) : null;
             nint dc = NativeMethods.BeginPaint(hwnd, out PaintStruct paint);
             if (dc == 0)
             {
@@ -139,7 +152,7 @@ internal sealed partial class Win32Window
             {
                 if (outer)
                 {
-                    attachment.DrawAndPresent(hwnd, dc);
+                    attachment.DrawAndPresent(hwnd, dc, fullUpdate);
                 }
                 else
                 {
@@ -165,6 +178,11 @@ internal sealed partial class Win32Window
         }
         finally
         {
+            if (outer)
+            {
+                try { attachment.CompleteInputFrame(hwnd, failure is null); }
+                catch (Exception exception) { Win32CallbackErrors.Record(ref failure, exception); }
+            }
             if (failure is not null)
             {
                 attachment.BlockRetry();
@@ -233,6 +251,8 @@ internal sealed partial class Win32Window
             : NativeMethods.Error(nameof(NativeMethods.EndPaint), error);
     }
 
+    private readonly record struct InputPaintTarget(RenderViewport Viewport, ulong Generation);
+
     private sealed class RenderAttachment(
         Win32Window owner, ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate,
         RetainedFrameSource? retained)
@@ -252,6 +272,12 @@ internal sealed partial class Win32Window
         private bool _detached;
         private bool _wasMinimized;
         private nuint _restoreTimerId;
+        private AcceptedInputFrame? _acceptedInput;
+        private AcceptedInputFrame? _candidateInput;
+        private bool _inputTransferAttempted;
+
+        private readonly record struct AcceptedInputFrame(VisualSnapshot Snapshot, PortableFrame Frame,
+            RenderViewport Viewport, ulong Target, ulong Request);
 
         public void SetFrame(PortableFrame frame)
         {
@@ -277,12 +303,15 @@ internal sealed partial class Win32Window
             }
 
             _detached = true;
-            retained?.Detach();
+            _acceptedInput = null;
+            _candidateInput = null;
             if (ReferenceEquals(owner._rendering, this))
             {
                 owner._rendering = null;
             }
             Exception? failure = CancelRestorePaint(owner._handle);
+            try { retained?.Detach(); }
+            catch (Exception exception) { Win32CallbackErrors.Record(ref failure, exception); }
             if (!_frameActive)
             {
                 try
@@ -374,7 +403,9 @@ internal sealed partial class Win32Window
 
             _viewport = viewport;
             _targetGeneration++;
+            _acceptedInput = null;
             RequestFrame();
+            retained?.Input?.ObserveViewport(viewport);
             if (viewport is null)
             {
                 _invalidationOutstanding = false;
@@ -434,7 +465,52 @@ internal sealed partial class Win32Window
             }
         }
 
-        internal void DrawAndPresent(nint hwnd, nint dc)
+        internal InputPaintTarget? EnsureInputUpdate(nint hwnd)
+        {
+            if (retained?.HasInput != true || (_acceptedInput is not null && _requested == _presented) ||
+                owner.MeasureRenderViewport(hwnd) is not { } viewport)
+            {
+                return null;
+            }
+
+            // An exposure can be the first retry after a failure. Promote the update region
+            // before obtaining the paint DC, whose clip otherwise only covers that exposure.
+            if (NativeMethods.InvalidateRect(hwnd, 0, 0) == 0)
+            {
+                throw NativeMethods.Error(nameof(NativeMethods.InvalidateRect), Marshal.GetLastPInvokeError());
+            }
+            var client = new PixelSize(viewport.PixelWidth, viewport.PixelHeight);
+            if (Win32Presentation.UpdateCoversClient(hwnd, client)) { return new(viewport, _targetGeneration); }
+
+            BlockRetry();
+            return null;
+        }
+
+        internal void CompleteInputFrame(nint hwnd, bool paintSucceeded)
+        {
+            AcceptedInputFrame? candidate = _candidateInput;
+            bool attempted = _inputTransferAttempted;
+            _candidateInput = null;
+            _inputTransferAttempted = false;
+            if (!attempted || _detached || retained?.Input is not { IsEnabled: true } input) { return; }
+
+            if (paintSucceeded && candidate is { } frame && _targetGeneration == frame.Target &&
+                owner.MeasureRenderViewport(hwnd) == frame.Viewport)
+            {
+                _acceptedInput = frame;
+                _presented = frame.Request;
+                _retryBlocked = false;
+                input.Presented(frame.Snapshot);
+            }
+            else
+            {
+                _acceptedInput = null;
+                input.PresentationFailed();
+                BlockRetry();
+            }
+        }
+
+        internal void DrawAndPresent(nint hwnd, nint dc, InputPaintTarget? fullUpdateTarget)
         {
             if (_detached)
             {
@@ -453,7 +529,8 @@ internal sealed partial class Win32Window
                 return;
             }
 
-            if (!Win32Presentation.HasVisibleClip(dc))
+            int visibleScanLines = Win32Presentation.VisibleClipHeight(dc);
+            if (visibleScanLines == 0)
             {
                 BlockRetry();
                 return;
@@ -469,13 +546,18 @@ internal sealed partial class Win32Window
             ulong requested = _requested;
             ulong target = _targetGeneration;
             PortableFrame? frame = _frame;
-            if (retained is not null)
+            VisualSnapshot? inputSnapshot = null;
+            bool inputEnabled = retained?.HasInput == true;
+            bool fullUpdate = fullUpdateTarget == new InputPaintTarget(viewport, target);
+            if (inputEnabled && !fullUpdate)
             {
-                frame = retained.Prepare(viewport, () => IsCurrent(hwnd, viewport, requested, target));
-                if (frame is null || !IsCurrent(hwnd, viewport, requested, target))
-                {
-                    return;
-                }
+                if (_acceptedInput is not { } accepted || accepted.Target != target) { return; }
+                frame = accepted.Frame;
+            }
+            else if (retained is not null)
+            {
+                frame = retained.Prepare(viewport, () => IsCurrent(hwnd, viewport, requested, target), out inputSnapshot);
+                if (frame is null || !IsCurrent(hwnd, viewport, requested, target)) { return; }
             }
             var size = new PixelSize(viewport.PixelWidth, viewport.PixelHeight);
             if (_surface is null || _surfaceSize != size)
@@ -505,15 +587,21 @@ internal sealed partial class Win32Window
                 return;
             }
 
-            if (Win32Presentation.Transfer(dc, size.Width, size.Height, stride, pixels))
+            if (inputEnabled && fullUpdate) { _inputTransferAttempted = true; }
+            int requiredScanLines = inputEnabled && fullUpdate ? Math.Min(size.Height, visibleScanLines) : 1;
+            if (Win32Presentation.Transfer(dc, size.Width, size.Height, stride, pixels, requiredScanLines))
             {
-                _presented = requested;
-                _retryBlocked = false;
+                if (!inputEnabled)
+                {
+                    _presented = requested;
+                    _retryBlocked = false;
+                }
+                else if (fullUpdate && inputSnapshot is not null)
+                {
+                    _candidateInput = new(inputSnapshot, frame, viewport, target, requested);
+                }
             }
-            else
-            {
-                BlockRetry();
-            }
+            else { BlockRetry(); }
         }
 
         private void DeferRetainedPreparation()

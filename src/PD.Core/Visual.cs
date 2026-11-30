@@ -9,7 +9,7 @@ public enum Visibility { Visible, Hidden, Collapsed }
 public enum HitTestMode { Bounds, Geometry, ChildrenOnly, None }
 
 /// <summary>A thread-owned node in the retained drawing tree.</summary>
-public class Visual : PropertyObject
+public partial class Visual : PropertyObject
 {
     public static readonly Property<int> ZIndexProperty = Property<int>.Register<Visual>(
         nameof(ZIndex), new(0, PropertyEffects.Render | PropertyEffects.HitTest));
@@ -132,9 +132,17 @@ public class Visual : PropertyObject
         oldParent._children!.RemoveAt(oldParent.IndexOfChild(this));
         newChildren.Insert(index, this);
         _parent = newParent;
+        TopologyVersion++;
         oldParent.MarkLayoutDirty(measure: true);
         newParent.MarkLayoutDirty(measure: true);
-        _tree?.Invalidate(composition: true);
+        if (_tree is { } tree)
+        {
+            InteractionDispatch.Current.Run(() =>
+            {
+                try { tree.Invalidate(composition: true); }
+                finally { tree.InteractionChanged?.Invoke(); }
+            });
+        }
     }
 
     public void InvalidateRender()
@@ -208,6 +216,7 @@ public class Visual : PropertyObject
         foreach (Visual node in nodes)
         {
             node._tree = tree;
+            node.TopologyVersion++;
             node.Recording = null;
         }
     }
@@ -271,9 +280,17 @@ public class Visual : PropertyObject
             MarkLayoutDirty((effects & PropertyEffects.Measure) != 0);
             compose = true;
         }
-        if (compose || (effects & PropertyEffects.HitTest) != 0)
+        if (_tree is not { } tree) { return; }
+        try
         {
-            _tree?.Invalidate(compose);
+            if (compose || (effects & PropertyEffects.HitTest) != 0) { tree.Invalidate(compose); }
+        }
+        finally
+        {
+            if (property == VisibilityProperty || property == FocusableProperty || property == CursorProperty)
+            {
+                tree.InteractionChanged?.Invoke();
+            }
         }
     }
 
@@ -281,13 +298,21 @@ public class Visual : PropertyObject
         List<Visual>? attaching, VisualTree? previousTree)
     {
         Exception? failure = null;
-        try { parent.InvalidateLayout(measure: true); }
-        catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
-
-        if ((previousTree ?? parent._tree) is { } tree)
+        InteractionDispatch dispatch = InteractionDispatch.Current;
+        dispatch.Enter();
+        try
         {
-            DeliverLifecycle(detaching, attaching, tree, ref failure);
+            try { parent.InvalidateLayout(measure: true); }
+            catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+
+            if ((previousTree ?? parent._tree) is { } tree)
+            {
+                try { tree.InteractionChanged?.Invoke(); }
+                catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                DeliverLifecycle(detaching, attaching, tree, ref failure);
+            }
         }
+        finally { dispatch.Exit(ref failure); }
         CallbackFailures.Throw(failure);
     }
 

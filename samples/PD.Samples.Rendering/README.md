@@ -23,6 +23,7 @@ dotnet build samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj -c Release
 | `--diagnostic-alternate` | Original alternate fixture immediately. |
 | `--retained` | Nested grids, stacks, and canvas with live resize, a fixed geometric hit probe, and two timed visibility edits. |
 | `--retained-check` | Automated native paint, property burst, hit, command reuse, and resize checks. Exits after verification. |
+| `--interactive` | Weighted spline handles, captured canvas panning, wheel zoom, geometric hits, and routed input diagnostics. |
 
 Capture the two Phase C variants and the exported SVG with `--capture-assets <directory>`. Capture uses the same CPU frame, at 100% display scale for the full sheet and 150% for the zoom view. Run `--benchmark-assets <report-path>` in Release to write the local workload measurements. [Asset fixtures and limits](../../docs/PhaseCAssets.md)
 
@@ -33,6 +34,8 @@ In the retained view the title reports logical size, prepared snapshot version, 
 Use `--benchmark-retained <report-path>` for portable tree, layout, recording, hit, cache reuse, and replay timings. Use `--benchmark-retained-native <report-path>` on the desktop for matched diagnostic paints, a property burst, native resize, and idle and detach checks. Run Release x64 and x86 separately with the Phase D timing settings. [M3 verification and performance](../../docs/M3RetainedVisuals.md#verification-and-performance)
 
 Drag a window edge and check the final size in the title. Minimize and restore, or cover and expose the sample, then close it to release the surface and stop the dispatcher.
+
+In `--interactive`, drag a diamond to edit its control point. Drag empty canvas space or use the middle button to pan. Scroll to zoom, traverse focus with Tab and Shift+Tab, and press Escape to cancel a gesture. The status line and window title display event counts. Use `--benchmark-input <report-path>` for portable input and offscreen work and `--benchmark-input-native <report-path>` for Windows message processing, CPU paint, and GDI transfer. [Interaction design and verification](../../docs/M4InputInfrastructure.md)
 
 For offscreen verification use `--offscreen`. This mode checks dimensions and selected pixels for both original variants and all laboratory views at 100%, 125%, 150%, and 200% scale. The mathematics views also check for visible curve ink.
 

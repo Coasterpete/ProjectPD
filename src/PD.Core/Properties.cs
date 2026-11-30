@@ -321,6 +321,8 @@ public abstract class PropertyObject
         bool outer = !drain.Active;
         drain.Active = true;
         Exception? deliveryFailure = null;
+        InteractionDispatch interaction = InteractionDispatch.Current;
+        if (outer) { interaction.Enter(); }
         try
         {
             if (!equal)
@@ -343,6 +345,7 @@ public abstract class PropertyObject
             {
                 deliveryFailure = drain.Failure;
                 drain.Reset();
+                interaction.Exit(ref deliveryFailure);
             }
         }
 

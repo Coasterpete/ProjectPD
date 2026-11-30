@@ -39,14 +39,48 @@ internal interface IWindowRenderAttachment : IDisposable
 
 internal static class Win32Presentation
 {
-    internal static bool HasVisibleClip(nint dc) => NativeMethods.GetClipBox(dc, out _) switch
+    internal static bool UpdateCoversClient(nint hwnd, PixelSize client)
     {
-        1 => false, // NULLREGION
-        2 or 3 => true, // SIMPLEREGION or COMPLEXREGION
+        if (client.Width == 0 || client.Height == 0) { return false; }
+
+        nint update = NativeMethods.CreateRectRgn(0, 0, 0, 0);
+        if (update == 0) { throw NativeMethods.Error(nameof(NativeMethods.CreateRectRgn), 0); }
+        nint rest = 0;
+        try
+        {
+            rest = NativeMethods.CreateRectRgn(0, 0, client.Width, client.Height);
+            if (rest == 0) { throw NativeMethods.Error(nameof(NativeMethods.CreateRectRgn), 0); }
+            if (NativeMethods.GetUpdateRgn(hwnd, update, 0) == 0)
+            {
+                throw NativeMethods.Error(nameof(NativeMethods.GetUpdateRgn), 0);
+            }
+
+            const int difference = 4;
+            return NativeMethods.CombineRgn(rest, rest, update, difference) switch
+            {
+                1 => true, // NULLREGION, the update covers the client.
+                2 or 3 => false,
+                _ => throw NativeMethods.Error(nameof(NativeMethods.CombineRgn), 0)
+            };
+        }
+        finally
+        {
+            if (rest != 0) { NativeMethods.DeleteObject(rest); }
+            NativeMethods.DeleteObject(update);
+        }
+    }
+
+    internal static bool HasVisibleClip(nint dc) => VisibleClipHeight(dc) > 0;
+
+    internal static int VisibleClipHeight(nint dc) => NativeMethods.GetClipBox(dc, out Rect clip) switch
+    {
+        1 => 0, // NULLREGION
+        2 or 3 => checked(clip.Bottom - clip.Top),
         _ => throw NativeMethods.Error(nameof(NativeMethods.GetClipBox), 0)
     };
 
-    internal static unsafe bool Transfer(nint dc, int width, int height, int stride, ReadOnlySpan<byte> pixels)
+    internal static unsafe bool Transfer(nint dc, int width, int height, int stride, ReadOnlySpan<byte> pixels,
+        int requiredScanLines = 1)
     {
         int byteCount = checked(stride * height);
         if (width <= 0 || height <= 0 || stride != checked(width * 4) || pixels.Length != byteCount)
@@ -68,7 +102,7 @@ internal static class Win32Presentation
         {
             int lines = NativeMethods.SetDIBitsToDevice(dc, 0, 0, (uint)width, (uint)height,
                 0, 0, 0, (uint)height, bytes, in header, 0);
-            if (lines > 0 && lines <= height)
+            if (lines >= requiredScanLines && lines <= height)
             {
                 return true;
             }

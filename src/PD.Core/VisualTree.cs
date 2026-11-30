@@ -56,9 +56,17 @@ public sealed class VisualTree : IDisposable
             Visual.CommitOwnership(detaching, null);
             Visual.CommitOwnership(attaching, this);
             Exception? failure = null;
-            try { Invalidate(composition: true); }
-            catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
-            Visual.DeliverLifecycle(detaching, attaching, this, ref failure);
+            InteractionDispatch dispatch = InteractionDispatch.Current;
+            dispatch.Enter();
+            try
+            {
+                try { Invalidate(composition: true); }
+                catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                try { InteractionChanged?.Invoke(); }
+                catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                Visual.DeliverLifecycle(detaching, attaching, this, ref failure);
+            }
+            finally { dispatch.Exit(ref failure); }
             CallbackFailures.Throw(failure);
         }
     }
@@ -74,7 +82,9 @@ public sealed class VisualTree : IDisposable
         {
             throw new InvalidOperationException("The attached window controls this tree's updates.");
         }
-        return Prepare(viewportSize, host: null, targetStillCurrent: null)!;
+        VisualSnapshot? snapshot = null;
+        InteractionDispatch.Current.Run(() => snapshot = Prepare(viewportSize, host: null, targetStillCurrent: null));
+        return snapshot!;
     }
 
     public void RequestUpdate()
@@ -109,13 +119,28 @@ public sealed class VisualTree : IDisposable
         Visual.CommitOwnership(detaching, null);
 
         Exception? failure = null;
-        try { host?.Dispose(); }
-        catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
-        Visual.DeliverLifecycle(detaching, null, this, ref failure);
+        InteractionDispatch dispatch = InteractionDispatch.Current;
+        dispatch.Enter();
+        try
+        {
+            try { InteractionDisposing?.Invoke(); }
+            catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+            try { host?.Dispose(); }
+            catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+            Visual.DeliverLifecycle(detaching, null, this, ref failure);
+        }
+        finally { dispatch.Exit(ref failure); }
         CallbackFailures.Throw(failure);
     }
 
     internal static bool IsPreparingOnThread => _preparingTree is not null;
+    internal Action? InteractionChanged { get; set; }
+    internal Action? InteractionDisposing { get; set; }
+    internal void VerifyInteractionAccess()
+    {
+        VerifyAccess();
+        VerifyLive();
+    }
 
     internal void Bind(IDisposable host, Action requestPaint)
     {

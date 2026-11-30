@@ -272,6 +272,8 @@ The four `release-*-retained*.csv` reports in `artifacts/m3` include first-opera
 | `tests/PD.Tests` | `RetainedLayoutTests.cs`, `RetainedPropertyTests.cs`, `RetainedVisualTests.cs`, `WindowsRetainedTests.cs` | `PD.Tests.csproj` |
 | Documentation | `docs/M3RetainedVisuals.md` | Root `README.md`, `ROADMAP.md`, `docs/DispatcherArchitecture.md`, `docs/PhaseDRendering.md`, `docs/RenderingFoundation.md`, `docs/WindowsPresentation.md` |
 
+M4 Phase A extends the native retained attachment with a presentation-coherent input route. [Input, focus, and capture architecture](M4InputInfrastructure.md)
+
 ## Remaining scope
 
 M3 leaves grid spans, scrolling, virtualization, docking, logical control trees, input routing, focus, capture, drag-and-drop, styling, binding, animation, document persistence, code generation, accelerated rendering, and new OS backends for later milestones.

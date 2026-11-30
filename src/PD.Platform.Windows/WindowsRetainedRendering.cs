@@ -1,4 +1,5 @@
 using PD.Core;
+using PD.Input;
 using PD.Platform;
 using PD.Rendering;
 
@@ -8,7 +9,18 @@ namespace PD.Platform.Windows;
 public static class WindowsRetainedRendering
 {
     public static IDisposable Attach(IPlatformWindow window, VisualTree tree,
-        CpuRenderer renderer, ColorRgba32 clearColor)
+        CpuRenderer renderer, ColorRgba32 clearColor) =>
+        AttachCore(window, tree, renderer, clearColor, null);
+
+    public static IDisposable Attach(IPlatformWindow window, VisualTree tree,
+        CpuRenderer renderer, ColorRgba32 clearColor, InputManager input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return AttachCore(window, tree, renderer, clearColor, input);
+    }
+
+    private static IDisposable AttachCore(IPlatformWindow window, VisualTree tree,
+        CpuRenderer renderer, ColorRgba32 clearColor, InputManager? input)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(tree);
@@ -22,17 +34,24 @@ public static class WindowsRetainedRendering
             throw new ArgumentException("Window frames require an opaque clear color.", nameof(clearColor));
         }
 
-        return windowsWindow.AttachRetained(tree, renderer.Implementation, clearColor);
+        if (input is not null && !ReferenceEquals(input.Tree, tree))
+        {
+            throw new ArgumentException("The input manager must belong to the attached visual tree.", nameof(input));
+        }
+
+        return windowsWindow.AttachRetained(tree, renderer.Implementation, clearColor, input);
     }
 }
 
-internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColor) : IDisposable
+internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColor, InputManager? input = null) : IDisposable
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private VisualTree? _tree = tree;
     private IWindowRenderAttachment? _attachment;
     private PortableFrame? _frame;
     private bool _requestPending;
+    internal Win32Window.InputAttachment? Input { get; private set; }
+    internal bool HasInput => Input?.IsEnabled == true;
 
     internal void Attach(Win32Window window, ICpuRenderer renderer)
     {
@@ -40,11 +59,13 @@ internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColo
         visualTree.Bind(this, Invalidate);
         try
         {
+            if (input is not null) { Input = window.AttachInput(input); }
             _attachment = window.AttachRendering(renderer, new(new DrawingCommandList(), clearColor), retained: this);
         }
-        catch
+        catch (Exception failure)
         {
-            Detach();
+            try { Detach(); }
+            catch (Exception cleanup) { Win32CallbackErrors.AddSecondary(failure, cleanup); }
             throw;
         }
     }
@@ -55,11 +76,14 @@ internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColo
         _tree = null;
         _attachment = null;
         _frame = null;
+        Win32Window.InputAttachment? inputAttachment = Input;
+        Input = null;
+        inputAttachment?.Close(PointerChangeReason.AttachmentDisposed);
     }
 
-    internal PortableFrame? Prepare(RenderViewport viewport, Func<bool> targetStillCurrent)
+    internal PortableFrame? Prepare(RenderViewport viewport, Func<bool> targetStillCurrent, out VisualSnapshot? snapshot)
     {
-        VisualSnapshot? snapshot = _tree?.PrepareForHost(this,
+        snapshot = _tree?.PrepareForHost(this,
             new(viewport.LogicalWidth, viewport.LogicalHeight), targetStillCurrent);
         if (snapshot is null) { return null; }
 

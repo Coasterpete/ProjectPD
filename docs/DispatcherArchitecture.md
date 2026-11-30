@@ -62,6 +62,8 @@ During interactive movement, resizing, and native modal operations, Windows may 
 
 M3 retained layout can prepare during a stable, eligible native paint. Other work posted to the dispatcher, including future designer refreshes and animation callbacks, waits for the outer pump. [Retained paint scheduling](M3RetainedVisuals.md#drawing-hit-testing-and-native-paint) `RequestStop()` immediately closes admission and discards unclaimed callbacks, and the dispatcher exits when control returns from the nested loop. An OS-owned modal loop can continue until its native exit condition occurs.
 
+M4 Phase A suspends application gestures during Windows-owned menu and move or resize loops. Native focus, capture loss, and teardown still reconcile state. Input delivery uses its own bounded UI-thread drain for reentrant event raises and never pumps the posted dispatcher work queue inside a native loop. [Input reentrancy](M4InputInfrastructure.md#routing-reentrancy-and-failures)
+
 Servicing arbitrary managed callbacks in a Windows-owned loop could reenter window operations while a native drag or modal operation is active. M1.4 defers that change. Revisit it when a rendering or designer feature has a concrete requirement for updates during a native loop.
 
 See [Windows windowing](WindowsWindowing.md) for the window contract, native association, and closure details.

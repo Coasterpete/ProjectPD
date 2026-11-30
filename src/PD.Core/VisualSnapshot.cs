@@ -104,6 +104,21 @@ public sealed class VisualSnapshot
 
     internal SnapshotNode? Find(Visual visual) => _indices.TryGetValue(visual, out int index) ? _nodes[index] : null;
 
+    internal bool IsCurrentInputPath(Visual visual, VisualTree tree)
+    {
+        if (!ReferenceEquals(visual.Tree, tree)) { return false; }
+        for (SnapshotNode? node = Find(visual); node is not null;
+            node = node.Parent < 0 ? null : _nodes[node.Parent])
+        {
+            if (node.Visual.TopologyVersion != node.TopologyVersion || node.Visual.Visibility != Visibility.Visible)
+            {
+                return false;
+            }
+            if (node.Parent < 0) { return ReferenceEquals(node.Visual, tree.Root); }
+        }
+        return false;
+    }
+
     private static bool TryEnter(SnapshotNode node, Point2D viewport, GeometryQueryOptions options,
         out Point2D local, bool checkClip)
     {
@@ -141,6 +156,7 @@ internal sealed class SnapshotNode(Visual visual, VisualPlacement placement, Aff
     int parent, int previousSibling, HitTestMode mode, bool clipToBounds, Path2D? clip, Path2D? geometry)
 {
     internal readonly Visual Visual = visual;
+    internal readonly ulong TopologyVersion = visual.TopologyVersion;
     internal readonly VisualPlacement Placement = placement;
     internal readonly Affine2D? Inverse = inverse;
     internal readonly int Parent = parent;

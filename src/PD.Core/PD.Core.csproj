@@ -9,6 +9,7 @@
     <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
     <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
     <InternalsVisibleTo Include="PD.Layout" />
+    <InternalsVisibleTo Include="PD.Input" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />
     <InternalsVisibleTo Include="PD.Tests" />
   </ItemGroup>

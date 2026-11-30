@@ -25,6 +25,8 @@ The prototype uses whole-window rasterization, opaque compositing, and one backi
 
 M3 adds `WindowsRetainedRendering.Attach` for a dispatcher-compatible `VisualTree`. Stable outer paints prepare logical layout and immutable commands before replay. The requested and target generations are checked after preparation and through presentation. The published snapshot tracks successful preparation and the presented generation tracks successful pixel transfer. Draw failures can leave these generations apart. Width and height for layout are always measured logical client dimensions. [Retained scheduling and input implications](M3RetainedVisuals.md#drawing-hit-testing-and-native-paint)
 
+An input-enabled retained attachment stages the exact snapshot with the submitted frame and publishes it after successful transfer and paint completion for the same viewport generation. A new snapshot requires a full-client update, including recovery triggered by a partial exposure. Partial exposure can also replay the accepted frame. Input suppresses ambiguous presentations until a coherent full update succeeds. [M4 presentation and coordinate rules](M4InputInfrastructure.md#coordinates-and-presented-snapshots)
+
 ## Verification
 
 [M2 Phase A verification](VectorFidelityTestPlan.md#m2-phase-a-verification) covers the portable attachment and original diagnostic bytes. The results below record M2.2.

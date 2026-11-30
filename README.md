@@ -8,13 +8,13 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 | Project | Planned area |
 | --- | --- |
-| `PD.Core` | Typed properties, retained visual trees, snapshots, and hit testing |
+| `PD.Core` | Typed properties, retained visual trees, snapshots, geometric hits, and routed events |
 | `PD.Controls` | GUI controls |
 | `PD.Designer` | Visual interface designer |
 | `PD.Geometry` | Portable double-precision geometry and immutable mathematical paths |
-| `PD.Input` | Input handling |
+| `PD.Input` | Portable pointer targeting, keyboard focus, capture, and drag lifecycle |
 | `PD.Layout` | Logical measure and arrange, overlay, stack, canvas, grid, and border |
-| `PD.Platform` | Platform-independent windowing contracts |
+| `PD.Platform` | Portable windowing, input, and cursor contracts |
 | `PD.Platform.Windows` | Windows platform integration |
 | `PD.Rendering` | Portable drawing recorder, brushes, and internal CPU frame and pixel exchange |
 | `PD.Rendering.Skia` | SkiaSharp CPU rasterization adapter |
@@ -22,7 +22,7 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 | `PD.Themes` | Themes |
 | `PD.Tests` | MSTest verification |
 | `PD.Samples.Windowing` | Standalone Windows windowing sample |
-| `PD.Samples.Rendering` | Standalone Windows rendering and retained-layout diagnostics |
+| `PD.Samples.Rendering` | Standalone Windows rendering, retained layout, and interactive spline diagnostics |
 
 ## Platform design
 
@@ -32,7 +32,11 @@ Create an uninitialized Windows backend with `WindowsPlatform.CreateBackend()` f
 
 The standalone sample opens a resizable native window, displays its scale and effective client dimensions in the title, and requests dispatcher shutdown when the window closes. Build and run it on Windows with the matching .NET 10 runtime. [Windowing sample guide](samples/PD.Samples.Windowing/README.md)
 
-Future input, clipboard, display, DPI, cursor, and system integration APIs will use platform-independent abstractions. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
+Input and cursor types use platform-independent abstractions in `PD.Platform`. Future clipboard, display, DPI, and system integration APIs follow that boundary. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
+
+## Input and interaction
+
+Attach an `InputManager` to a retained Windows window to enable typed visual events, snapshot-consistent pointer targeting, keyboard focus and Unicode text, cursor selection, capture, and dragging. The `--interactive` rendering sample edits a weighted spline and demonstrates transformed hit testing, Tab navigation, panning, zoom, and cancellation. [M4 Phase A input architecture](docs/M4InputInfrastructure.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
 
 ## Vector-first rendering
 

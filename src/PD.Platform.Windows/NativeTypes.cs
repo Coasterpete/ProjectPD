@@ -79,6 +79,22 @@ internal static class NativeTypes
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct Point
+    {
+        internal int X;
+        internal int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MouseTracking
+    {
+        internal uint Size;
+        internal uint Flags;
+        internal nint Window;
+        internal uint HoverTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Rect
     {
         internal int Left;

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PD.Core/PD.Core.csproj" />
+    <ProjectReference Include="../PD.Input/PD.Input.csproj" />
   </ItemGroup>
 
   <ItemGroup>

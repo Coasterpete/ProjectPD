@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using PD.Core;
 using static PD.Platform.Windows.NativeConstants;
 using static PD.Platform.Windows.NativeTypes;
 
@@ -192,6 +193,7 @@ internal sealed partial class Win32Window(
         _destroying = true;
         try
         {
+            DetachInputForDestruction();
             DetachRenderingForDestruction();
             int result = NativeMethods.DestroyWindow(hwnd);
             int error = result == 0 ? Marshal.GetLastPInvokeError() : 0;
@@ -447,7 +449,8 @@ internal sealed partial class Win32Window(
 
                     return 0;
                 case WmPaint when window?._rendering is { } attachment:
-                    window.Paint(hwnd, attachment);
+                    if (window._input is null) { window.Paint(hwnd, attachment); }
+                    else { InteractionDispatch.Current.Run(() => window.Paint(hwnd, attachment)); }
                     return 0;
                 case WmTimer when window?._rendering?.HandleRestoreTimer(hwnd, wParam) == true:
                     return 0;
@@ -477,11 +480,13 @@ internal sealed partial class Win32Window(
                 case WmDestroy when window is not null:
                     window._destroying = true;
                     window._contract?.OnNativeDestroying();
+                    window.DetachInputForDestruction();
                     window.DetachRenderingForDestruction();
                     break;
                 case WmNcDestroy when window is not null:
                     window._destroying = true;
                     window._contract?.OnNativeDestroying();
+                    window.DetachInputForDestruction();
                     window.DetachRenderingForDestruction();
                     window.Detach(hwnd);
                     nint result = NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
@@ -489,11 +494,24 @@ internal sealed partial class Win32Window(
                     return result;
             }
 
+            if (window is { _destroying: false, _input: { } input } &&
+                input.Handle(message, wParam, lParam, out nint inputResult))
+            {
+                return inputResult;
+            }
             return NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
         }
         catch (Exception failure)
         {
             Win32CallbackErrors.Capture(failure, window?._backend);
+            if (window?._input is not null && message is
+                Win32InputTranslation.KeyDown or Win32InputTranslation.KeyUp or
+                Win32InputTranslation.SystemKeyDown or Win32InputTranslation.SystemKeyUp or
+                InputAttachment.CancelMode or InputAttachment.Activate or
+                InputAttachment.SetFocus or InputAttachment.KillFocus)
+            {
+                return NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
+            }
             return message == WmCreate ? -1 : 0;
         }
         finally

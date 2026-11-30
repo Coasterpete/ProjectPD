@@ -4,4 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
+    <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
+    <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
+    <InternalsVisibleTo Include="PD.Platform.Windows" />
+    <InternalsVisibleTo Include="PD.Tests" />
+    <InternalsVisibleTo Include="PD.Samples.Rendering" />
+  </ItemGroup>
 </Project>
