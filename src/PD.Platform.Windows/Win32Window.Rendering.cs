@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using PD.Core;
 using PD.Platform;
 using PD.Rendering;
 using static PD.Platform.Windows.NativeTypes;
@@ -16,7 +17,8 @@ internal sealed partial class Win32Window
     private nuint _nextRestoreTimerId = 0x50440000;
 
     internal IWindowRenderAttachment AttachRendering(
-        ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate = null)
+        ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate = null,
+        RetainedFrameSource? retained = null)
     {
         nint hwnd = Handle;
         if (_rendering is not null)
@@ -24,7 +26,7 @@ internal sealed partial class Win32Window
             throw new InvalidOperationException("The window already has a rendering attachment.");
         }
 
-        var attachment = new RenderAttachment(this, renderer, frame, invalidate);
+        var attachment = new RenderAttachment(this, renderer, frame, invalidate, retained);
         _rendering = attachment;
         try
         {
@@ -232,7 +234,8 @@ internal sealed partial class Win32Window
     }
 
     private sealed class RenderAttachment(
-        Win32Window owner, ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate)
+        Win32Window owner, ICpuRenderer renderer, PortableFrame frame, Func<nint, int>? invalidate,
+        RetainedFrameSource? retained)
         : IWindowRenderAttachment
     {
         private PortableFrame _frame = frame;
@@ -245,6 +248,7 @@ internal sealed partial class Win32Window
         private bool _invalidationOutstanding;
         private bool _retryBlocked;
         private bool _frameActive;
+        private bool _retainedPreparationDeferred;
         private bool _detached;
         private bool _wasMinimized;
         private nuint _restoreTimerId;
@@ -273,6 +277,7 @@ internal sealed partial class Win32Window
             }
 
             _detached = true;
+            retained?.Detach();
             if (ReferenceEquals(owner._rendering, this))
             {
                 owner._rendering = null;
@@ -379,7 +384,7 @@ internal sealed partial class Win32Window
         internal void QueuePaint(nint hwnd)
         {
             if (_detached || owner._painting || !owner.IsGeometryStable || _viewport is null ||
-                _invalidationOutstanding || _retryBlocked || _requested == _presented)
+                _invalidationOutstanding || _retryBlocked || _retainedPreparationDeferred || _requested == _presented)
             {
                 return;
             }
@@ -387,6 +392,7 @@ internal sealed partial class Win32Window
             int result = invalidate is null ? NativeMethods.InvalidateRect(hwnd, 0, 0) : invalidate(hwnd);
             if (result == 0)
             {
+                retained?.AcknowledgeRequest();
                 _retryBlocked = true;
                 throw NativeMethods.Error(nameof(NativeMethods.InvalidateRect), Marshal.GetLastPInvokeError());
             }
@@ -398,6 +404,7 @@ internal sealed partial class Win32Window
 
         internal void BeginFrame()
         {
+            retained?.AcknowledgeRequest();
             _invalidationOutstanding = false;
             _frameActive = true;
         }
@@ -410,6 +417,7 @@ internal sealed partial class Win32Window
 
         internal void BlockRetry()
         {
+            retained?.AcknowledgeRequest();
             if (_requested == _presented)
             {
                 _requested++;
@@ -451,9 +459,24 @@ internal sealed partial class Win32Window
                 return;
             }
 
+            if (retained is not null && (VisualTree.IsPreparingOnThread || Visual.IsDeliveringLifecycle))
+            {
+                DeferRetainedPreparation();
+                return;
+            }
+
+            _retainedPreparationDeferred = false;
             ulong requested = _requested;
             ulong target = _targetGeneration;
-            PortableFrame frame = _frame;
+            PortableFrame? frame = _frame;
+            if (retained is not null)
+            {
+                frame = retained.Prepare(viewport, () => IsCurrent(hwnd, viewport, requested, target));
+                if (frame is null || !IsCurrent(hwnd, viewport, requested, target))
+                {
+                    return;
+                }
+            }
             var size = new PixelSize(viewport.PixelWidth, viewport.PixelHeight);
             if (_surface is null || _surfaceSize != size)
             {
@@ -491,6 +514,33 @@ internal sealed partial class Win32Window
             {
                 BlockRetry();
             }
+        }
+
+        private void DeferRetainedPreparation()
+        {
+            DeferPaint();
+            if (_retainedPreparationDeferred) { return; }
+
+            _retainedPreparationDeferred = true;
+            try
+            {
+                // Retained application callbacks are active on this UI thread. Resume when
+                // control returns to the normal dispatcher. Do not pump the FIFO here.
+                retained!.PostResume(ResumeRetainedPreparation);
+            }
+            catch
+            {
+                _retainedPreparationDeferred = false;
+                throw;
+            }
+        }
+
+        private void ResumeRetainedPreparation()
+        {
+            if (_detached || !_retainedPreparationDeferred) { return; }
+
+            _retainedPreparationDeferred = false;
+            owner.ObserveRenderingTarget(owner._handle);
         }
 
         private bool IsCurrent(nint hwnd, RenderViewport viewport, ulong requested, ulong target) =>

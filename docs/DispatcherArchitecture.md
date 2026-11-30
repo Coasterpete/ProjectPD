@@ -60,7 +60,7 @@ The first captured exception is rethrown with its original identity and stack on
 
 During interactive movement, resizing, and native modal operations, Windows may temporarily run its own message loop. Windows can continue sending window notifications. The ProjectPD callback FIFO waits for the outer `Run()` pump to regain control.
 
-Future rendering invalidations, live interface preview refreshes, interactive designer updates, and animation ticks that rely on posted callbacks would wait for the outer pump. `RequestStop()` immediately closes admission and discards unclaimed callbacks, and the dispatcher exits when control returns from the nested loop. An OS-owned modal loop can continue until its native exit condition occurs.
+M3 retained layout can prepare during a stable, eligible native paint. Other work posted to the dispatcher, including future designer refreshes and animation callbacks, waits for the outer pump. [Retained paint scheduling](M3RetainedVisuals.md#drawing-hit-testing-and-native-paint) `RequestStop()` immediately closes admission and discards unclaimed callbacks, and the dispatcher exits when control returns from the nested loop. An OS-owned modal loop can continue until its native exit condition occurs.
 
 Servicing arbitrary managed callbacks in a Windows-owned loop could reenter window operations while a native drag or modal operation is active. M1.4 defers that change. Revisit it when a rendering or designer feature has a concrete requirement for updates during a native loop.
 

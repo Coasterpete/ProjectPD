@@ -21,6 +21,10 @@ Managed close and forced disposal disable frame admission before `DestroyWindow`
 
 The prototype uses whole-window rasterization, opaque compositing, and one backing buffer per window in steady state. Transparent top-level windows, continuous animation, and accelerated presentation need separate design work.
 
+## Retained attachment
+
+M3 adds `WindowsRetainedRendering.Attach` for a dispatcher-compatible `VisualTree`. Stable outer paints prepare logical layout and immutable commands before replay. The requested and target generations are checked after preparation and through presentation. The published snapshot tracks successful preparation and the presented generation tracks successful pixel transfer. Draw failures can leave these generations apart. Width and height for layout are always measured logical client dimensions. [Retained scheduling and input implications](M3RetainedVisuals.md#drawing-hit-testing-and-native-paint)
+
 ## Verification
 
 [M2 Phase A verification](VectorFidelityTestPlan.md#m2-phase-a-verification) covers the portable attachment and original diagnostic bytes. The results below record M2.2.

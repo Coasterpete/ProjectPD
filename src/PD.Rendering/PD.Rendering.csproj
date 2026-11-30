@@ -5,6 +5,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PD.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
     <InternalsVisibleTo Include="PD.Rendering.Skia" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />

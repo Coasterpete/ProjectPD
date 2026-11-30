@@ -1,4 +1,5 @@
 using PD.Platform;
+using PD.Core;
 using PD.Rendering;
 
 namespace PD.Platform.Windows;
@@ -188,6 +189,19 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
 
     internal IWindowRenderAttachment AttachRendering(ICpuRenderer renderer, PortableFrame frame) =>
         GetOpenWindow().AttachRendering(renderer, frame);
+
+    internal IDisposable AttachRetained(VisualTree tree, ICpuRenderer renderer, ColorRgba32 clearColor)
+    {
+        Win32Window window = GetOpenWindow();
+        if (!ReferenceEquals(tree.Dispatcher, backend.Dispatcher))
+        {
+            throw new ArgumentException("The window and tree must belong to the same dispatcher.", nameof(tree));
+        }
+
+        var source = new RetainedFrameSource(tree, clearColor);
+        source.Attach(window, renderer);
+        return source;
+    }
 
     internal void Attach(Win32Window window)
     {

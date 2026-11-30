@@ -131,6 +131,20 @@ public sealed class DrawingContext
         return list;
     }
 
+    // The snapshot builder already validated the same accumulated logical transform.
+    internal void PushRetainedTransform(Affine2D localToParent, Affine2D localToScene)
+    {
+        VerifyOpen();
+        Push(new Transform(localToParent), localToScene);
+    }
+
+    // Local retained recordings are complete, balanced lists. Reuse their immutable commands.
+    internal void Append(DrawingCommandList commands)
+    {
+        VerifyOpen();
+        _commands.AddRange(commands.Commands);
+    }
+
     private void Record(Draw command, bool requiresStroke = false)
     {
         VerifyOpen();

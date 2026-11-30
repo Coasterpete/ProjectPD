@@ -36,6 +36,8 @@ IWindowRenderAttachment.Dispose()
 
 The frame defaults to an identity view. Its transform maps scene geometry to viewport logical units before the target's effective display scale is applied. The viewport and CPU surface supply target dimensions separately. The attachment stores the last frame and borrows the surface's pixels after each successful draw.
 
+M3 composes retained local recordings into the existing command list and frame. The public retained attachment takes an opaque `CpuRenderer` selected by the application. Pixel exchange, replay conversion, and the original fixture continue through the internal contracts above. [Retained drawing and attachment](M3RetainedVisuals.md#drawing-hit-testing-and-native-paint)
+
 ### Original M2.2 fixture
 
 ```text

@@ -8,12 +8,12 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 | Project | Planned area |
 | --- | --- |
-| `PD.Core` | Shared framework foundations |
+| `PD.Core` | Typed properties, retained visual trees, snapshots, and hit testing |
 | `PD.Controls` | GUI controls |
 | `PD.Designer` | Visual interface designer |
 | `PD.Geometry` | Portable double-precision geometry and immutable mathematical paths |
 | `PD.Input` | Input handling |
-| `PD.Layout` | Layout |
+| `PD.Layout` | Logical measure and arrange, overlay, stack, canvas, grid, and border |
 | `PD.Platform` | Platform-independent windowing contracts |
 | `PD.Platform.Windows` | Windows platform integration |
 | `PD.Rendering` | Portable drawing recorder, brushes, and internal CPU frame and pixel exchange |
@@ -22,7 +22,7 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 | `PD.Themes` | Themes |
 | `PD.Tests` | MSTest verification |
 | `PD.Samples.Windowing` | Standalone Windows windowing sample |
-| `PD.Samples.Rendering` | Standalone Windows rendering sample and offscreen check |
+| `PD.Samples.Rendering` | Standalone Windows rendering and retained-layout diagnostics |
 
 ## Platform design
 
@@ -45,6 +45,10 @@ ProjectPD will preserve editable mathematical geometry for scalable icons, borde
 Phase C adds immutable text layouts, PNG and JPEG assets, and editable vector assets with a documented SVG subset. The rendering sample exercises these resources through the same Skia CPU and GDI path. [Typography and assets](docs/PhaseCAssets.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
 
 Phase D reuses certified native paths and realized assets on each CPU surface. The rendering sample includes repeatable offscreen and native benchmarks for geometry, text, images, SVG, zoom and pan, and GDI presentation. [Performance and verification](docs/PhaseDRendering.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
+
+## Retained visuals and layout
+
+M3 adds a dispatcher-owned visual tree, typed authored properties, and double-precision logical layout. An immutable snapshot supplies both portable drawing commands and geometric hit tests. The Windows attachment prepares updates on demand and reuses the existing Skia CPU renderer and native paint lifecycle. Run the rendering sample with `--retained` to see nested layout, live resize, visibility changes, and a geometric hit probe. [M3 architecture, APIs, and verification](docs/M3RetainedVisuals.md) · [Sample guide](samples/PD.Samples.Rendering/README.md)
 
 ## Visual designer and code generation
 

@@ -85,7 +85,14 @@ See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Wi
 | C. Typography, images, and vector assets | Provide portable text, raster image drawing, and editable vector assets with bounded SVG interchange. [Implementation and verification](docs/PhaseCAssets.md) |
 | D. Rendering laboratory, optimization, and consolidation | Profile certified conversion and native replay, reuse bounded resources, and measure matched rendering workloads. [Performance and verification](docs/PhaseDRendering.md) |
 
-M2 Phase D is ready for owner review. The recorded QuantumDynamixLib quadrature slowdown remains a separate SDK optimization item. Review the proposed visual tree, layout, property, and input boundaries before authorizing the next milestone. [Phase D readiness](docs/PhaseDRendering.md#readiness-for-the-next-milestone)
+M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remains a separate SDK optimization item. [Phase D verification](docs/PhaseDRendering.md#verification)
+
+## M3 retained visual trees, layout, and property infrastructure
+
+- Establish dispatcher-owned visual trees, typed authored properties, coherent layout snapshots, and portable geometric hit testing.
+- Provide overlay, stack, canvas, grid, and border layout in logical units. Compose immutable local command lists and retain compatible CPU surface caches.
+- Attach a retained tree through the existing native Windows paint lifecycle. Demonstrate nested layout, resizing, property and visibility changes, and hit diagnostics in the rendering sample.
+- Verify the x64/x86 matrix and measure retained update, replay, and resize costs. [M3 APIs, verification, and performance](docs/M3RetainedVisuals.md)
 
 ## Permanent visual designer and code-generation objectives
 
@@ -106,7 +113,7 @@ M2 Phase D is ready for owner review. The recorded QuantumDynamixLib quadrature 
 
 | Milestone area | Scope |
 | --- | --- |
-| Visual trees, layout, and input | Establish retained visual composition, measurement and arrangement, invalidation, hit testing, routing, and focus. Revisit Windows-owned nested loops as responsiveness requirements emerge. |
+| Input routing and interaction | Build pointer and keyboard routing, focus, capture, and drag-and-drop on retained hit results. Review presentation coherence and Windows-owned loop requirements. |
 | Controls and themes | Build foundational desktop controls and the styling and theming contracts exercised by handwritten and generated interfaces. |
 | Cross-platform integration | Qualify Linux and macOS backends and extend portable input, clipboard, display, DPI, cursor, and other system integration. |
 | Visual design, serialization, and C# generation | Build the native drag-and-drop designer around versioned design documents, editable geometry, and deterministic generation of readable C#. |

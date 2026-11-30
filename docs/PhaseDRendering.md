@@ -153,6 +153,10 @@ The Release x64 Phase C and Phase D controls also produced byte-identical asset 
 
 Both standalone samples passed in all four configurations. Windowing covered launch, resize and title reporting, minimize, restore, and clean close. Rendering covered offscreen checks at 100%, 125%, 150%, and 200%, plus native diagnostic paint, timed replacement, resize, repeated minimize and restore, exposure, and close at 96 DPI. The Release x86 mathematics screen-capture probe timed out on its first run. A client-pixel retry confirmed the curve accent in all three mathematics modes and also verified the asset view. Both Skia and HarfBuzz native binaries had the expected PE machine in every RID output.
 
+## M3 handoff
+
+The retained tree now reuses these command and surface boundaries. The M3 report compares direct and retained replay of the original diagnostic and tracks retained layout, hit tests, and native resize separately. [M3 verification and performance](M3RetainedVisuals.md#verification-and-performance)
+
 ## Readiness for the next milestone
 
 - Introduce a dispatcher-owned retained visual tree with parentage, z-order, transforms, clipping, and immutable recording boundaries. Reuse the current drawing context and retain unchanged command lists across paints.

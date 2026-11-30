@@ -4,4 +4,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
+    <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
+    <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
+  </ItemGroup>
+
 </Project>

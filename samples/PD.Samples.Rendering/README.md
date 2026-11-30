@@ -21,10 +21,16 @@ dotnet build samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj -c Release
 | `--assets-zoom` | The asset laboratory under 145% scene zoom and fractional positioning, with display scale still read from the window. |
 | `--diagnostic` | Original fixture. The rectangle changes from blue to orange after about two seconds through frame replacement. |
 | `--diagnostic-alternate` | Original alternate fixture immediately. |
+| `--retained` | Nested grids, stacks, and canvas with live resize, a fixed geometric hit probe, and two timed visibility edits. |
+| `--retained-check` | Automated native paint, property burst, hit, command reuse, and resize checks. Exits after verification. |
 
 Capture the two Phase C variants and the exported SVG with `--capture-assets <directory>`. Capture uses the same CPU frame, at 100% display scale for the full sheet and 150% for the zoom view. Run `--benchmark-assets <report-path>` in Release to write the local workload measurements. [Asset fixtures and limits](../../docs/PhaseCAssets.md)
 
 Use `--benchmark-rendering <report-path>` for Phase D offscreen timings and replay resource counts. The fixture set includes a high-zoom rational quartic, dense primitives, mathematical paths and graphs, repeated mixed-script labels, raster crops, transformed SVG icons, and a zoom and pan cycle on two independent surfaces. Use `--benchmark-rendering-native <report-path>` on an interactive desktop for live GDI transfer, synchronous paint, and idle monitoring. Run one benchmark process at a time. The native mode opens a diagnostic window and closes it after the idle measurement. [Measurement procedure and baselines](../../docs/PhaseDRendering.md)
+
+In the retained view the title reports logical size, prepared snapshot version, and the fixed probe’s hit result. The child tagged “Visible child” first becomes hidden and keeps its place. It then collapses and releases the slot while a burst of canvas edits moves the polygon away from the probe. Drag a window edge to see the grid redistribute its star tracks. [Retained visual architecture](../../docs/M3RetainedVisuals.md)
+
+Use `--benchmark-retained <report-path>` for portable tree, layout, recording, hit, cache reuse, and replay timings. Use `--benchmark-retained-native <report-path>` on the desktop for matched diagnostic paints, a property burst, native resize, and idle and detach checks. Run Release x64 and x86 separately with the Phase D timing settings. [M3 verification and performance](../../docs/M3RetainedVisuals.md#verification-and-performance)
 
 Drag a window edge and check the final size in the title. Minimize and restore, or cover and expose the sample, then close it to release the surface and stop the dispatcher.
 

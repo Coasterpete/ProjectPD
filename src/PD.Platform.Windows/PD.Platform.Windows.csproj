@@ -6,6 +6,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
     <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
     <InternalsVisibleTo Include="PD.Samples.Rendering" />

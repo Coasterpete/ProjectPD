@@ -8,6 +8,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/PD.Layout/PD.Layout.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
     <ProjectReference Include="../../src/PD.Rendering/PD.Rendering.csproj" />
     <ProjectReference Include="../../src/PD.Rendering.Skia/PD.Rendering.Skia.csproj" />

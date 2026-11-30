@@ -19,7 +19,16 @@ internal static class RenderingBenchmarks
     private static readonly ColorRgba32 Background = AssetLaboratory.Background;
     private static readonly SolidBrush Ink = new(new(27, 57, 79));
 
-    internal static void Run(ICpuRenderer renderer, string report, bool native)
+    internal static void Run(ICpuRenderer renderer, string report, bool native) =>
+        WriteReport(report, (output, process) =>
+        {
+            if (native) { Native(renderer, output, process); }
+            else { Offscreen(renderer, output, process); }
+        });
+
+    internal static int OperationsPerMeasurement => Samples + Warmup + 1;
+
+    internal static void WriteReport(string report, Action<StringBuilder, Process> run)
     {
         using Process process = Process.GetCurrentProcess();
         ulong affinity = 0;
@@ -33,14 +42,7 @@ internal static class RenderingBenchmarks
         output.AppendLine(FormattableString.Invariant(
             $"# {RuntimeInformation.ProcessArchitecture} {RuntimeInformation.FrameworkDescription}, {RuntimeInformation.OSDescription}, affinity 0x{affinity:X}, warm-up {Warmup}, samples {Samples}"));
         output.AppendLine("Workload,First ms,p50 ms,p95 ms,p99 ms,Managed B/op,Private start B,Private peak B,Private end B");
-        if (native)
-        {
-            Native(renderer, output, process);
-        }
-        else
-        {
-            Offscreen(renderer, output, process);
-        }
+        run(output, process);
         File.WriteAllText(report, output.ToString());
     }
 
@@ -156,7 +158,7 @@ internal static class RenderingBenchmarks
         return new(draw.Finish(), Background, view ?? Affine2D.Identity);
     }
 
-    private static void DescribeResources(StringBuilder output, string name, ICpuRenderSurface surface)
+    internal static void DescribeResources(StringBuilder output, string name, ICpuRenderSurface surface)
     {
         if (surface is not SkiaCpuRenderer.Surface skia) { return; }
         ReplayStatistics counts = skia.GetReplayStatistics();
@@ -230,7 +232,7 @@ internal static class RenderingBenchmarks
         }
     }
 
-    private static void Measure(string name, Action run, StringBuilder output, Process process)
+    internal static void Measure(string name, Action run, StringBuilder output, Process process)
     {
         process.Refresh();
         long baseline = process.PrivateMemorySize64;
@@ -263,7 +265,7 @@ internal static class RenderingBenchmarks
         double At(double quantile) => times[(int)Math.Ceiling(Samples * quantile) - 1] * 1000d / Stopwatch.Frequency;
     }
 
-    private sealed class CountingRenderer(ICpuRenderer renderer) : ICpuRenderer
+    internal sealed class CountingRenderer(ICpuRenderer renderer) : ICpuRenderer
     {
         internal int Draws { get; private set; }
         internal int Allocations { get; private set; }

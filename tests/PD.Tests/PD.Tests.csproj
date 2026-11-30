@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/PD.Layout/PD.Layout.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/PD.Geometry/PD.Geometry.csproj" />
     <ProjectReference Include="../../src/PD.Platform/PD.Platform.csproj" />
     <ProjectReference Include="../../src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
