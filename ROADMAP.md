@@ -107,6 +107,14 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Add committed Unicode text editing with a portable clipboard service, binary64 ranges, scrolling, and single-selection lists and dropdowns.
 - Demonstrate the same controls with two opt-in appearances in the standalone gallery. [M4 Phase B architecture and verification](docs/M4ControlsAndThemes.md) · [Control gallery](samples/PD.Samples.Controls/README.md)
 
+## M4 Phase C application workspaces and advanced controls
+
+- Add logical grid spans, dock and split layout, document tabs, and deterministic in-window workspace state.
+- Share retained menu and popup infrastructure. Add tools, status information, tree navigation and typed property inspection.
+- Edit graph and timeline data through shared transactions and history. Certify scalar plots within the existing physical-pixel allowances.
+- Add portable custom chrome and owned dialogs with the Windows backend. Demonstrate the approved controls in the standalone workspace sample.
+- Verify the Windows x64 and x86 matrix and record desktop observations and performance. [Architecture and verification](docs/M4WorkspaceArchitecture.md)
+
 ## Permanent visual designer and code-generation objectives
 
 - Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.

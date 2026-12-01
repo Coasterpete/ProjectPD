@@ -44,6 +44,17 @@ public sealed class DrawingContext
     public void StrokePath(Path2D path, DrawingBrush brush, StrokeStyle style) =>
         Record(new PathDraw(path, brush, style), requiresStroke: true);
 
+    public void DrawScalarFunction(IScalarFunction function, ParameterInterval domain,
+        DrawingBrush brush, StrokeStyle stroke, ScalarPlotErrorBound? errorBound = null)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(function);
+        domain.RequirePositive(nameof(domain));
+        function.Domain.RequireArgument(domain.Minimum, nameof(domain));
+        function.Domain.RequireArgument(domain.Maximum, nameof(domain));
+        Record(new ScalarPlot(function, domain, errorBound, brush, stroke), requiresStroke: true);
+    }
+
     public void DrawText(TextLayout layout, Point2D origin, DrawingBrush brush)
     {
         VerifyOpen();

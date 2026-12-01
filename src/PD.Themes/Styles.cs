@@ -213,6 +213,7 @@ public static class Styling
     static Styling()
     {
         Visual.ResolveStyle = Resolve;
+        PropertyObject.InspectStyleLayers = Inspect;
         Visual.IsStyleScopeInput = property => property == ClassesProperty || property == StyleSheetProperty ||
             property == ResourcesProperty || property == ThemeProperty;
     }
@@ -279,5 +280,26 @@ public static class Styling
             if (rule.Found) { return new(rule.Value, PropertyValueSource.Theme); }
         }
         return null;
+    }
+
+    private static (PropertyValueLayer Style, PropertyValueLayer Theme) Inspect(Visual visual, PropertyDefinition property)
+    {
+        ControlTheme? theme = null;
+        PropertyValueLayer style = default;
+        for (Visual? scope = visual; scope is not null; scope = PropertyObject.PropertyBatch.StyleParentOf(scope))
+        {
+            if (!style.HasValue && GetStyleSheet(scope) is { } sheet)
+            {
+                var rule = sheet.Resolve(visual, property);
+                if (rule.Found) { style = new(true, rule.Value); }
+            }
+            theme ??= GetTheme(scope);
+        }
+        if (theme is not null)
+        {
+            var rule = theme.Styles.Resolve(visual, property);
+            if (rule.Found) { return (style, new(true, rule.Value)); }
+        }
+        return (style, default);
     }
 }

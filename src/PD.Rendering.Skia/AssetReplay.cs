@@ -13,12 +13,17 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
     private readonly TypefaceCache _typefaces = new();
     private readonly ReplayResourceCache<ImageKey, SKImage> _images = new(64, CacheBytes);
     private readonly ReplayResourceCache<TextKey, SKTextBlob> _text = new(512, 2 * 1024 * 1024);
+    private ScalarPlotReplay? _scalar;
     private int _layerBytes;
     internal ResourceCacheStatistics Images => _images.Statistics;
     internal ResourceCacheStatistics TextBlobs => _text.Statistics;
+    internal ResourceCacheStatistics ScalarPlots => _scalar?.Statistics ?? default;
     internal ResourceCacheStatistics Typefaces => _typefaces.Statistics;
     internal long LayerAllocations { get; private set; }
     internal int PeakLayerBytes { get; private set; }
+
+    internal void DrawScalar(SKCanvas canvas, DrawingCommand.ScalarPlot plot, DeviceTransform transform, SKPaint paint) =>
+        (_scalar ??= new(gradients)).Draw(canvas, plot, transform, paint);
 
     internal void Text(SKCanvas canvas, TextDraw command, DeviceTransform transform)
     {
@@ -282,7 +287,11 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
         finally
         {
             try { _typefaces.Dispose(); }
-            finally { _images.Dispose(); }
+            finally
+            {
+                try { _images.Dispose(); }
+                finally { _scalar?.Dispose(); }
+            }
         }
     }
 

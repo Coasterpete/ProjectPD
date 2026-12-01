@@ -5,7 +5,7 @@ using PD.Rendering;
 
 namespace PD.Platform.Windows;
 
-internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformWindow
+internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformOwnedWindow
 {
     private enum WindowLifetime
     {
@@ -18,6 +18,7 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
     }
 
     private Win32Window? _window;
+    private WindowsPlatformBackend Backend => backend;
     private WindowLifetime _lifetime;
     private (WindowSize LogicalSize, PixelSize PixelSize, double ScaleFactor) _clientGeometry;
     private WindowState? _hiddenStateRequest;
@@ -80,6 +81,7 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
             Win32Window window = GetOpenWindow();
             if (!value)
             {
+                if (_modal is not null) { throw new InvalidOperationException("Close the modal dialog to dismiss it."); }
                 window.Hide();
                 return;
             }
@@ -295,6 +297,8 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
         _lifetime = WindowLifetime.Closed;
         try
         {
+            try { ReleaseModality(restoreFocus: true); }
+            catch (Exception failure) { Win32CallbackErrors.Capture(failure, backend); }
             if (_closed is { } closed)
             {
                 using var callback = backend.EnterWindowCallback();
@@ -335,7 +339,12 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
         _lifetime = WindowLifetime.Destroying;
         try
         {
-            _window!.Dispose();
+            Exception? failure = null;
+            try { backend.DisposeOwnedWindows(this); }
+            catch (Exception error) { Win32CallbackErrors.Record(ref failure, error); }
+            try { _window!.Dispose(); }
+            catch (Exception error) { Win32CallbackErrors.Record(ref failure, error); }
+            CallbackFailures.Throw(failure);
         }
         finally
         {

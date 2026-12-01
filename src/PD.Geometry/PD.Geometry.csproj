@@ -11,5 +11,6 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="PD.Rendering.Skia" />
     <InternalsVisibleTo Include="PD.Rendering" />
+    <InternalsVisibleTo Include="PD.Controls" />
   </ItemGroup>
 </Project>

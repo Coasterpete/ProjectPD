@@ -35,6 +35,20 @@ public sealed class GridPanel : LayoutElement
 {
     private const int MaximumSizingRounds = 8;
     private static readonly ImmutableArray<GridTrack> DefaultTracks = [new(GridUnit.Star, 1)];
+    private TrackFrame? _trackFrame;
+    internal bool TrackRecordingEnabled { get; private set; }
+
+    internal void EnableTrackRecording()
+    {
+        if (TrackRecordingEnabled) { return; }
+        TrackRecordingEnabled = true;
+        InvalidateArrange();
+    }
+
+    internal sealed record TrackFrame(ImmutableArray<GridTrack> Rows, ImmutableArray<GridTrack> Columns,
+        double[] Heights, double[] Widths);
+
+    internal override object? CaptureInteractionState() => _trackFrame;
 
     public static readonly Property<ImmutableArray<GridTrack>> RowsProperty = Property<ImmutableArray<GridTrack>>
         .Register<GridPanel>(nameof(Rows), new([], PropertyEffects.Measure, value => !value.IsDefault));
@@ -45,7 +59,21 @@ public sealed class GridPanel : LayoutElement
     public static readonly Property<int> ColumnProperty = Property<int>.RegisterAttached<GridPanel, LayoutElement>(
         "Column", new(0, PropertyEffects.Measure, value => value >= 0));
 
+    public static readonly Property<int> RowSpanProperty = Property<int>.RegisterAttached<GridPanel, LayoutElement>(
+        "RowSpan", new(1, PropertyEffects.Measure, value => value > 0));
+    public static readonly Property<int> ColumnSpanProperty = Property<int>.RegisterAttached<GridPanel, LayoutElement>(
+        "ColumnSpan", new(1, PropertyEffects.Measure, value => value > 0));
+
     public GridPanel() { }
+
+    public static int GetRowSpan(LayoutElement child) =>
+        (child ?? throw new ArgumentNullException(nameof(child))).GetValue(RowSpanProperty);
+    public static void SetRowSpan(LayoutElement child, int value) =>
+        (child ?? throw new ArgumentNullException(nameof(child))).SetValue(RowSpanProperty, value);
+    public static int GetColumnSpan(LayoutElement child) =>
+        (child ?? throw new ArgumentNullException(nameof(child))).GetValue(ColumnSpanProperty);
+    public static void SetColumnSpan(LayoutElement child, int value) =>
+        (child ?? throw new ArgumentNullException(nameof(child))).SetValue(ColumnSpanProperty, value);
 
     public ImmutableArray<GridTrack> Rows { get => GetValue(RowsProperty); set => SetValue(RowsProperty, value); }
     public ImmutableArray<GridTrack> Columns { get => GetValue(ColumnsProperty); set => SetValue(ColumnsProperty, value); }
@@ -91,9 +119,9 @@ public sealed class GridPanel : LayoutElement
             foreach (Cell cell in cells)
             {
                 Size2D desired = MeasureChild(cell.Child, new(
-                    CellConstraint(columns[cell.Column], widths[cell.Column], available.Width),
-                    CellConstraint(rows[cell.Row], heights[cell.Row], available.Height)));
-                Accumulate(cell, desired, widthDemand, heightDemand);
+                    CellConstraint(columns, widths, cell.Column, cell.ColumnSpan, available.Width),
+                    CellConstraint(rows, heights, cell.Row, cell.RowSpan, available.Height)));
+                Accumulate(cell, desired, columns, rows, widthDemand, heightDemand);
             }
 
             double[] nextWidths = ResolveTracks(columns, widthDemand, available.Width);
@@ -119,17 +147,22 @@ public sealed class GridPanel : LayoutElement
         var heightDemand = new double[rows.Length];
         foreach (Cell cell in cells)
         {
-            Accumulate(cell, GetChildDesiredSize(cell.Child), widthDemand, heightDemand);
+            Accumulate(cell, GetChildDesiredSize(cell.Child), columns, rows, widthDemand, heightDemand);
         }
 
         double[] widths = ResolveTracks(columns, widthDemand, contentBounds.Width);
         double[] heights = ResolveTracks(rows, heightDemand, contentBounds.Height);
+        if (TrackRecordingEnabled)
+        {
+            _trackFrame = new(Rows, Columns, heights, widths);
+            RefreshArrangedRecording();
+        }
         double[] offsetsX = Offsets(widths, contentBounds.X);
         double[] offsetsY = Offsets(heights, contentBounds.Y);
         foreach (Cell cell in cells)
         {
             ArrangeChild(cell.Child, new(offsetsX[cell.Column], offsetsY[cell.Row],
-                widths[cell.Column], heights[cell.Row]));
+                Sum(widths, cell.Column, cell.ColumnSpan), Sum(heights, cell.Row, cell.RowSpan)));
         }
     }
 
@@ -140,8 +173,16 @@ public sealed class GridPanel : LayoutElement
         {
             if (visual is LayoutElement child && child.Visibility != Visibility.Collapsed)
             {
-                cells.Add(new(child, Math.Min(GetColumn(child), columns - 1), Math.Min(GetRow(child), rows - 1)));
+                int column = Math.Min(GetColumn(child), columns - 1);
+                int row = Math.Min(GetRow(child), rows - 1);
+                cells.Add(new(child, column, row, Math.Min(GetColumnSpan(child), columns - column),
+                    Math.Min(GetRowSpan(child), rows - row)));
             }
+        }
+        if (cells.Any(cell => cell.ColumnSpan != 1 || cell.RowSpan != 1))
+        {
+            // Establish single-track demands before allocating a shared deficit.
+            cells = cells.OrderBy(cell => (long)cell.ColumnSpan + cell.RowSpan).ToList();
         }
         return cells;
     }
@@ -149,17 +190,64 @@ public sealed class GridPanel : LayoutElement
     private static ImmutableArray<GridTrack> EffectiveTracks(ImmutableArray<GridTrack> tracks) =>
         tracks.IsEmpty ? DefaultTracks : tracks;
 
-    private static double? CellConstraint(GridTrack track, double resolved, double? available) => track.Unit switch
+    private static double? CellConstraint(ImmutableArray<GridTrack> tracks, double[] sizes, int first,
+        int count, double? available)
     {
-        GridUnit.Fixed => resolved,
-        GridUnit.Star when available.HasValue => resolved,
-        _ => null
-    };
+        for (int index = first; index < first + count; index++)
+        {
+            if (tracks[index].Unit == GridUnit.Auto || (tracks[index].Unit == GridUnit.Star && available is null))
+            {
+                return null;
+            }
+        }
+        return Sum(sizes, first, count);
+    }
 
-    private static void Accumulate(Cell cell, Size2D size, double[] widths, double[] heights)
+    private static double Sum(double[] sizes, int first, int count)
     {
-        widths[cell.Column] = Math.Max(widths[cell.Column], size.Width);
-        heights[cell.Row] = Math.Max(heights[cell.Row], size.Height);
+        double amount = 0;
+        for (int index = first; index < first + count; index++) { amount = LayoutMath.Add(amount, sizes[index]); }
+        return amount;
+    }
+
+    private static void Accumulate(Cell cell, Size2D size, ImmutableArray<GridTrack> columns,
+        ImmutableArray<GridTrack> rows, double[] widths, double[] heights)
+    {
+        Demand(columns, widths, cell.Column, cell.ColumnSpan, size.Width);
+        Demand(rows, heights, cell.Row, cell.RowSpan, size.Height);
+    }
+
+    private static void Demand(ImmutableArray<GridTrack> tracks, double[] demand, int first, int count, double size)
+    {
+        if (count == 1) { demand[first] = Math.Max(demand[first], size); return; }
+
+        List<int> open = [];
+        for (int index = first; index < first + count; index++)
+        {
+            GridTrack track = tracks[index];
+            double extent = track.Unit == GridUnit.Fixed
+                ? LayoutMath.Clamp(track.Value, track.Min, track.Max)
+                : LayoutMath.Clamp(demand[index], track.Min, track.Max);
+            size = LayoutMath.Remaining(size, extent);
+            if (track.Unit != GridUnit.Fixed && extent < (track.Max ?? double.MaxValue)) { open.Add(index); }
+        }
+        while (size > 0 && open.Count > 0)
+        {
+            double share = size / open.Count;
+            double remainder = size;
+            for (int i = open.Count - 1; i >= 0; i--)
+            {
+                int index = open[i];
+                GridTrack track = tracks[index];
+                double current = LayoutMath.Clamp(demand[index], track.Min, track.Max);
+                double growth = Math.Min(share, (track.Max ?? double.MaxValue) - current);
+                demand[index] = LayoutMath.Add(current, growth);
+                remainder = LayoutMath.Remaining(remainder, demand[index] - current);
+                if (growth < share || demand[index] == current) { open.RemoveAt(i); }
+            }
+            if (remainder >= size) { break; }
+            size = remainder;
+        }
     }
 
     private static double DesiredLength(ImmutableArray<GridTrack> tracks, double[] sizes, double[] demand,
@@ -277,5 +365,5 @@ public sealed class GridPanel : LayoutElement
         return offsets;
     }
 
-    private readonly record struct Cell(LayoutElement Child, int Column, int Row);
+    private readonly record struct Cell(LayoutElement Child, int Column, int Row, int ColumnSpan, int RowSpan);
 }

@@ -1,5 +1,6 @@
 using PD.Geometry;
 using PD.Rendering;
+using PD.Platform;
 
 namespace PD.Core;
 
@@ -104,6 +105,20 @@ public sealed class VisualSnapshot
 
     internal SnapshotNode? Find(Visual visual) => _indices.TryGetValue(visual, out int index) ? _nodes[index] : null;
 
+    internal WindowChromeHitRole ChromeHitRole(Point2D point)
+    {
+        if (HitTest(point) is not { } hit || hit.Visual.Tree is not { } tree || !IsCurrentInputPath(hit.Visual, tree))
+        {
+            return WindowChromeHitRole.Default;
+        }
+        for (SnapshotNode? node = Find(hit.Visual); node is not null; node = node.Parent < 0 ? null : _nodes[node.Parent])
+        {
+            if (WindowChrome.GetHitRole(node.Visual) != node.ChromeRole) { return WindowChromeHitRole.Client; }
+            if (node.ChromeRole != WindowChromeHitRole.Default) { return node.ChromeRole; }
+        }
+        return WindowChromeHitRole.Default;
+    }
+
     internal bool IsCurrentInputPath(Visual visual, VisualTree tree)
     {
         if (!ReferenceEquals(visual.Tree, tree)) { return false; }
@@ -166,5 +181,6 @@ internal sealed class SnapshotNode(Visual visual, VisualPlacement placement, Aff
     internal readonly Path2D? Clip = clip;
     internal readonly Path2D? Geometry = geometry;
     internal object? InteractionState;
+    internal readonly WindowChromeHitRole ChromeRole = WindowChrome.GetHitRole(visual);
     internal int LastChild = -1;
 }

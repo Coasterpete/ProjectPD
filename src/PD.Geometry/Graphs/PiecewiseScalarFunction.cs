@@ -97,8 +97,16 @@ public sealed class PiecewiseScalarFunction : IScalarFunction
             coordinate, Evaluate(coordinate, EvaluationSide.Left), Evaluate(coordinate, EvaluationSide.Right), tolerances);
     }
 
-    private sealed class HermiteSpan(GraphKeyframe a, GraphKeyframe b) : IScalarFunction
+    internal static IScalarFunction Hermite(GraphKeyframe start, GraphKeyframe end)
     {
+        GraphNumerics.ValidateKeys([start, end], requireSlope: true);
+        return new HermiteSpan(start, end);
+    }
+
+    internal sealed class HermiteSpan(GraphKeyframe a, GraphKeyframe b) : IScalarFunction
+    {
+        internal GraphKeyframe Start => a;
+        internal GraphKeyframe End => b;
         public ParameterInterval Domain { get; } = new(a.Coordinate, b.Coordinate);
         public IReadOnlyList<double> Breakpoints => Array.Empty<double>();
 

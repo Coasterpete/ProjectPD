@@ -58,6 +58,7 @@ internal sealed class Gallery
         var heading = new StackPanel { Spacing = 3 };
         heading.AddChild(Label("ProjectPD Control Gallery", new(new(bold, 25))));
         heading.AddChild(Label("Retained controls, typography and drawing"));
+        GridPanel.SetColumnSpan(heading, 3);
         Put(board, heading, 0, 0);
         var switchTheme = ThemeButton = MakeButton("Switch appearance", 36);
         switchTheme.HorizontalAlignment = LayoutAlignment.End;

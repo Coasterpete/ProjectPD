@@ -21,6 +21,7 @@ public sealed partial class InputManager : IDisposable
     private HashSet<Visual> _hoveredAncestors = new(ReferenceEqualityComparer.Instance);
 
     internal Func<Visual?, bool>? InterceptPrimaryPress { get; set; }
+    internal Func<Visual?, bool>? InterceptSecondaryPress { get; set; }
     internal Action? PopupViewportLost { get; set; }
 
     public InputManager(VisualTree tree)
@@ -151,6 +152,7 @@ public sealed partial class InputManager : IDisposable
         if (_peer is { } peer) { Unbind(peer, reason); }
         _preferredFocus = null;
         InterceptPrimaryPress = null;
+        InterceptSecondaryPress = null;
         PopupViewportLost = null;
     }
 

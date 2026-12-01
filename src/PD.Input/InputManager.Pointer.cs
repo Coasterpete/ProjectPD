@@ -153,21 +153,23 @@ public sealed partial class InputManager
 
         Visual? hit = UpdateHover(pointer, packet, snapshot, out Visual? top);
         if (packet.Kind == PointerPacketKind.Leave || !IsCurrent()) { return; }
-        if (packet.ChangedButton == PointerButton.Primary)
+        if (packet.ChangedButton is PointerButton.Primary or PointerButton.Secondary)
         {
-            if (packet.Kind == PointerPacketKind.Release && pointer.SuppressPrimaryRelease)
+            bool primary = packet.ChangedButton == PointerButton.Primary;
+            PointerButtons changed = primary ? PointerButtons.Primary : PointerButtons.Secondary;
+            if (packet.Kind == PointerPacketKind.Release && (pointer.SuppressedReleases & changed) != 0)
             {
-                pointer.SuppressPrimaryRelease = false;
+                pointer.SuppressedReleases &= ~changed;
                 return;
             }
             if (packet.Kind == PointerPacketKind.Press)
             {
-                pointer.SuppressPrimaryRelease = false;
+                pointer.SuppressedReleases &= ~changed;
                 if (snapshot is not null && packet.Sample.IsInClient && pointer.Capture is null &&
                     (top is null || snapshot.IsCurrentInputPath(top, Tree)) &&
-                    InterceptPrimaryPress?.Invoke(top) == true)
+                    (primary ? InterceptPrimaryPress : InterceptSecondaryPress)?.Invoke(top) == true)
                 {
-                    pointer.SuppressPrimaryRelease = true;
+                    pointer.SuppressedReleases |= changed;
                     return;
                 }
             }
@@ -532,7 +534,7 @@ public sealed partial class InputManager
         internal Drag? Drag;
         internal bool Canceling;
         internal bool ReleasingCapture;
-        internal bool SuppressPrimaryRelease;
+        internal PointerButtons SuppressedReleases;
         internal ulong GestureVersion;
         internal ulong CaptureVersion;
     }

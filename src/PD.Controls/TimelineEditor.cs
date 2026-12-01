@@ -1,0 +1,422 @@
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using PD.Core;
+using PD.Geometry;
+using PD.Layout;
+using PD.Rendering;
+
+namespace PD.Controls;
+
+public enum TimelineInterpolation { Eased, CubicHermite }
+public sealed record TimelineKey(string Id, GraphKeyframe Keyframe,
+    TimelineInterpolation OutgoingInterpolation = TimelineInterpolation.Eased, EasingFunction? Easing = null);
+public sealed record TimelineRegion(string Id, string Name, ParameterInterval Domain);
+
+public sealed record TimelineChannel(string Id, string Name, ImmutableArray<TimelineKey> Keys,
+    ImmutableArray<TimelineRegion> Regions, PlotAppearance Appearance)
+{
+    public PiecewiseScalarFunction BuildFunction()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(Id);
+        ArgumentNullException.ThrowIfNull(Name);
+        if (Keys.IsDefault || Keys.Length < 2 || Regions.IsDefault)
+        {
+            throw new ArgumentException("A channel requires an initialized region list and at least two keys.");
+        }
+        GraphNumerics.ValidateKeys(Keys.Select(key => key.Keyframe).ToArray());
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in Keys)
+        {
+            if (string.IsNullOrWhiteSpace(key.Id) || !ids.Add(key.Id) || !Enum.IsDefined(key.OutgoingInterpolation))
+            {
+                throw new ArgumentException("Channel keys require unique IDs and a supported interpolation.");
+            }
+        }
+        ids.Clear();
+        double end = Keys[0].Keyframe.Coordinate;
+        foreach (var region in Regions)
+        {
+            if (region is null || string.IsNullOrWhiteSpace(region.Id) || !ids.Add(region.Id) ||
+                region.Domain.Width <= 0 || region.Domain.Minimum < end ||
+                region.Domain.Maximum > Keys[^1].Keyframe.Coordinate)
+            {
+                throw new ArgumentException("Regions must have unique IDs and ordered, nonoverlapping boundaries inside the channel.");
+            }
+            end = region.Domain.Maximum;
+        }
+
+        var segments = new IScalarFunction[Keys.Length - 1];
+        for (int i = 0; i < segments.Length; i++)
+        {
+            TimelineKey start = Keys[i];
+            GraphKeyframe a = start.Keyframe, b = Keys[i + 1].Keyframe;
+            segments[i] = start.OutgoingInterpolation == TimelineInterpolation.CubicHermite
+                ? PiecewiseScalarFunction.Hermite(a, b)
+                : FunctionSegment.Transition(new(a.Coordinate, b.Coordinate), a.Value, b.Value, start.Easing);
+        }
+        return new(segments);
+    }
+
+    public ScalarRegion GetRegionFunction(string regionId)
+    {
+        var region = Regions.FirstOrDefault(item => item.Id == regionId) ??
+            throw new ArgumentException("Unknown timeline region.", nameof(regionId));
+        return new(BuildFunction(), region.Domain);
+    }
+}
+
+public enum TimelineSelectionKind { Keyframe, Region, RegionStart, RegionEnd }
+public readonly record struct TimelineSelection(string ChannelId, TimelineSelectionKind Kind, string ItemId);
+
+public sealed class TimelineEditor : Control
+{
+    public static readonly Property<string> HorizontalUnitProperty = Appearance<TimelineEditor, string>(
+        nameof(HorizontalUnit), "", validate: value => value is not null);
+    public static readonly Property<string> VerticalUnitProperty = Appearance<TimelineEditor, string>(
+        nameof(VerticalUnit), "", validate: value => value is not null);
+
+    private readonly PlotSurface<ImmutableArray<TimelineChannel>> _surface;
+    private readonly ConditionalWeakTable<TimelineChannel, PiecewiseScalarFunction> _functions = new();
+    private ImmutableArray<TimelineChannel> _channels = [];
+    private PlotViewport _view = new(new(0, 1), new(0, 1));
+    private TimelineSelection? _selection;
+    private double? _position;
+    private double? _snapInterval;
+    private double _snapOrigin;
+
+    public TimelineEditor()
+    {
+        Focusable = true;
+        _surface = new(this, () => _view, SetViewport, () => _channels, SetChannels, () => EditSink,
+            Choose, (state, point) => _selection is { } selection ? Move(state, selection, point.X, point.Y) : state,
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Edit timeline");
+        _surface.Connect();
+    }
+
+    public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
+    public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    public IEditSink? EditSink { get; set; }
+
+    public PlotViewport Viewport
+    {
+        get { VerifyAccess(); return _view; }
+        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); SetViewport(value); }
+    }
+
+    public ImmutableArray<TimelineChannel> Channels
+    {
+        get { VerifyAccess(); return _channels; }
+        set
+        {
+            VerifyAccess();
+            if (value.IsDefault) { throw new ArgumentException("Use an initialized channel array.", nameof(value)); }
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var channel in value)
+            {
+                if (channel is null || !ids.Add(channel.Id) || channel.Appearance.Brush is null ||
+                    channel.Appearance.Stroke is null)
+                {
+                    throw new ArgumentException("Channels need a unique ID and a stroke appearance.", nameof(value));
+                }
+                _ = Function(channel);
+            }
+            _surface.Cancel();
+            SetChannels(value);
+        }
+    }
+
+    public TimelineSelection? Selection
+    {
+        get { VerifyAccess(); return _selection; }
+        set
+        {
+            VerifyAccess();
+            if (value is { } selection && !Contains(selection)) { throw new ArgumentException("Unknown timeline item.", nameof(value)); }
+            _surface.Cancel();
+            Select(value);
+        }
+    }
+
+    public double? Position
+    {
+        get { VerifyAccess(); return _position; }
+        set
+        {
+            VerifyAccess();
+            if (value is double coordinate && !double.IsFinite(coordinate)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _position = value;
+            InvalidateRender();
+        }
+    }
+    public double? SnapInterval
+    {
+        get { VerifyAccess(); return _snapInterval; }
+        set
+        {
+            VerifyAccess();
+            if (value is double interval && !IsPositive(interval)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _snapInterval = value;
+        }
+    }
+    public double SnapOrigin
+    {
+        get { VerifyAccess(); return _snapOrigin; }
+        set
+        {
+            VerifyAccess();
+            if (!double.IsFinite(value)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            _snapOrigin = value;
+        }
+    }
+
+    public event EventHandler<ValueChangedEventArgs<TimelineSelection?>>? SelectionChanged;
+    public event EventHandler<ValueChangedEventArgs<PlotViewport>>? ViewportChanged;
+    public event EventHandler<ValueChangedEventArgs<ImmutableArray<TimelineChannel>>>? ChannelsChanged;
+    public event EventHandler<ValueChangedEventArgs<ImmutableArray<TimelineChannel>>>? EditCommitted;
+
+    public bool TryMoveKey(string channelId, string keyId, double coordinate, double value) =>
+        Commit(new(channelId, TimelineSelectionKind.Keyframe, keyId), coordinate, value);
+
+    public bool TryMoveRegionBoundary(string channelId, string regionId, bool isStart, double coordinate) =>
+        Commit(new(channelId, isStart ? TimelineSelectionKind.RegionStart : TimelineSelectionKind.RegionEnd, regionId),
+            coordinate, 0);
+
+    protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Timeline;
+    protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
+    internal override object? CaptureInteractionState() => _surface.Recording;
+
+    protected override void OnDetachedFromTree(VisualTree tree)
+    {
+        try { _surface.Cancel(); }
+        finally { base.OnDetachedFromTree(tree); }
+    }
+
+    protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
+    {
+        var frame = _surface.Record(bounds);
+        if (!frame.IsUsable) { return; }
+        _surface.Axes(frame, context, true, true, HorizontalUnit, VerticalUnit);
+        context.PushClip(frame.Bounds);
+        foreach (var channel in _channels)
+        {
+            foreach (var region in channel.Regions)
+            {
+                double l = Math.Max(region.Domain.Minimum, _view.Horizontal.Minimum);
+                double r = Math.Min(region.Domain.Maximum, _view.Horizontal.Maximum);
+                if (l >= r) { continue; }
+                double x = frame.ToLocal(new(l, _view.Vertical.Minimum)).X;
+                double right = frame.ToLocal(new(r, _view.Vertical.Minimum)).X;
+                DrawingBrush brush = IndicatorBrush ?? channel.Appearance.Brush;
+                if (_selection is { } selected && selected.ItemId == region.Id && selected.ChannelId == channel.Id &&
+                    selected.Kind != TimelineSelectionKind.Keyframe)
+                {
+                    context.StrokeRectangle(new(x, frame.Bounds.Y, right - x, frame.Bounds.Height), brush, new(1));
+                }
+                else
+                {
+                    context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), brush, new(0.6));
+                    context.DrawLine(new(new(right, frame.Bounds.Y), new(right, frame.Bounds.Bottom)), brush, new(0.6));
+                }
+            }
+        }
+        context.PushTransform(frame.Transform);
+        foreach (var channel in _channels) { frame.DrawScalar(context, Function(channel), channel.Appearance); }
+        context.Pop();
+
+        foreach (var channel in _channels)
+        {
+            foreach (var key in channel.Keys)
+            {
+                var graph = key.Keyframe;
+                if (graph.Coordinate < _view.Horizontal.Minimum || graph.Coordinate > _view.Horizontal.Maximum ||
+                    graph.Value < _view.Vertical.Minimum || graph.Value > _view.Vertical.Maximum) { continue; }
+                var local = frame.ToLocal(new(graph.Coordinate, graph.Value));
+                PlotFrame.Handle(context, local, IndicatorBrush ?? channel.Appearance.Brush,
+                    _selection == new TimelineSelection(channel.Id, TimelineSelectionKind.Keyframe, key.Id));
+            }
+        }
+        if (_position is double position && position >= _view.Horizontal.Minimum && position <= _view.Horizontal.Maximum &&
+            (IndicatorBrush ?? Foreground) is { } indicator)
+        {
+            double x = frame.ToLocal(new(position, _view.Vertical.Minimum)).X;
+            context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), indicator, new(1.5));
+        }
+        context.Pop();
+    }
+
+    private PiecewiseScalarFunction Function(TimelineChannel channel) => _functions.GetValue(channel, value => value.BuildFunction());
+
+    private bool Commit(TimelineSelection selection, double coordinate, double value)
+    {
+        VerifyAccess();
+        if (!double.IsFinite(coordinate) || !double.IsFinite(value)) { return false; }
+        _surface.Cancel();
+        using var edit = WorkspaceEditing.Begin("Edit timeline", _channels, () => _channels, SetChannels, EditSink);
+        bool committed = false;
+        InteractionDispatch.Current.Run(() =>
+        {
+            if (edit.Update(Move(_channels, selection, coordinate, value)) && edit.Commit())
+            {
+                committed = true;
+                WorkspaceEditing.Notify(EditCommitted, this, edit.Original, edit.Current);
+            }
+        });
+        return committed;
+    }
+
+    private void SetViewport(PlotViewport value)
+    {
+        var previous = _view;
+        _view = value;
+        InvalidateRender();
+        WorkspaceEditing.Notify(ViewportChanged, this, previous, value);
+    }
+
+    private void SetChannels(ImmutableArray<TimelineChannel> value)
+    {
+        if (_channels == value) { return; }
+        InteractionDispatch.Current.Run(() =>
+        {
+            var previous = _channels;
+            _channels = value;
+            if (_selection is { } selected && !Contains(selected)) { Select(null); }
+            InvalidateRender();
+            WorkspaceEditing.Notify(ChannelsChanged, this, previous, value);
+        });
+    }
+
+    private void Select(TimelineSelection? value)
+    {
+        var previous = _selection;
+        _selection = value;
+        InvalidateRender();
+        WorkspaceEditing.Notify(SelectionChanged, this, previous, value);
+    }
+
+    private bool Contains(TimelineSelection selection)
+    {
+        var channel = _channels.FirstOrDefault(item => item.Id == selection.ChannelId);
+        return channel is not null && (selection.Kind switch
+        {
+            TimelineSelectionKind.Keyframe => channel.Keys.Any(key => key.Id == selection.ItemId),
+            TimelineSelectionKind.Region or TimelineSelectionKind.RegionStart or TimelineSelectionKind.RegionEnd =>
+                channel.Regions.Any(region => region.Id == selection.ItemId),
+            _ => false
+        });
+    }
+
+    private bool Choose(Point2D point)
+    {
+        if (!_surface.TryGetPresented(out var frame)) { return false; }
+        double distance = 8;
+        TimelineSelection? selected = null;
+        for (int i = _channels.Length - 1; i >= 0; i--)
+        {
+            var channel = _channels[i];
+            foreach (var key in channel.Keys)
+            {
+                if (key.Keyframe.Coordinate < _view.Horizontal.Minimum || key.Keyframe.Coordinate > _view.Horizontal.Maximum ||
+                    key.Keyframe.Value < _view.Vertical.Minimum || key.Keyframe.Value > _view.Vertical.Maximum) { continue; }
+                double gap = PlotFrame.Distance(point, frame.ToLocal(new(key.Keyframe.Coordinate, key.Keyframe.Value)));
+                if (gap >= distance) { continue; }
+                distance = gap;
+                selected = new(channel.Id, TimelineSelectionKind.Keyframe, key.Id);
+            }
+        }
+        if (selected is not null) { Select(selected); return true; }
+
+        double x = frame.ToGraph(point).X;
+        for (int i = _channels.Length - 1; i >= 0; i--)
+        {
+            var channel = _channels[i];
+            foreach (var region in channel.Regions)
+            {
+                double start = RegionDistance(region.Domain.Minimum);
+                double end = RegionDistance(region.Domain.Maximum);
+                double gap = Math.Min(start, end);
+                if (gap >= distance) { continue; }
+                distance = gap;
+                selected = new(channel.Id, start <= end ? TimelineSelectionKind.RegionStart : TimelineSelectionKind.RegionEnd, region.Id);
+            }
+        }
+        if (selected is not null) { Select(selected); return true; }
+        foreach (var channel in _channels.Reverse())
+        {
+            var region = channel.Regions.FirstOrDefault(item => x >= item.Domain.Minimum && x <= item.Domain.Maximum);
+            if (region is not null) { Select(new(channel.Id, TimelineSelectionKind.Region, region.Id)); return false; }
+        }
+        Select(null);
+        return false;
+
+        double RegionDistance(double boundary) => boundary < _view.Horizontal.Minimum || boundary > _view.Horizontal.Maximum
+            ? double.PositiveInfinity
+            : Math.Abs(frame.ToLocal(new(boundary, _view.Vertical.Minimum)).X - point.X);
+    }
+
+    private ImmutableArray<TimelineChannel> Move(ImmutableArray<TimelineChannel> state, TimelineSelection selection,
+        double x, double y)
+    {
+        int i = -1;
+        for (int index = 0; index < state.Length; index++) { if (state[index].Id == selection.ChannelId) { i = index; break; } }
+        if (i < 0) { return state; }
+        var channel = state[i];
+        var keys = channel.Keys;
+        var regions = channel.Regions;
+        if (_snapInterval is double snap)
+        {
+            double rounded = Math.Round((x - _snapOrigin) / snap, MidpointRounding.AwayFromZero) * snap + _snapOrigin;
+            if (double.IsFinite(rounded)) { x = rounded; }
+        }
+        if (selection.Kind == TimelineSelectionKind.Keyframe)
+        {
+            int j = -1;
+            for (int index = 0; index < keys.Length; index++) { if (keys[index].Id == selection.ItemId) { j = index; break; } }
+            if (j < 0) { return state; }
+            double low = j > 0 ? Math.BitIncrement(keys[j - 1].Keyframe.Coordinate) : -double.MaxValue;
+            double high = j < keys.Length - 1 ? Math.BitDecrement(keys[j + 1].Keyframe.Coordinate) : double.MaxValue;
+            if (!regions.IsEmpty && j == 0) { high = Math.Min(high, regions[0].Domain.Minimum); }
+            if (!regions.IsEmpty && j == keys.Length - 1) { low = Math.Max(low, regions[^1].Domain.Maximum); }
+            if (low > high) { return state; }
+            var key = keys[j].Keyframe with { Coordinate = Math.Clamp(x, low, high), Value = y };
+            if (key == keys[j].Keyframe) { return state; }
+            channel = channel with { Keys = keys.SetItem(j, keys[j] with { Keyframe = key }) };
+        }
+        else if (selection.Kind is TimelineSelectionKind.RegionStart or TimelineSelectionKind.RegionEnd)
+        {
+            int j = -1;
+            for (int index = 0; index < regions.Length; index++) { if (regions[index].Id == selection.ItemId) { j = index; break; } }
+            if (j < 0) { return state; }
+            var region = regions[j];
+            bool start = selection.Kind == TimelineSelectionKind.RegionStart;
+            int adjacentIndex = j + (start ? -1 : 1);
+            TimelineRegion? adjacent = adjacentIndex >= 0 && adjacentIndex < regions.Length ? regions[adjacentIndex] : null;
+            bool shared = adjacent is not null && (start ? adjacent.Domain.Maximum == region.Domain.Minimum :
+                adjacent.Domain.Minimum == region.Domain.Maximum);
+            double low = start
+                ? shared ? Math.BitIncrement(adjacent!.Domain.Minimum) : adjacent?.Domain.Maximum ?? keys[0].Keyframe.Coordinate
+                : Math.BitIncrement(region.Domain.Minimum);
+            double high = start ? Math.BitDecrement(region.Domain.Maximum)
+                : shared ? Math.BitDecrement(adjacent!.Domain.Maximum) : adjacent?.Domain.Minimum ?? keys[^1].Keyframe.Coordinate;
+            if (low > high) { return state; }
+            x = Math.Clamp(x, low, high);
+            var domain = start ? new ParameterInterval(x, region.Domain.Maximum) : new(region.Domain.Minimum, x);
+            if (domain == region.Domain) { return state; }
+            regions = regions.SetItem(j, region with { Domain = domain });
+            if (shared)
+            {
+                var neighbor = adjacent!;
+                regions = regions.SetItem(adjacentIndex, neighbor with
+                {
+                    Domain = start ? new(neighbor.Domain.Minimum, x) : new(x, neighbor.Domain.Maximum)
+                });
+            }
+            channel = channel with { Regions = regions };
+        }
+        else { return state; }
+        try { _ = Function(channel); }
+        catch (ArgumentException) { return state; }
+        catch (ArithmeticException) { return state; }
+        return state.SetItem(i, channel);
+    }
+}
+

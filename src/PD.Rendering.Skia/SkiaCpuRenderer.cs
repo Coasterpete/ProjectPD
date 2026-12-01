@@ -5,7 +5,8 @@ namespace PD.Rendering.Skia;
 
 internal readonly record struct ReplayStatistics(
     ResourceCacheStatistics Paths, ResourceCacheStatistics Gradients, ResourceCacheStatistics Images,
-    ResourceCacheStatistics TextBlobs, ResourceCacheStatistics Typefaces, long LayerAllocations, int PeakLayerBytes);
+    ResourceCacheStatistics TextBlobs, ResourceCacheStatistics Typefaces, long LayerAllocations, int PeakLayerBytes,
+    ResourceCacheStatistics ScalarPlots);
 
 internal sealed class SkiaCpuRenderer : ICpuRenderer
 {
@@ -97,7 +98,7 @@ internal sealed class SkiaCpuRenderer : ICpuRenderer
         {
             VerifyAccess();
             return new(_paths.Statistics, _gradients.Statistics, _assets.Images,
-                _assets.TextBlobs, _assets.Typefaces, _assets.LayerAllocations, _assets.PeakLayerBytes);
+                _assets.TextBlobs, _assets.Typefaces, _assets.LayerAllocations, _assets.PeakLayerBytes, _assets.ScalarPlots);
         }
 
         public ReadOnlySpan<byte> GetPixels()

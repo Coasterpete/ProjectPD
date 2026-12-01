@@ -4,7 +4,7 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## Solution structure
 
-`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and three standalone samples. All sixteen projects target `net10.0` with nullable reference types and implicit usings enabled.
+`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and four standalone samples. All seventeen projects target `net10.0` with nullable reference types and implicit usings enabled.
 
 | Project | Planned area |
 | --- | --- |
@@ -24,6 +24,7 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 | `PD.Samples.Windowing` | Standalone Windows windowing sample |
 | `PD.Samples.Rendering` | Standalone Windows rendering, retained layout, and interactive spline diagnostics |
 | `PD.Samples.Controls` | Standalone interactive control gallery with two opt-in appearances |
+| `PD.Samples.Workspace` | Standalone workspace with docking, mathematical editing and owned dialogs |
 
 ## Platform design
 
@@ -48,6 +49,16 @@ Run the Windows control gallery to switch two neutral appearances on the same co
 ```powershell
 dotnet run --project samples/PD.Samples.Controls/PD.Samples.Controls.csproj -c Release -r win-x64
 ```
+
+## Application workspaces
+
+M4 Phase C adds menus and application shortcuts, resizable split regions and grid spans, in-window docking, tabs, toolbars, an object tree, and a typed property inspector. The graph and timeline editors share plot coordinates and undoable editing. Windows supports authored title-bar content, native sizing and owned dialogs. [Workspace APIs and architecture](docs/M4WorkspaceArchitecture.md)
+
+```powershell
+dotnet run --project samples/PD.Samples.Workspace/PD.Samples.Workspace.csproj -c Release -r win-x64
+```
+
+See the [workspace sample guide](samples/PD.Samples.Workspace/README.md) for editing, docking, and verification commands.
 
 ## Vector-first rendering
 
@@ -108,12 +119,14 @@ Run the complete matrix on an interactive Windows desktop with the x64 and x86 .
 $windowingSample = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
 $renderingSample = 'samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj'
 $controlSample = 'samples/PD.Samples.Controls/PD.Samples.Controls.csproj'
+$workspaceSample = 'samples/PD.Samples.Workspace/PD.Samples.Workspace.csproj'
 $testProject = 'tests/PD.Tests/PD.Tests.csproj'
 foreach ($configuration in 'Debug', 'Release') {
     foreach ($architecture in 'x64', 'x86') {
         dotnet build $windowingSample -c $configuration -a $architecture
         dotnet build $renderingSample -c $configuration -a $architecture
         dotnet build $controlSample -c $configuration -a $architecture
+        dotnet build $workspaceSample -c $configuration -a $architecture
         dotnet build $testProject -c $configuration -a $architecture
         dotnet test $testProject -c $configuration -a $architecture --no-build --blame-hang-timeout 30s --blame-hang-dump-type none
     }
@@ -129,3 +142,5 @@ The M2.3.1 suite adds contract, numerical conversion, coverage, replay recovery,
 Phase A adds gradient interpolation, portable frame replacement, replay recovery, and hash checks against the original diagnostic bytes. [M2 Phase A verification](docs/VectorFidelityTestPlan.md#m2-phase-a-verification)
 
 Phase D verifies all 289 existing cases and the eight diagnostic frame hashes in the Windows x64 and x86 matrix. Additional cases exercise cache keys, memory limits, replay recovery, invalidation, resizing, and teardown. [M2 Phase D verification](docs/PhaseDRendering.md#verification)
+
+M4 Phase C passed 403 tests in each Windows Debug and Release x64/x86 configuration, including all 383 Phase B identities and eight original diagnostic hashes. [Workspace verification and performance](docs/M4WorkspaceArchitecture.md#verification-and-performance)

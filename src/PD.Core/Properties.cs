@@ -370,7 +370,7 @@ public abstract partial class PropertyObject
         {
             if (set) { (_values ??= [])[property] = value; }
             else { _values!.Remove(property); }
-        }, admit: true, beforeNotifications: null);
+        }, admit: true, beforeNotifications: _inspectionChanged is null ? null : PublishInspection);
     }
 
     private static void CommitNotifications(List<PropertyNotification> changes, Action commit, bool admit,

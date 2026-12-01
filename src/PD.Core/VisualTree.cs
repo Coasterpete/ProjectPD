@@ -136,6 +136,8 @@ public sealed class VisualTree : IDisposable
 
     internal static bool IsPreparingOnThread => _preparingTree is not null;
     internal Action? InteractionChanged { get; set; }
+    internal event Action<Visual?>? InputFocusChanged;
+    internal void PublishInputFocus(Visual? visual) => InputFocusChanged?.Invoke(visual);
     internal Action? InteractionDisposing { get; set; }
     internal Action<PropertyDefinition>? GeometryChanged { get; set; }
     internal void VerifyInteractionAccess()

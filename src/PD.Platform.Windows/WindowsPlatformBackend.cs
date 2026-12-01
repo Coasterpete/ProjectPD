@@ -92,8 +92,10 @@ internal sealed class WindowsPlatformBackend(
     {
         VerifyInitialized();
         ArgumentNullException.ThrowIfNull(options);
+        Win32PlatformWindow.ValidateOptions(options, this);
 
         var window = new Win32PlatformWindow(this);
+        window.SetOwner(options.Owner as Win32PlatformWindow);
         _windows.Add(window);
         _creationDepth++;
         try
@@ -155,6 +157,18 @@ internal sealed class WindowsPlatformBackend(
     }
 
     internal void OnWindowDisposed(Win32PlatformWindow window) => _windows.Remove(window);
+
+    internal void DisposeOwnedWindows(Win32PlatformWindow owner)
+    {
+        Exception? failure = null;
+        foreach (var window in _windows.ToArray())
+        {
+            if (window.NativeOwner != owner) { continue; }
+            try { window.Dispose(); }
+            catch (Exception error) { Win32CallbackErrors.Record(ref failure, error); }
+        }
+        if (failure is not null) { ExceptionDispatchInfo.Throw(failure); }
+    }
 
     internal bool IsInWindowCallback => _callbackDepth != 0 || Win32Window.IsInWindowProcedure;
 

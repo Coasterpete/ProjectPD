@@ -36,4 +36,8 @@ public sealed class WindowOptions
 
     /// <summary>Gets whether interactive resizing is enabled. The default is true.</summary>
     public bool IsResizable { get; init; } = true;
+    public WindowChromeMode Chrome { get; init; }
+    public WindowSize? MinimumClientSize { get; init; }
+    public WindowSize? MaximumClientSize { get; init; }
+    public IPlatformWindow? Owner { get; init; }
 }

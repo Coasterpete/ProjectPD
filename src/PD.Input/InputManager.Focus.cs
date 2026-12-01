@@ -21,7 +21,7 @@ public sealed partial class InputManager
         return true;
     }
 
-    internal void ReceiveKey(IPlatformInputPeer peer, KeyInput input, bool pressed)
+    internal void ReceiveKey(IPlatformInputPeer peer, KeyInput input, bool pressed, bool isSystemKey = false)
     {
         if (!ReferenceEquals(_peer, peer) || !_keyboardActive) { return; }
         ulong binding = _bindingVersion;
@@ -33,7 +33,7 @@ public sealed partial class InputManager
             Visual? target = KeyboardTarget();
             ulong focusRequest = _focusRequest;
             bool useDefault = target is null || Deliver(target,
-                pressed ? InputEvents.KeyPressed : InputEvents.KeyReleased, new(input),
+                pressed ? InputEvents.KeyPressed : InputEvents.KeyReleased, new(input, isSystemKey),
                 stillEligible: () => binding == _bindingVersion && _keyboardActive);
             const KeyModifiers commandModifiers = KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta;
             if (useDefault && binding == _bindingVersion && _keyboardActive && _focusRequest == focusRequest &&
@@ -87,6 +87,7 @@ public sealed partial class InputManager
             {
                 SuspendPointer(peer, PointerChangeReason.WindowDeactivated);
             }
+            PopupViewportLost?.Invoke();
         }
     }
 
@@ -111,6 +112,7 @@ public sealed partial class InputManager
                 }
             });
         }
+        Tree.PublishInputFocus(current);
     }
 
     private void Traverse(bool reverse)

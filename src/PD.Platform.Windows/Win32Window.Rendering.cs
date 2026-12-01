@@ -273,6 +273,9 @@ internal sealed partial class Win32Window
         private bool _wasMinimized;
         private nuint _restoreTimerId;
         private AcceptedInputFrame? _acceptedInput;
+        internal VisualSnapshot? PresentedChromeSnapshot => _acceptedInput?.Snapshot;
+        private bool RequiresFullSnapshot => retained?.HasInput == true ||
+            (retained is not null && owner._chromeOptions?.Chrome == WindowChromeMode.Custom);
         private AcceptedInputFrame? _candidateInput;
         private bool _inputTransferAttempted;
 
@@ -467,7 +470,7 @@ internal sealed partial class Win32Window
 
         internal InputPaintTarget? EnsureInputUpdate(nint hwnd)
         {
-            if (retained?.HasInput != true || (_acceptedInput is not null && _requested == _presented) ||
+            if (!RequiresFullSnapshot || (_acceptedInput is not null && _requested == _presented) ||
                 owner.MeasureRenderViewport(hwnd) is not { } viewport)
             {
                 return null;
@@ -492,7 +495,8 @@ internal sealed partial class Win32Window
             bool attempted = _inputTransferAttempted;
             _candidateInput = null;
             _inputTransferAttempted = false;
-            if (!attempted || _detached || retained?.Input is not { IsEnabled: true } input) { return; }
+            if (!attempted || _detached) { return; }
+            var input = retained?.Input;
 
             if (paintSucceeded && candidate is { } frame && _targetGeneration == frame.Target &&
                 owner.MeasureRenderViewport(hwnd) == frame.Viewport)
@@ -500,12 +504,12 @@ internal sealed partial class Win32Window
                 _acceptedInput = frame;
                 _presented = frame.Request;
                 _retryBlocked = false;
-                input.Presented(frame.Snapshot);
+                if (input?.IsEnabled == true) { input.Presented(frame.Snapshot); }
             }
             else
             {
                 _acceptedInput = null;
-                input.PresentationFailed();
+                if (input?.IsEnabled == true) { input.PresentationFailed(); }
                 BlockRetry();
             }
         }
@@ -547,7 +551,7 @@ internal sealed partial class Win32Window
             ulong target = _targetGeneration;
             PortableFrame? frame = _frame;
             VisualSnapshot? inputSnapshot = null;
-            bool inputEnabled = retained?.HasInput == true;
+            bool inputEnabled = RequiresFullSnapshot;
             bool fullUpdate = fullUpdateTarget == new InputPaintTarget(viewport, target);
             if (inputEnabled && !fullUpdate)
             {

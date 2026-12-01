@@ -112,6 +112,7 @@ public abstract class ButtonBase : ContentControl
 
     public void RequestActivation() => RequestActivation(ActivationOrigin.Programmatic);
     protected virtual void OnActivate(ActivationOrigin origin) { }
+    internal virtual bool TryHandleActivation(ActivationOrigin origin) => false;
 
     internal override StyleStates ControlStates =>
         base.ControlStates | (GetValue(CommandUnavailable.Property) ? StyleStates.CommandUnavailable : StyleStates.None);
@@ -242,6 +243,7 @@ public abstract class ButtonBase : ContentControl
             var args = new ActivatingEventArgs(origin);
             if (!DeliverInput(ActivatingEvent, args, requireVisible: origin != ActivationOrigin.Programmatic,
                 stillEligible: () => stamp.IsCurrent && IsEffectivelyEnabled) || args.Cancel || !Eligible()) { return; }
+            if (TryHandleActivation(origin)) { return; }
             OnActivate(origin);
             if (!Eligible()) { return; }
             _command?.Execute(_parameter);

@@ -14,5 +14,6 @@
   <Project Path="samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj" />
   <Project Path="samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj" />
   <Project Path="samples/PD.Samples.Controls/PD.Samples.Controls.csproj" />
+  <Project Path="samples/PD.Samples.Workspace/PD.Samples.Workspace.csproj" />
   <Project Path="tests/PD.Tests/PD.Tests.csproj" />
 </Solution>

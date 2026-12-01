@@ -49,6 +49,9 @@ internal static class DrawingReplay
                     case VectorDraw vector:
                         assets.Vector(canvas, vector, transform);
                         break;
+                    case ScalarPlot scalar:
+                        assets.DrawScalar(canvas, scalar, transform, paint);
+                        break;
                     case Draw:
                         ReplayShape(canvas, command, transform, paint, gradients, paths);
                         break;
@@ -312,7 +315,7 @@ internal static class DrawingReplay
         _ => default
     };
 
-    private static void SetMatrix(SKCanvas canvas, DrawingConversion conversion, SKPaint paint, StrokeStyle? style)
+    internal static void SetMatrix(SKCanvas canvas, DrawingConversion conversion, SKPaint paint, StrokeStyle? style)
     {
         if (style is not null)
         {

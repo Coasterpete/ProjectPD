@@ -1,0 +1,408 @@
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using PD.Core;
+using PD.Geometry;
+using PD.Input;
+using PD.Layout;
+using PD.Platform;
+using PD.Rendering;
+
+namespace PD.Controls;
+
+public readonly record struct GraphPointSelection(string SeriesId, int PointIndex);
+public enum GraphPointKind { ControlPoint, InterpolationPoint, ScalarCoefficient }
+
+public abstract record GraphSeries(string Id, PlotAppearance Appearance);
+public sealed record ScalarGraphSeries(string Id, IScalarFunction Function, PlotAppearance Appearance,
+    ScalarPlotErrorBound? ErrorBound = null) : GraphSeries(Id, Appearance);
+public sealed record ParametricGraphSeries(string Id, Curve2D Curve, PlotAppearance Appearance)
+    : GraphSeries(Id, Appearance);
+
+public sealed class GraphEditor : Control
+{
+    public static readonly Property<bool> ShowGridProperty = Appearance<GraphEditor, bool>(nameof(ShowGrid), true);
+    public static readonly Property<bool> ShowAxisLabelsProperty = Appearance<GraphEditor, bool>(nameof(ShowAxisLabels), true);
+    public static readonly Property<string> HorizontalUnitProperty = Appearance<GraphEditor, string>(
+        nameof(HorizontalUnit), "", validate: value => value is not null);
+    public static readonly Property<string> VerticalUnitProperty = Appearance<GraphEditor, string>(
+        nameof(VerticalUnit), "", validate: value => value is not null);
+
+    private readonly PlotSurface<ImmutableArray<GraphSeries>> _surface;
+    private readonly ConditionalWeakTable<Curve2D, Path2D> _paths = new();
+    private ImmutableArray<GraphSeries> _series = [];
+    private PlotViewport _view = new(new(0, 1), new(0, 1));
+    private GraphPointSelection? _selection;
+    private string? _selectedSeries;
+
+    public GraphEditor()
+    {
+        Focusable = true;
+        _surface = new(this, () => _view, SetViewport, () => _series, SetSeries, () => EditSink,
+            Choose, (series, point) => _selection is { } selected ? Move(series, selected, point) : series,
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Move graph point");
+        _surface.Connect();
+        AddHandler(InputEvents.KeyPressed, KeyPress);
+    }
+
+    public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
+    public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
+    public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
+    public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    public IEditSink? EditSink { get; set; }
+
+    public PlotViewport Viewport
+    {
+        get { VerifyAccess(); return _view; }
+        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); SetViewport(value); }
+    }
+
+    public ImmutableArray<GraphSeries> Series
+    {
+        get { VerifyAccess(); return _series; }
+        set
+        {
+            VerifyAccess();
+            if (value.IsDefault) { throw new ArgumentException("Use an initialized series array.", nameof(value)); }
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (GraphSeries series in value)
+            {
+                if (series is null || string.IsNullOrWhiteSpace(series.Id) || !ids.Add(series.Id) ||
+                    series.Appearance.Brush is null || series.Appearance.Stroke is null ||
+                    series is not (ParametricGraphSeries { Curve: not null } or ScalarGraphSeries { Function: not null }))
+                {
+                    throw new ArgumentException("Series need unique IDs, a definition and a stroke appearance.", nameof(value));
+                }
+            }
+            _surface.Cancel();
+            SetSeries(value);
+        }
+    }
+
+    public string? SelectedSeriesId
+    {
+        get { VerifyAccess(); return _selectedSeries; }
+        set
+        {
+            VerifyAccess();
+            if (value is not null && Find(_series, value) < 0) { throw new ArgumentException("Unknown series.", nameof(value)); }
+            _surface.Cancel();
+            Select(value, _selection?.SeriesId == value ? _selection : null);
+        }
+    }
+
+    public GraphPointSelection? Selection
+    {
+        get { VerifyAccess(); return _selection; }
+        set
+        {
+            VerifyAccess();
+            if (value is { } point && !TryGetPoint(point, out _, out _))
+            {
+                throw new ArgumentException("Unknown graph point.", nameof(value));
+            }
+            _surface.Cancel();
+            Select(value?.SeriesId ?? _selectedSeries, value);
+        }
+    }
+
+    public event EventHandler<ValueChangedEventArgs<string?>>? SelectedSeriesChanged;
+    public event EventHandler<ValueChangedEventArgs<GraphPointSelection?>>? SelectionChanged;
+    public event EventHandler<ValueChangedEventArgs<PlotViewport>>? ViewportChanged;
+    public event EventHandler<ValueChangedEventArgs<ImmutableArray<GraphSeries>>>? SeriesChanged;
+    public event EventHandler<ValueChangedEventArgs<ImmutableArray<GraphSeries>>>? EditCommitted;
+
+    public bool TryGraphToLocal(Point2D graph, out Point2D local) => Convert(graph, toLocal: true, out local);
+    public bool TryLocalToGraph(Point2D local, out Point2D graph) => Convert(local, toLocal: false, out graph);
+
+    public bool TryGetPoint(GraphPointSelection selection, out Point2D graph, out GraphPointKind kind)
+    {
+        VerifyAccess();
+        graph = default;
+        kind = default;
+        int index = Find(_series, selection.SeriesId);
+        return index >= 0 && TryPoint(_series[index], selection.PointIndex, out graph, out kind);
+    }
+
+    public bool TryMovePoint(GraphPointSelection selection, Point2D graph)
+    {
+        VerifyAccess();
+        _surface.Cancel();
+        using var edit = WorkspaceEditing.Begin("Move graph point", _series, () => _series, SetSeries, EditSink);
+        bool committed = false;
+        InteractionDispatch.Current.Run(() =>
+        {
+            if (edit.Update(Move(_series, selection, graph)) && edit.Commit())
+            {
+                committed = true;
+                WorkspaceEditing.Notify(EditCommitted, this, edit.Original, edit.Current);
+            }
+        });
+        return committed;
+    }
+
+    protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Graph;
+    protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
+    internal override object? CaptureInteractionState() => _surface.Recording;
+
+    protected override void OnDetachedFromTree(VisualTree tree)
+    {
+        try { _surface.Cancel(); }
+        finally { base.OnDetachedFromTree(tree); }
+    }
+
+    protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
+    {
+        var frame = _surface.Record(bounds);
+        if (!frame.IsUsable) { return; }
+        _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit);
+        context.PushClip(frame.Bounds);
+        context.PushTransform(frame.Transform);
+        foreach (GraphSeries series in _series)
+        {
+            if (series is ScalarGraphSeries scalar) { frame.DrawScalar(context, scalar.Function, scalar.Appearance, scalar.ErrorBound); }
+            else if (series is ParametricGraphSeries curve)
+            {
+                Path2D path = _paths.GetValue(curve.Curve, CurvePath);
+                context.StrokePath(path, curve.Appearance.Brush, curve.Appearance.Stroke);
+            }
+        }
+        context.Pop();
+        foreach (GraphSeries series in _series)
+        {
+            for (int index = 0; TryPoint(series, index, out var point, out _); index++)
+            {
+                if (!TryPlace(frame, point, out var local) || !frame.Contains(local)) { continue; }
+                PlotFrame.Handle(context, local, IndicatorBrush ?? series.Appearance.Brush, _selection == new GraphPointSelection(series.Id, index));
+            }
+        }
+        context.Pop();
+    }
+
+    private void SetViewport(PlotViewport value)
+    {
+        var previous = _view;
+        _view = value;
+        InvalidateRender();
+        WorkspaceEditing.Notify(ViewportChanged, this, previous, value);
+    }
+
+    private void SetSeries(ImmutableArray<GraphSeries> value)
+    {
+        if (_series == value) { return; }
+        InteractionDispatch.Current.Run(() =>
+        {
+            var previous = _series;
+            _series = value;
+            InvalidateRender();
+            GraphPointSelection? selection = _selection is { } point && TryGetPoint(point, out _, out _) ? point : null;
+            string? id = _selectedSeries is { } selected && Find(value, selected) >= 0 ? selected : null;
+            Select(id, selection);
+            WorkspaceEditing.Notify(SeriesChanged, this, previous, value);
+        });
+    }
+
+    private void Select(string? id, GraphPointSelection? point)
+    {
+        InteractionDispatch.Current.Run(() =>
+        {
+            var previousId = _selectedSeries;
+            var previousPoint = _selection;
+            (_selectedSeries, _selection) = (id, point);
+            InvalidateRender();
+            WorkspaceEditing.Notify(SelectedSeriesChanged, this, previousId, id);
+            WorkspaceEditing.Notify(SelectionChanged, this, previousPoint, point);
+        });
+    }
+
+    private bool Convert(Point2D value, bool toLocal, out Point2D result)
+    {
+        VerifyAccess();
+        result = default;
+        if (!_surface.TryGetPresented(out var frame)) { return false; }
+        try { result = toLocal ? frame.ToLocal(value) : frame.ToGraph(value); return true; }
+        catch (ArgumentOutOfRangeException) { return false; }
+    }
+
+    private bool Choose(Point2D local)
+    {
+        if (!_surface.TryGetPresented(out var frame)) { return false; }
+        GraphPointSelection? point = null;
+        double best = 8;
+        for (int index = _series.Length - 1; index >= 0; index--)
+        {
+            GraphSeries series = _series[index];
+            for (int handle = 0; TryPoint(series, handle, out var graph, out _); handle++)
+            {
+                if (!TryPlace(frame, graph, out var position) || !frame.Contains(position)) { continue; }
+                double distance = PlotFrame.Distance(local, position);
+                if (distance < best) { best = distance; point = new(series.Id, handle); }
+            }
+        }
+        if (point is { } selected) { Select(selected.SeriesId, selected); return true; }
+
+        string? id = null;
+        Point2D coordinate = frame.ToGraph(local);
+        for (int i = _series.Length - 1; i >= 0; i--)
+        {
+            var series = _series[i];
+            double distance;
+            try
+            {
+                distance = series switch
+                {
+                    ScalarGraphSeries scalar when coordinate.X >= scalar.Function.Domain.Minimum &&
+                        coordinate.X <= scalar.Function.Domain.Maximum => PlotFrame.Distance(local,
+                            frame.ToLocal(new(coordinate.X, scalar.Function.Evaluate(coordinate.X).Value))),
+                    ParametricGraphSeries parametric => GeometryQueries2D.ClosestPoint(parametric.Curve, local,
+                        new(0.5, 20, 4096), frame.Transform).DistanceUpperBound,
+                    _ => double.PositiveInfinity
+                };
+            }
+            catch (ArithmeticException) { continue; }
+            catch (GeometryConvergenceException) { continue; }
+            if (distance < best) { id = series.Id; best = distance; }
+        }
+        Select(id, null);
+        return false;
+    }
+
+    private void KeyPress(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || _selection is not { } point || !TryGetPoint(point, out var current, out _) ||
+            !_surface.TryGetPresented(out var frame) || e.Input.Modifiers != KeyModifiers.None) { return; }
+        double x = _view.Horizontal.Width / frame.Bounds.Width;
+        double y = _view.Vertical.Width / frame.Bounds.Height;
+        Point2D? next = e.Input.LogicalKey switch
+        {
+            Key.Left => new(current.X - x, current.Y),
+            Key.Right => new(current.X + x, current.Y),
+            Key.Down => new(current.X, current.Y - y),
+            Key.Up => new(current.X, current.Y + y),
+            _ => null
+        };
+        if (next is { } destination) { e.Handled = TryMovePoint(point, destination); }
+    }
+
+    private static bool TryPlace(PlotFrame frame, Point2D point, out Point2D local)
+    {
+        local = default;
+        if (point.X < frame.View.Horizontal.Minimum || point.X > frame.View.Horizontal.Maximum ||
+            point.Y < frame.View.Vertical.Minimum || point.Y > frame.View.Vertical.Maximum) { return false; }
+        local = frame.ToLocal(point);
+        return true;
+    }
+
+    private static Path2D CurvePath(Curve2D source)
+    {
+        var cuts = source.Breakpoints.Where(parameter => source.ContinuityAt(parameter) < 0).ToArray();
+        if (cuts.Length == 0) { return new([new(source.Start, [new CurvePathSegment2D(source)])]); }
+        var contours = new List<PathContour2D>(cuts.Length + 1);
+        double first = source.Domain.Minimum;
+        foreach (double last in cuts.Append(source.Domain.Maximum))
+        {
+            var part = source.Slice(new(first, last));
+            contours.Add(new(part.Start, [new CurvePathSegment2D(part)]));
+            first = last;
+        }
+        return new(contours.ToArray());
+    }
+
+    private static int Find(ImmutableArray<GraphSeries> series, string id)
+    {
+        for (int index = 0; index < series.Length; index++) { if (series[index].Id == id) { return index; } }
+        return -1;
+    }
+
+    private static bool TryPoint(GraphSeries series, int index, out Point2D point, out GraphPointKind kind)
+    {
+        point = default;
+        kind = GraphPointKind.ControlPoint;
+        if (index < 0) { return false; }
+        switch (series)
+        {
+            case ParametricGraphSeries { Curve: SplineCurve2D spline } when index < spline.ControlPoints.Count:
+                point = spline.ControlPoints[index];
+                return true;
+            case ParametricGraphSeries { Curve: CatmullRomCurve2D catmull } when index < catmull.Points.Count:
+                kind = GraphPointKind.InterpolationPoint;
+                point = catmull.Points[index];
+                return true;
+            case ParametricGraphSeries { Curve: SegmentCurve2D bezier }:
+                Point2D[] controls = BezierControls(bezier);
+                if (index >= controls.Length) { return false; }
+                point = controls[index];
+                return true;
+            case ScalarGraphSeries { Function: ScalarSpline scalar } when index < scalar.Coefficients.Count:
+                kind = GraphPointKind.ScalarCoefficient;
+                SplineDefinition definition = scalar.Definition;
+                int first = Math.Min(index + 1, definition.Knots.Count - definition.Degree);
+                double x = definition.Knots[first];
+                for (int i = 1; i < definition.Degree; i++)
+                {
+                    x = double.Lerp(x, definition.Knots[first + i], 1d / (i + 1));
+                }
+                point = new(Math.Clamp(x, scalar.Domain.Minimum, scalar.Domain.Maximum), scalar.Coefficients[index]);
+                return true;
+            default: return false;
+        }
+    }
+
+    private static ImmutableArray<GraphSeries> Move(ImmutableArray<GraphSeries> series, GraphPointSelection selected,
+        Point2D destination)
+    {
+        int index = Find(series, selected.SeriesId), point = selected.PointIndex;
+        if (index < 0 || !TryPoint(series[index], point, out Point2D old, out _) || old == destination) { return series; }
+        try
+        {
+            GraphSeries current = series[index];
+            GraphSeries? updated = current switch
+            {
+                ParametricGraphSeries { Curve: SplineCurve2D curve } parametric => parametric with
+                { Curve = new SplineCurve2D(curve.Definition, Replace(curve.ControlPoints, point, destination, curve.IsClosed), curve.IsClosed) },
+                ParametricGraphSeries { Curve: CatmullRomCurve2D curve } parametric => parametric with
+                { Curve = new CatmullRomCurve2D(Replace(curve.Points, point, destination), curve.Parameterization, curve.Boundary) },
+                ParametricGraphSeries { Curve: SegmentCurve2D curve } parametric => parametric with
+                { Curve = MoveBezier(curve, point, destination) },
+                ScalarGraphSeries { Function: ScalarSpline scalar } function when old.Y != destination.Y => function with
+                { Function = new ScalarSpline(scalar.Definition, Replace(scalar.Coefficients, point, destination.Y)) },
+                _ => null
+            };
+            return updated is null ? series : series.SetItem(index, updated);
+        }
+        catch (ArgumentException) { return series; }
+    }
+
+    private static T[] Replace<T>(IReadOnlyList<T> items, int index, T value, bool closed = false)
+    {
+        T[] copy = items.ToArray();
+        copy[index] = value;
+        if (closed && EqualityComparer<T>.Default.Equals(items[0], items[^1]))
+        {
+            if (index == 0) { copy[^1] = value; }
+            if (index == items.Count - 1) { copy[0] = value; }
+        }
+        return copy;
+    }
+
+    private static Point2D[] BezierControls(SegmentCurve2D curve) => curve.Segment switch
+    {
+        QuadraticBezierSegment2D q => [curve.Start, q.Control, q.End],
+        CubicBezierSegment2D c => [curve.Start, c.Control1, c.Control2, c.End],
+        RationalQuadraticBezierSegment2D c => [curve.Start, c.Control, c.End],
+        _ => []
+    };
+
+    private static SegmentCurve2D MoveBezier(SegmentCurve2D curve, int index, Point2D point)
+    {
+        Point2D[] controls = Replace(BezierControls(curve), index, point, curve.IsClosed);
+        return curve.Segment switch
+        {
+            QuadraticBezierSegment2D => new(controls[0], new QuadraticBezierSegment2D(controls[1], controls[2])),
+            CubicBezierSegment2D => new(controls[0], new CubicBezierSegment2D(controls[1], controls[2], controls[3])),
+            RationalQuadraticBezierSegment2D conic =>
+                new(controls[0], new RationalQuadraticBezierSegment2D(controls[1], controls[2], conic.Weight)),
+            _ => curve
+        };
+    }
+}
+

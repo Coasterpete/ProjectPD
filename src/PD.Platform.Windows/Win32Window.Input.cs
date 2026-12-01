@@ -52,6 +52,7 @@ internal sealed partial class Win32Window
         private nint _cursorHandle;
 
         internal bool IsEnabled => _enabled;
+        internal VisualSnapshot? PresentedSnapshot => _enabled && _viewport is not null ? input.PresentedSnapshot : null;
 
         internal void ObserveViewport(RenderViewport? viewport)
         {
@@ -136,7 +137,8 @@ internal sealed partial class Win32Window
                     if (admitsInput)
                     {
                         bool pressed = message is KeyDown or SystemKeyDown;
-                        input.ReceiveKey(this, Keyboard(unchecked((uint)parameter), detail, pressed, ReadModifiers()), pressed);
+                        input.ReceiveKey(this, Keyboard(unchecked((uint)parameter), detail, pressed, ReadModifiers()), pressed,
+                            message is SystemKeyDown or SystemKeyUp);
                     }
                     // DefWindowProc owns system keys, including the F10 and Alt menu behavior.
                     return false;

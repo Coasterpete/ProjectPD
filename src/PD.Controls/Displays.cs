@@ -15,21 +15,60 @@ public sealed class TextBlock : Control
     public static readonly Property<TextWrap> WrapProperty = Appearance<TextBlock, TextWrap>(nameof(Wrap),
         TextWrap.None, PropertyEffects.Measure | PropertyEffects.Render, Enum.IsDefined);
 
+    private (ControlTextServices? Services, TextFormat? Format, string? Text) _naturalKey;
+    private TextLayout? _naturalLayout;
+
     public TextBlock() { }
     public string Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
     public TextWrap Wrap { get => GetValue(WrapProperty); set => SetValue(WrapProperty, value); }
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Text;
     protected override string? GetDefaultAccessibleName() => Text.Length == 0 ? null : Text;
 
-    protected override Size2D MeasureContent(LayoutConstraint available) =>
-        TextSize(LayoutText(Text, Wrap, Wrap == TextWrap.None ? null : available.Width));
+    protected override Size2D MeasureContent(LayoutConstraint available)
+    {
+        TextLayout? layout = Wrap == TextWrap.None ? NaturalText() : LayoutText(Text, Wrap, available.Width);
+        if (layout is null) { return default; }
+        Thickness overhang = Overhang(layout);
+        Size2D advance = TextSize(layout);
+        return new(advance.Width + overhang.Left + overhang.Right, advance.Height + overhang.Top + overhang.Bottom);
+    }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
-        if (Foreground is not { } brush || LayoutText(Text, Wrap, bounds.Width) is not { } layout) { return; }
-        context.PushClip(bounds);
-        context.DrawText(layout, new(bounds.X, bounds.Y), brush);
-        context.Pop();
+        if (Foreground is not { } brush || bounds.Width <= 0 || bounds.Height <= 0) { return; }
+        var natural = Wrap == TextWrap.None ? NaturalText() : LayoutText(Text, Wrap, bounds.Width);
+        if (natural is null) { return; }
+        Thickness overhang = Overhang(natural);
+        double width = Wrap == TextWrap.None ? Math.Max(0, bounds.Width - overhang.Left - overhang.Right) : bounds.Width;
+        TextLayout layout = LayoutText(Text, Wrap, width)!;
+        Point2D origin = new(bounds.X + overhang.Left, bounds.Y + overhang.Top);
+        Rect2D ink = layout.Measurement.InkBounds;
+        bool clip = origin.X + ink.X < bounds.X || origin.Y + ink.Y < bounds.Y ||
+            origin.X + ink.Right > bounds.Right || origin.Y + ink.Bottom > bounds.Bottom;
+        if (clip) { context.PushClip(bounds); }
+        context.DrawText(layout, origin, brush);
+        if (clip) { context.Pop(); }
+    }
+
+    private TextLayout? NaturalText()
+    {
+        var key = (TextServices, TextFormat, Text);
+        if (key != _naturalKey)
+        {
+            _naturalLayout = LayoutText(key.Text);
+            _naturalKey = key;
+        }
+        return _naturalLayout;
+    }
+
+    private static Thickness Overhang(TextLayout layout)
+    {
+        var metrics = layout.Measurement;
+        if (metrics.InkBounds.Width == 0 || metrics.InkBounds.Height == 0) { return default; }
+        return new(Math.Max(0, metrics.LogicalBounds.X - metrics.InkBounds.X),
+            Math.Max(0, metrics.LogicalBounds.Y - metrics.InkBounds.Y),
+            Math.Max(0, metrics.InkBounds.Right - metrics.LogicalBounds.Right),
+            Math.Max(0, metrics.InkBounds.Bottom - metrics.LogicalBounds.Bottom));
     }
 }
 

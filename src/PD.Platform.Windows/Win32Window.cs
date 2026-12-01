@@ -61,9 +61,12 @@ internal sealed partial class Win32Window(
 
     private uint CreateDpiAware(WindowOptions options)
     {
+        _chromeOptions = options;
         uint style = GetWindowStyle(options.IsResizable);
+        _chromeStyle = style;
         uint sizingDpi = NativeMethods.GetDpiForSystem();
-        PixelSize outerSize = GetOuterSize(options.InitialClientSize, style, sizingDpi);
+        WindowSize initial = ConstrainInitialSize(options);
+        PixelSize outerSize = OuterSize(initial, sizingDpi);
         using var errors = new Win32CallbackErrors.Scope();
         GCHandle creationHandle = GCHandle.Alloc(this);
         nint previousToken = s_creationToken;
@@ -74,7 +77,8 @@ internal sealed partial class Win32Window(
             s_creationToken = GCHandle.ToIntPtr(creationHandle);
             hwnd = NativeMethods.CreateWindowExW(
                 0, windowClass.Name, options.Title, style, CwUseDefault, CwUseDefault,
-                outerSize.Width, outerSize.Height, 0, 0, windowClass.Instance, s_creationToken);
+                outerSize.Width, outerSize.Height, (options.Owner as Win32PlatformWindow)?.Handle ?? 0,
+                0, windowClass.Instance, s_creationToken);
             error = hwnd == 0 ? Marshal.GetLastPInvokeError() : 0;
         }
         finally
@@ -106,7 +110,7 @@ internal sealed partial class Win32Window(
         for (int correction = 0; effectiveDpi != sizingDpi && correction < 2; correction++)
         {
             sizingDpi = effectiveDpi;
-            outerSize = GetOuterSize(options.InitialClientSize, style, sizingDpi);
+            outerSize = OuterSize(initial, sizingDpi);
             int result = NativeMethods.SetWindowPos(hwnd, 0, 0, 0, outerSize.Width, outerSize.Height, sizingFlags);
             CompleteNativeOperation(nameof(NativeMethods.SetWindowPos), result);
             VerifyLiveAssociation(hwnd);
@@ -416,6 +420,8 @@ internal sealed partial class Win32Window(
         try
         {
             window = FindAssociatedWindow(hwnd);
+            if (window is { _destroying: false } &&
+                window.HandleChrome(hwnd, message, wParam, lParam, out nint chromeResult)) { return chromeResult; }
             switch (message)
             {
                 case WmNcCreate:

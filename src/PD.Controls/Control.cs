@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PD.Core;
 using PD.Geometry;
 using PD.Input;
@@ -26,11 +27,16 @@ public sealed class ControlTextServices
 public enum AccessibleRole
 {
     Custom, Group, Text, Button, ToggleButton, CheckBox, RadioButton, TextBox, SpinButton,
-    Slider, ProgressBar, ScrollBar, ScrollViewer, ListBox, ComboBox, Separator, Image
+    Slider, ProgressBar, ScrollBar, ScrollViewer, ListBox, ComboBox, Separator, Image,
+    MenuBar, Menu, MenuItem, ToolBar, StatusBar, TabList, TabItem, Tree, TreeItem, PropertyGrid,
+    PropertyRow, Splitter, Graph, Timeline, TitleBar, Dialog
 }
 
 public readonly record struct ControlAccessibility(
     AccessibleRole Role, string? Name, StyleStates States, bool IsFocusable);
+
+public readonly record struct AccessibilityItem(string Id, string? ParentId,
+    ControlAccessibility Accessibility, Rect2D? Bounds, string? Value);
 
 public sealed class ControlTemplate
 {
@@ -134,6 +140,8 @@ public abstract class Control : LayoutElement
     public ControlAccessibility GetAccessibility() => new(AccessibleRoleOverride ?? DefaultAccessibleRole,
         AccessibleName ?? GetDefaultAccessibleName(), Styling.GetStates(this), IsAccessibilityFocusable);
 
+    public virtual ImmutableArray<AccessibilityItem> GetAccessibilityItems() => [];
+
     protected virtual AccessibleRole DefaultAccessibleRole => AccessibleRole.Custom;
     protected virtual string? GetDefaultAccessibleName() => null;
     protected void SetPressed(bool value) { if (IsPressed != value) { SetValue(PressedKey, value); } }
@@ -228,7 +236,10 @@ public abstract class Control : LayoutElement
 
     protected override void OnDetachedFromTree(VisualTree tree)
     {
-        ApplyEdits([PropertyEdit.Write(this, FocusedKey, false), PropertyEdit.Write(this, PressedKey, false)]);
+        if (IsFocused || IsPressed)
+        {
+            ApplyEdits([PropertyEdit.Write(this, FocusedKey, false), PropertyEdit.Write(this, PressedKey, false)]);
+        }
         base.OnDetachedFromTree(tree);
     }
 

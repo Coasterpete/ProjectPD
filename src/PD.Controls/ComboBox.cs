@@ -220,7 +220,7 @@ public sealed class ComboBox : ItemsControl
     }
 }
 
-public sealed class ControlRoot : ContentControl
+public sealed partial class ControlRoot : ContentControl
 {
     private readonly PopupLayer _layer;
     private ComboBox? _owner;
@@ -233,6 +233,7 @@ public sealed class ControlRoot : ContentControl
         _layer = new(this);
         AddFrameworkChild(_layer);
         ClipToBounds = true;
+        InitializeWorkspaceInput();
     }
 
     public ITextClipboard? Clipboard
@@ -265,6 +266,7 @@ public sealed class ControlRoot : ContentControl
     protected override void OnDetachedFromTree(VisualTree tree)
     {
         tree.GeometryChanged -= GeometryChanged;
+        StopWorkspaceInput();
         if (_owner is { } owner) { InteractionDispatch.Current.Enqueue(() => Close(owner)); }
         base.OnDetachedFromTree(tree);
     }
@@ -275,6 +277,7 @@ public sealed class ControlRoot : ContentControl
         bool opened = false;
         InteractionDispatch.Current.Run(() =>
         {
+            CloseTransient();
             if (_owner is { } previous) { _ = Close(previous); }
             if (Tree != tree || owner.Tree != tree || input.FocusedVisual != owner || !owner.IsEffectivelyEnabled) { return; }
             ItemViewport popup = owner.CreatePopup(this);
@@ -341,11 +344,11 @@ public sealed class ControlRoot : ContentControl
 
     private void GeometryChanged(PropertyDefinition property)
     {
-        if (_owner is not null && (property == LocalTransformProperty || property == ClipProperty ||
+        if ((_owner is not null || _menuSession is not null) && (property == LocalTransformProperty || property == ClipProperty ||
             property == ClipToBoundsProperty || property == VisibilityProperty)) { _layer.InvalidateArrange(); }
     }
 
-    internal static bool TryPresentedAnchor(VisualSnapshot snapshot, ComboBox owner)
+    internal static bool TryPresentedAnchor(VisualSnapshot snapshot, Visual owner)
     {
         if (snapshot.Find(owner) is not { Placement.IsVisible: true, Inverse: not null } node) { return false; }
         try
@@ -389,12 +392,17 @@ public sealed class ControlRoot : ContentControl
             {
                 _ = MeasureChild(opening, available);
             }
+            else if (ChildNodes.FirstOrDefault() is LayoutElement overlay) { _ = MeasureChild(overlay, available); }
             return default;
         }
 
         protected override void ArrangeOverride(Rect2D content)
         {
-            if (ChildNodes.FirstOrDefault() is not ItemViewport popup) { return; }
+            if (ChildNodes.FirstOrDefault() is not ItemViewport popup)
+            {
+                if (ChildNodes.FirstOrDefault() is LayoutElement overlay) { ArrangeChild(overlay, content); }
+                return;
+            }
             ComboBox? owner = _root._owner;
             if (owner is not null && Placement(owner, GetChildDesiredSize(popup).Height, content) is Rect2D slot)
             {
@@ -453,7 +461,7 @@ public sealed class ControlRoot : ContentControl
         }
     }
 
-    private static bool TryWorld(Visual visual, out Affine2D world, out Rect2D local)
+    internal static bool TryWorld(Visual visual, out Affine2D world, out Rect2D local)
     {
         world = Affine2D.Identity;
         local = default;

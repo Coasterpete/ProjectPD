@@ -60,8 +60,9 @@ public sealed class PointerCaptureChangedEventArgs : RoutedEventArgs
 
 public sealed class KeyEventArgs : RoutedEventArgs
 {
-    internal KeyEventArgs(KeyInput input) => Input = input;
+    internal KeyEventArgs(KeyInput input, bool isSystemKey = false) => (Input, IsSystemKey) = (input, isSystemKey);
     public KeyInput Input { get; }
+    internal bool IsSystemKey { get; }
 }
 
 public sealed class TextInputEventArgs : RoutedEventArgs

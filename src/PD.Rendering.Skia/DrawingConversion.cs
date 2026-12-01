@@ -121,6 +121,15 @@ internal sealed class DrawingConversion
         return !(norm * localError > 0.1875);
     }
 
+    internal bool AcceptsScalarChord(double verticalError) =>
+        !((_source.B.Abs() + _source.D.Abs()) * verticalError > 0.1875);
+
+    internal void UseCertifiedPositionBound(double bound)
+    {
+        _positionError = ExactBinary.Max(_positionError, bound);
+        RequireBudget("cached scalar position");
+    }
+
     internal double AdvancedApproximationBound
     {
         get

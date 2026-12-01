@@ -256,7 +256,11 @@ public abstract partial class PropertyObject
                 foreach (var (owner, layers) in PlannedLayers) { owner._layers = layers; }
                 foreach (Action action in _commitActions) { action(); }
                 onCommit?.Invoke();
-            }, admit, beforeNotifications);
+            }, admit, () =>
+            {
+                foreach (PropertyObject owner in _owners) { owner.PublishInspection(); }
+                beforeNotifications?.Invoke();
+            });
         }
     }
 }
