@@ -126,6 +126,13 @@ public sealed class DrawingContext
         _localToScene = _transforms.Pop();
     }
 
+    /// <summary>Records a complete command list under the current drawing transform and clip.</summary>
+    public void DrawCommands(DrawingCommandList commands)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        Append(commands);
+    }
+
     public DrawingCommandList Finish()
     {
         VerifyOpen();

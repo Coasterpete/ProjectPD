@@ -36,7 +36,7 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
 
     internal PlotFrame Record(Rect2D bounds)
     {
-        Recording = new(PlotFrame.PlotBounds(bounds), readView(), read());
+        Recording = new(PlotFrame.PlotBounds(bounds), readView(), read(), bounds);
         return Recording.Value;
     }
 
@@ -155,7 +155,7 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         EditTransaction<T>? Edit);
 }
 
-internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, object? Token)
+internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, object? Token, Rect2D Content)
 {
     internal bool IsUsable => Bounds.Width > 0 && Bounds.Height > 0;
     internal static Rect2D PlotBounds(Rect2D bounds)
@@ -210,17 +210,44 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
                 context.DrawLine(new(new(Bounds.X, y), new(Bounds.Right, y)), line, pen);
             }
             if (!showLabels) { continue; }
-            double gx = double.Lerp(View.Horizontal.Minimum, View.Horizontal.Maximum, fraction);
             double gy = double.Lerp(View.Vertical.Minimum, View.Vertical.Maximum, fraction);
-            Label(gx, horizontal, new(Math.Clamp(x - 10, Bounds.X, Math.Max(Bounds.X, Bounds.Right - 33)), Bounds.Bottom + 2));
-            Label(gy, vertical, new(Math.Max(0, Bounds.X - 50), Math.Clamp(y - 7, Bounds.Y, Bounds.Bottom)));
+            if (layout(Format(gy, vertical)) is { } text)
+            {
+                context.DrawText(text, new(Math.Max(0, Bounds.X - 50), Math.Clamp(y - 7, Bounds.Y, Bounds.Bottom)), foreground);
+            }
         }
 
-        void Label(double value, string unit, Point2D origin)
+        if (!showLabels) { return; }
+        ReadOnlySpan<int> priority = [0, 4, 2, 1, 3];
+        Span<(double Left, double Right)> placed = stackalloc (double, double)[5];
+        int count = 0;
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        double labelTop = Bounds.Bottom + 2;
+        foreach (int tick in priority)
+        {
+            double fraction = tick / 4d;
+            string label = Format(double.Lerp(View.Horizontal.Minimum, View.Horizontal.Maximum, fraction), horizontal);
+            if (used.Contains(label) || layout(label) is not { } text) { continue; }
+            Rect2D ink = text.Measurement.InkBounds;
+            if (ink.Width <= 0 || ink.Height <= 0 || ink.Width > Content.Width || ink.Height > Content.Bottom - labelTop) { continue; }
+            double x = double.Lerp(Bounds.X, Bounds.Right, fraction);
+            double left = Math.Clamp(x - ink.Width / 2, Content.X, Math.Max(Content.X, Content.Right - ink.Width));
+            double right = left + ink.Width;
+            bool overlap = false;
+            foreach (var previous in placed[..count])
+            {
+                if (left < previous.Right + 3 && right + 3 > previous.Left) { overlap = true; break; }
+            }
+            if (overlap) { continue; }
+            used.Add(label);
+            placed[count++] = (left, right);
+            context.DrawText(text, new(left - ink.X, labelTop - ink.Y), foreground);
+        }
+
+        static string Format(double value, string unit)
         {
             string label = value.ToString("G4", CultureInfo.InvariantCulture);
-            if (unit.Length > 0) { label += " " + unit; }
-            if (layout(label) is { } text) { context.DrawText(text, origin, foreground); }
+            return unit.Length > 0 ? label + " " + unit : label;
         }
     }
 

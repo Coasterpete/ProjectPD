@@ -1,0 +1,430 @@
+using System.Collections.Immutable;
+using PD.Platform;
+
+namespace PD.Designer;
+
+internal sealed record DesignState(DesignDocument Document, ImmutableArray<Guid> Selection);
+
+internal sealed class DesignDraft(DesignState original, DesignControlRegistry registry)
+{
+    internal DesignDocument Document { get; private set; } = original.Document;
+    internal ImmutableArray<Guid> Selection { get; private set; } = original.Selection;
+
+    internal void Apply(DesignEdit edit)
+    {
+        switch (edit)
+        {
+            case DesignEdit.Place place:
+                Place(place);
+                break;
+            case DesignEdit.Delete delete:
+                Delete(delete.Ids);
+                break;
+            case DesignEdit.Duplicate duplicate:
+                Duplicate(duplicate.Ids);
+                break;
+            case DesignEdit.Rename rename:
+                if (rename.Id == Document.Window.Id)
+                {
+                    SetWindow(Document.Window with { Name = rename.Name! });
+                }
+                else { Update(rename.Id, element => element with { Name = rename.Name }); }
+                break;
+            case DesignEdit.MoveTo move:
+                Move(move);
+                break;
+            case DesignEdit.SetProperty property:
+                SetProperty(property);
+                break;
+            case DesignEdit.SetSlotProperty property:
+                SetSlotProperty(property);
+                break;
+            case DesignEdit.SetWindowSize size:
+                SetWindow(Document.Window with { ClientSize = size.ClientSize });
+                break;
+            case DesignEdit.SetResource resource:
+                Document = Document with { Resources = Set(Document.Resources, resource.Key, resource.Value) };
+                break;
+            case DesignEdit.SetEventHandler handler:
+                Update(handler.Id, element => element with
+                {
+                    EventHandlers = handler.HandlerName is { } name ? element.EventHandlers.SetItem(handler.EventId, name)
+                        : element.EventHandlers.Remove(handler.EventId)
+                });
+                break;
+            case DesignEdit.Batch batch when !batch.Edits.IsDefault:
+                foreach (var item in batch.Edits) { Apply(item); }
+                break;
+            default:
+                throw new DesignRejection("The edit is invalid.");
+        }
+    }
+
+    private void Place(DesignEdit.Place edit)
+    {
+        var descriptor = registry.Get(edit.TypeId);
+        var slot = GetSlot(edit.Site);
+        var template = descriptor.CreateInitialTemplate?.Invoke() ?? BuiltInDesignControls.Empty(edit.TypeId);
+        if (template.TypeId != edit.TypeId) { throw new DesignRejection("The template type does not match the descriptor."); }
+
+        var properties = template.Properties;
+        if (slot.Layout == DesignLayoutKind.Canvas && descriptor.InitialCanvasSize is { } size)
+        {
+            if (descriptor.Properties.Any(item => item.Id == BuiltInDesignControls.Width))
+            {
+                properties = properties.TryAddValue(BuiltInDesignControls.Width, new DesignLiteral<double?>(size.Width));
+            }
+            if (descriptor.Properties.Any(item => item.Id == BuiltInDesignControls.Height))
+            {
+                properties = properties.TryAddValue(BuiltInDesignControls.Height, new DesignLiteral<double?>(size.Height));
+            }
+        }
+        var element = Clone(template with { Properties = properties.SetItems(edit.InitialProperties) }, UsedNames());
+        Insert(edit.Site, element, BuiltInDesignControls.EmptyValues, edit.ReplaceOccupied);
+        Selection = [element.Id];
+    }
+
+    private void Delete(ImmutableArray<Guid> ids)
+    {
+        var roots = SelectionRoots(ids);
+        foreach (var root in roots) { Remove(root.Id); }
+        if (roots.Length > 0 && Selection.All(id => Find(id) is null && id != Document.Window.Id))
+        {
+            Selection = [roots[0].ParentId];
+        }
+    }
+
+    private void Duplicate(ImmutableArray<Guid> ids)
+    {
+        var roots = SelectionRoots(ids);
+        var copies = ImmutableArray.CreateBuilder<Guid>(roots.Length);
+        var used = UsedNames();
+        foreach (var root in roots)
+        {
+            var current = Find(root.Id)!.Value;
+            if (current.Edge is null) { throw new DesignRejection("The window already has root content."); }
+            var copy = Clone(current.Element, used, duplicate: true);
+            Insert(new(current.ParentId, current.Edge.SlotId, current.Index + 1), copy, current.Edge.Properties, false);
+            copies.Add(copy.Id);
+        }
+        if (copies.Count > 0) { Selection = copies.MoveToImmutable(); }
+    }
+
+    private void Move(DesignEdit.MoveTo edit)
+    {
+        var source = Require(edit.Id);
+        var slot = GetSlot(edit.Site);
+        if (edit.Site.ParentId == edit.Id || Descendants(source.Element).Any(element => element.Id == edit.Site.ParentId))
+        {
+            throw new DesignRejection("An element cannot be moved into its own subtree.");
+        }
+        string originalSlot = source.Edge?.SlotId ?? DesignValues.WindowSlot.Id;
+        bool sameSlot = source.ParentId == edit.Site.ParentId && originalSlot == edit.Site.SlotId;
+        if (sameSlot && source.Index == edit.Site.Index) { return; }
+
+        var edgeProperties = source.Edge?.Properties ?? BuiltInDesignControls.EmptyValues;
+        if (!sameSlot)
+        {
+            var oldSlot = GetSlot(new(source.ParentId, originalSlot, source.Index));
+            edgeProperties = edgeProperties.RemoveRange(edgeProperties.Keys.Where(key =>
+                !slot.Properties.Any(next => next.Id == key &&
+                    oldSlot.Properties.Any(previous => previous.Id == key && previous.ValueType == next.ValueType))));
+        }
+        var element = source.Element with
+        {
+            Properties = source.Element.Properties.RemoveRange(source.Element.Properties.Keys.Where(id =>
+                !BuiltInDesignControls.Applies(id, slot.Layout)))
+        };
+        Remove(edit.Id);
+        Insert(edit.Site, element, edgeProperties, edit.ReplaceOccupied);
+    }
+
+    private void Insert(DesignChildSite site, DesignElement element,
+        ImmutableDictionary<string, DesignValue> properties, bool replace)
+    {
+        var slot = GetSlot(site);
+        if (site.ParentId == Document.Window.Id)
+        {
+            if (site.Index != 0 || Document.Window.Content is not null && !replace)
+            {
+                throw new DesignRejection("The window already has root content or the requested index is invalid.");
+            }
+            SetWindow(Document.Window with { Content = element });
+            return;
+        }
+
+        Update(site.ParentId, parent =>
+        {
+            var positions = parent.Children.Select((child, index) => (child.SlotId, index))
+                .Where(item => item.SlotId == site.SlotId).Select(item => item.index).ToArray();
+            if (site.Index < 0 || site.Index > positions.Length)
+            {
+                throw new DesignRejection("The insertion index is outside the slot.");
+            }
+            var edge = new DesignChild(site.SlotId, element, properties);
+            if (positions.Length >= slot.Capacity)
+            {
+                if (!replace || slot.Capacity != 1 || site.Index != 0)
+                {
+                    throw new DesignRejection($"Slot '{slot.Id}' is occupied.");
+                }
+                return parent with { Children = parent.Children.SetItem(positions[0], edge) };
+            }
+            int index = site.Index < positions.Length ? positions[site.Index]
+                : positions.Length == 0 ? parent.Children.Length : positions[^1] + 1;
+            return parent with { Children = parent.Children.Insert(index, edge) };
+        });
+    }
+
+    private void SetProperty(DesignEdit.SetProperty property)
+    {
+        if (property.Id == Document.Window.Id)
+        {
+            if (!DesignValues.WindowProperties.Any(item => item.Id == property.PropertyId))
+            {
+                throw new DesignRejection("The window has no such property.");
+            }
+            SetWindow(Document.Window with
+            {
+                Properties = Set(Document.Window.Properties, property.PropertyId, property.Value)
+            });
+            return;
+        }
+        var node = Require(property.Id);
+        var slot = GetSlot(new(node.ParentId, node.Edge?.SlotId ?? DesignValues.WindowSlot.Id, node.Index));
+        if (DesignModel.FindProperty(registry.Get(node.Element.TypeId), slot, property.PropertyId) is null)
+        {
+            throw new DesignRejection("The element has no such authored property in its current slot.");
+        }
+        Update(property.Id, element => element with { Properties = Set(element.Properties, property.PropertyId, property.Value) });
+    }
+
+    private void SetSlotProperty(DesignEdit.SetSlotProperty property)
+    {
+        var node = Require(property.Id);
+        if (node.Edge is not { } edge ||
+            !GetSlot(new(node.ParentId, edge.SlotId, node.Index)).Properties.Any(item => item.Id == property.PropertyId))
+        {
+            throw new DesignRejection("This slot has no such property.");
+        }
+        Update(node.ParentId, parent =>
+        {
+            int index = parent.Children.IndexOf(edge);
+            return parent with { Children = parent.Children.SetItem(index, edge with
+                { Properties = Set(edge.Properties, property.PropertyId, property.Value) }) };
+        });
+    }
+
+    private DesignSlotDescriptor GetSlot(DesignChildSite site)
+    {
+        if (site.ParentId == Document.Window.Id && site.SlotId == DesignValues.WindowSlot.Id)
+        {
+            return DesignValues.WindowSlot;
+        }
+        if (site.ParentId != Document.Window.Id &&
+            registry.Get(Require(site.ParentId).Element.TypeId).Slots.FirstOrDefault(slot => slot.Id == site.SlotId) is { } found)
+        {
+            return found;
+        }
+        throw new DesignRejection($"Unknown destination slot '{site.SlotId}'.");
+    }
+
+    private void Remove(Guid id)
+    {
+        var node = Require(id);
+        if (node.Edge is null) { SetWindow(Document.Window with { Content = null }); }
+        else { Update(node.ParentId, parent => parent with { Children = parent.Children.Remove(node.Edge) }); }
+    }
+
+    private void Update(Guid id, Func<DesignElement, DesignElement> change)
+    {
+        var root = Document.Window.Content ?? throw new DesignRejection("The document is empty.");
+        if (!UpdateNode(root, out var updated)) { throw new DesignRejection("The element no longer exists."); }
+        SetWindow(Document.Window with { Content = updated });
+
+        bool UpdateNode(DesignElement current, out DesignElement result)
+        {
+            result = current;
+            if (current.Id == id)
+            {
+                result = change(current);
+                return true;
+            }
+            for (int i = 0; i < current.Children.Length; i++)
+            {
+                var edge = current.Children[i];
+                if (!UpdateNode(edge.Element, out var child)) { continue; }
+                result = current with { Children = current.Children.SetItem(i, edge with { Element = child }) };
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private DesignSlotPosition Require(Guid id) => Find(id) ?? throw new DesignRejection("The element no longer exists.");
+
+    private DesignSlotPosition? Find(Guid id)
+    {
+        if (Document.Window.Content is not { } root) { return null; }
+        return Visit(root, Document.Window.Id, null, 0);
+
+        DesignSlotPosition? Visit(DesignElement element, Guid parent, DesignChild? edge, int index)
+        {
+            if (element.Id == id) { return new(element, parent, edge, index); }
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var child in element.Children)
+            {
+                int childIndex = counts.GetValueOrDefault(child.SlotId);
+                if (Visit(child.Element, element.Id, child, childIndex) is { } found) { return found; }
+                counts[child.SlotId] = childIndex + 1;
+            }
+            return null;
+        }
+    }
+
+    private (Guid Id, Guid ParentId)[] SelectionRoots(ImmutableArray<Guid> ids)
+    {
+        if (ids.IsDefault) { throw new DesignRejection("The selected elements are invalid."); }
+        var requested = ids.ToHashSet();
+        var roots = new List<(Guid, Guid)>();
+        if (Document.Window.Content is { } content) { Visit(content, Document.Window.Id); }
+        if (requested.Count > 0) { throw new DesignRejection("The selection contains an obsolete element or the window."); }
+        return [.. roots];
+
+        void Visit(DesignElement element, Guid parent)
+        {
+            if (requested.Remove(element.Id))
+            {
+                roots.Add((element.Id, parent));
+                foreach (var child in Descendants(element)) { requested.Remove(child.Id); }
+                return;
+            }
+            foreach (var child in element.Children) { Visit(child.Element, element.Id); }
+        }
+    }
+
+    private HashSet<string> UsedNames()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal) { Document.Window.Name };
+        if (Document.Window.Content is { } root)
+        {
+            foreach (DesignElement node in Descendants(root).Prepend(root))
+            {
+                if (node.Name is { } name) { names.Add(name); }
+                names.UnionWith(node.EventHandlers.Values);
+            }
+        }
+        return names;
+    }
+
+    private static DesignElement Clone(DesignElement source, HashSet<string> used, bool duplicate = false)
+    {
+        var seen = new HashSet<DesignElement>(ReferenceEqualityComparer.Instance);
+        var ids = new HashSet<Guid>();
+        return Copy(source);
+
+        DesignElement Copy(DesignElement element)
+        {
+            if (!seen.Add(element) || element.Id != Guid.Empty && !ids.Add(element.Id) || element.Children.IsDefault)
+            {
+                throw new DesignRejection("The initial template contains a repeated element or identity.");
+            }
+            string? name = element.Name;
+            if (name is not null)
+            {
+                if (!DesignValues.IsIdentifier(name)) { throw new DesignRejection($"Invalid template name '{name}'."); }
+                if (duplicate || !used.Add(name))
+                {
+                    string stem = name + "_Copy";
+                    name = stem;
+                    for (int index = 2; !used.Add(name); index++) { name = stem + index; }
+                }
+            }
+            return element with
+            {
+                Id = Guid.NewGuid(),
+                Name = name,
+                Properties = Ordinal(element.Properties),
+                EventHandlers = Ordinal(element.EventHandlers),
+                Metadata = Ordinal(element.Metadata),
+                Children = [.. element.Children.Select(child => child with
+                    { Element = Copy(child.Element), Properties = Ordinal(child.Properties) })]
+            };
+        }
+    }
+
+    internal static DesignDocument Normalize(DesignDocument document) => document with
+    {
+        Resources = Ordinal(document.Resources),
+        Window = document.Window with
+        {
+            Properties = Ordinal(document.Window.Properties),
+            Content = document.Window.Content is { } root ? Copy(root) : null
+        }
+    };
+
+    private static DesignElement Copy(DesignElement element) => element with
+    {
+        Properties = Ordinal(element.Properties),
+        EventHandlers = Ordinal(element.EventHandlers),
+        Metadata = Ordinal(element.Metadata),
+        Children = [.. element.Children.Select(child => child with { Element = Copy(child.Element), Properties = Ordinal(child.Properties) })]
+    };
+
+    private static ImmutableDictionary<string, T> Ordinal<T>(ImmutableDictionary<string, T> values) =>
+        values.WithComparers(StringComparer.Ordinal);
+
+    private static IEnumerable<DesignElement> Descendants(DesignElement element)
+    {
+        foreach (var child in element.Children)
+        {
+            yield return child.Element;
+            foreach (var descendant in Descendants(child.Element)) { yield return descendant; }
+        }
+    }
+
+    private void SetWindow(DesignWindow window) => Document = Document with { Window = window };
+
+    private static ImmutableDictionary<string, DesignValue> Set(
+        ImmutableDictionary<string, DesignValue> items, string key, DesignValue? value) =>
+        value is null ? items.Remove(key) : items.SetItem(key, value);
+
+    internal static bool SameDocument(DesignDocument first, DesignDocument second) =>
+        first.Id == second.Id && first.Window.Id == second.Window.Id && first.Window.Name == second.Window.Name &&
+        first.Window.ClientSize == second.Window.ClientSize &&
+        SameMap(first.Window.Properties, second.Window.Properties, DesignValues.Equal) &&
+        SameMap(first.Resources, second.Resources, DesignValues.Equal) &&
+        SameElement(first.Window.Content, second.Window.Content);
+
+    private static bool SameElement(DesignElement? first, DesignElement? second)
+    {
+        if (ReferenceEquals(first, second)) { return true; }
+        if (first is null || second is null || first.Id != second.Id || first.Name != second.Name ||
+            first.TypeId != second.TypeId || first.Children.Length != second.Children.Length ||
+            !SameMap(first.Properties, second.Properties, DesignValues.Equal) ||
+            !SameMap(first.EventHandlers, second.EventHandlers, (a, b) => a == b) ||
+            !SameMap(first.Metadata, second.Metadata, (a, b) => a == b)) { return false; }
+        for (int i = 0; i < first.Children.Length; i++)
+        {
+            var a = first.Children[i];
+            var b = second.Children[i];
+            if (a.SlotId != b.SlotId || !SameMap(a.Properties, b.Properties, DesignValues.Equal) ||
+                !SameElement(a.Element, b.Element)) { return false; }
+        }
+        return true;
+    }
+
+    private static bool SameMap<T>(ImmutableDictionary<string, T> first, ImmutableDictionary<string, T> second,
+        Func<T, T, bool> equals) =>
+        ReferenceEquals(first, second) || first.Count == second.Count &&
+            first.All(entry => second.TryGetValue(entry.Key, out var value) && equals(entry.Value, value));
+
+    private readonly record struct DesignSlotPosition(DesignElement Element, Guid ParentId, DesignChild? Edge, int Index);
+}
+
+internal static class DesignPropertyMap
+{
+    internal static ImmutableDictionary<string, DesignValue> TryAddValue(
+        this ImmutableDictionary<string, DesignValue> values, string id, DesignValue value) =>
+        values.ContainsKey(id) ? values : values.Add(id, value);
+}

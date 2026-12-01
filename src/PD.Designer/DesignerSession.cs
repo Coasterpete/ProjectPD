@@ -1,0 +1,258 @@
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using PD.Controls;
+using PD.Core;
+using PD.Platform;
+using PD.Themes;
+
+namespace PD.Designer;
+
+public sealed record DesignerPreviewServices(ControlTextServices TextServices, ControlTheme? Theme = null);
+
+public sealed class DesignerSession : IDisposable
+{
+    private readonly Thread _owner = Thread.CurrentThread;
+    private readonly EditHistory _history;
+    private readonly ConditionalWeakTable<PD.Layout.LayoutElement, object> _created = new();
+    private DesignState _state;
+    private DesignRealization _realization;
+    private EventHandler? _changed;
+    private Exception? _cleanupError;
+    private long _revision;
+    private long _inspectionVersion;
+    private bool _busy;
+    private bool _disposed;
+
+    public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+        DesignerPreviewServices previewServices, int historyCapacity = 100)
+    {
+        Dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        VerifyAccess();
+        Registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        Services = previewServices ?? throw new ArgumentNullException(nameof(previewServices));
+        ArgumentNullException.ThrowIfNull(Services.TextServices);
+        ArgumentNullException.ThrowIfNull(document);
+        _history = new(historyCapacity);
+        try
+        {
+            _state = new(DesignDraft.Normalize(document), []);
+            _realization = Build(_state.Document);
+        }
+        catch (Exception error)
+        {
+            throw new ArgumentException("The initial design could not be realized.", nameof(document), error);
+        }
+    }
+
+    public DesignDocument Document { get { VerifyLive(); return _state.Document; } }
+    public long DocumentRevision { get { VerifyLive(); return _revision; } }
+    public ImmutableArray<Guid> SelectedIds { get { VerifyLive(); return _state.Selection; } }
+    public bool CanUndo { get { VerifyLive(); return _history.CanUndo; } }
+    public bool CanRedo { get { VerifyLive(); return _history.CanRedo; } }
+    public event EventHandler? Changed
+    {
+        add { VerifyLive(); _changed += value; }
+        remove { VerifyAccess(); _changed -= value; }
+    }
+
+    internal IPlatformDispatcher Dispatcher { get; }
+    internal DesignControlRegistry Registry { get; }
+    internal DesignerPreviewServices Services { get; }
+    internal DesignRealization Realization { get { VerifyLive(); return _realization; } }
+    internal long InspectionVersion { get { VerifyLive(); return _inspectionVersion; } }
+    internal bool IsDisposed => _disposed;
+
+    public bool TrySelect(ImmutableArray<Guid> ids)
+    {
+        VerifyEditable();
+        if (ids.IsDefault || ids.Distinct().Count() != ids.Length ||
+            ids.Any(id => !_realization.Model.Contains(id, _state.Document.Window.Id)) ||
+            ids.Length > 1 && ids.Contains(_state.Document.Window.Id)) { return false; }
+        if (_state.Selection.AsSpan().SequenceEqual(ids.AsSpan())) { return true; }
+        _state = _state with { Selection = ids };
+        _inspectionVersion++;
+        _busy = true;
+        try { Publish(); }
+        finally { _busy = false; }
+        return true;
+    }
+
+    public IPropertyInspectionSource Inspect(Guid id)
+    {
+        VerifyLive();
+        if (!_realization.Model.Contains(id, Document.Window.Id))
+        {
+            throw new ArgumentException("The element is outside this document.", nameof(id));
+        }
+        return new DesignInspection(this, id, _inspectionVersion);
+    }
+
+    public bool TryApply(DesignEdit edit, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        VerifyEditable();
+        _busy = true;
+        try
+        {
+            var draft = new DesignDraft(_state, Registry);
+            long before = _revision;
+            bool changed;
+            try
+            {
+                draft.Apply(edit);
+                if (DesignDraft.SameDocument(_state.Document, draft.Document))
+                {
+                    error = null;
+                    return true;
+                }
+                using var transaction = new EditTransaction<DesignState>(
+                    Description(edit), _state, Install, _history);
+                try { transaction.Update(new(draft.Document, draft.Selection)); }
+                catch (Exception observerFailure) when (ReferenceEquals(_state.Document, draft.Document))
+                {
+                    RememberPublicationError(observerFailure);
+                }
+                changed = transaction.Commit();
+            }
+            catch (Exception failure) when (_revision == before)
+            {
+                error = failure.Message;
+                return false;
+            }
+            error = null;
+            if (changed) { Publish(); }
+            return true;
+        }
+        finally { _busy = false; }
+    }
+
+    public bool TryUndo(out string? error) => Replay(undo: true, out error);
+    public bool TryRedo(out string? error) => Replay(undo: false, out error);
+
+    private bool Replay(bool undo, out string? error)
+    {
+        VerifyEditable();
+        _busy = true;
+        try
+        {
+            bool changed;
+            long before = _revision;
+            try { changed = undo ? _history.Undo() : _history.Redo(); }
+            catch (Exception observerFailure) when (_revision != before)
+            {
+                RememberPublicationError(observerFailure);
+                changed = true;
+            }
+            catch (DesignRejection failure)
+            {
+                error = failure.Message;
+                return false;
+            }
+            error = null;
+            if (changed) { Publish(); }
+            return changed;
+        }
+        finally { _busy = false; }
+    }
+
+    private void Install(DesignState state)
+    {
+        long nextRevision = checked(_revision + 1);
+        DesignRealization next = Build(state.Document);
+        var selection = state.Selection.Where(id => next.Model.Contains(id, state.Document.Window.Id)).ToImmutableArray();
+        var previous = _realization;
+        _realization = next;
+        _state = state with { Selection = selection };
+        _revision = nextRevision;
+        _inspectionVersion++;
+        try { previous.Dispose(); }
+        catch (Exception error) { _cleanupError = error; }
+    }
+
+    internal DesignRealization BuildPreview()
+    {
+        VerifyLive();
+        return Build(_state.Document);
+    }
+
+    private DesignRealization Build(DesignDocument document)
+    {
+        try { return DesignRealization.Build(document, Registry, Dispatcher, Services, _created); }
+        catch (DesignRejection) { throw; }
+        catch (Exception error)
+        {
+            throw new DesignRejection($"The design could not be realized. {error.GetBaseException().Message}");
+        }
+    }
+
+    private void RememberPublicationError(Exception error) =>
+        _cleanupError = _cleanupError is { } previous ? new AggregateException(previous, error) : error;
+
+    private void Publish()
+    {
+        List<Exception>? errors = null;
+        if (_cleanupError is { } failure)
+        {
+            errors = [failure];
+            _cleanupError = null;
+        }
+
+        if (_changed is { } handlers)
+        {
+            foreach (var handler in Delegate.EnumerateInvocationList(handlers))
+            {
+                try { handler(this, EventArgs.Empty); }
+                catch (Exception error) { (errors ??= []).Add(error); }
+            }
+        }
+        if (errors is [var only]) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(only); }
+        if (errors is not null) { throw new AggregateException(errors); }
+    }
+
+    public void Dispose()
+    {
+        VerifyAccess();
+        if (_disposed) { return; }
+        if (_busy) { throw new InvalidOperationException("The designer is publishing an edit."); }
+        _disposed = true;
+        _changed = null;
+        _history.Clear();
+        _realization.Dispose();
+    }
+
+    internal void VerifyLive()
+    {
+        VerifyAccess();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    private void VerifyAccess()
+    {
+        if (Thread.CurrentThread != _owner || !Dispatcher.CheckAccess())
+        {
+            throw new InvalidOperationException("The design session belongs to another dispatcher thread.");
+        }
+    }
+
+    private void VerifyEditable()
+    {
+        VerifyLive();
+        if (_busy) { throw new InvalidOperationException("The design session is applying or publishing an edit."); }
+    }
+
+    private static string Description(DesignEdit edit) => edit switch
+    {
+        DesignEdit.Place => "Place control",
+        DesignEdit.Delete => "Delete controls",
+        DesignEdit.Duplicate => "Duplicate controls",
+        DesignEdit.Rename => "Rename element",
+        DesignEdit.MoveTo => "Move element",
+        DesignEdit.SetProperty property => $"Edit {property.PropertyId}",
+        DesignEdit.SetSlotProperty property => $"Edit {property.PropertyId}",
+        DesignEdit.SetWindowSize => "Resize window",
+        DesignEdit.SetResource => "Edit resource",
+        DesignEdit.SetEventHandler => "Edit handler declaration",
+        DesignEdit.Batch batch => batch.Description,
+        _ => "Edit design"
+    };
+}

@@ -1,0 +1,141 @@
+using System.Collections.Immutable;
+using PD.Controls;
+using PD.Core;
+using PD.Platform;
+using PD.Rendering;
+using PD.Rendering.Images;
+using PD.Rendering.Text;
+using PD.Rendering.Vector;
+
+namespace PD.Designer;
+
+internal sealed class DesignInspection(DesignerSession session, Guid id, long version) : IPropertyInspectionSource
+{
+    private const string Slot = "slot/";
+    private const string Resource = "resource/";
+    private const string Name = "designer/name";
+    private const string Client = "designer/client-size";
+
+    public event EventHandler? Changed
+    {
+        add => session.Changed += value;
+        remove => session.Changed -= value;
+    }
+
+    public IReadOnlyList<PropertyRow> GetProperties()
+    {
+        var document = session.Document;
+        if (id == document.Window.Id)
+        {
+            var window = document.Window;
+            return
+            [
+                LocalRow(Name, "Window name", typeof(string), window.Name, true, null),
+                LocalRow(Client, "Client size", typeof(WindowSize), window.ClientSize, true, null),
+                .. ReadSettings(window.Properties, DesignValues.WindowProperties, "", document.Resources)
+            ];
+        }
+        if (!session.Realization.Model.Nodes.TryGetValue(id, out var node)) { return []; }
+
+        var visual = session.Realization.Visuals[id];
+        var descriptor = session.Registry.Get(node.Element.TypeId);
+        var rows = new List<PropertyRow> { LocalRow(Name, "Name", typeof(string), node.Element.Name, node.Element.Name is not null, null) };
+        if (node.Edge is { } edge)
+        {
+            rows.AddRange(ReadSettings(edge.Properties, node.Slot.Properties, Slot, document.Resources));
+        }
+        foreach (var property in descriptor.Properties.Concat(BuiltInDesignControls.Attached))
+        {
+            if (DesignModel.FindProperty(descriptor, node.Slot, property.Id) != property) { continue; }
+            PropertyValueInspection inspection = visual.InspectValue(property.Property);
+            bool local = node.Element.Properties.TryGetValue(property.Id, out var authored);
+            inspection = inspection with
+            {
+                Local = local ? new(true, DesignValues.Resolve(authored!, property.Property.ValueType, document.Resources)) : default
+            };
+            rows.Add(new(new(property.Id, property.DisplayName, property.Property.ValueType, false, property.Property), inspection));
+
+            if (CanReference(property.Property.ValueType, document.Resources))
+            {
+                string? key = (authored as DesignResourceReference)?.Key;
+                rows.Add(LocalRow(Resource + property.Id, property.DisplayName + " key", typeof(string), key, key is not null, null));
+            }
+        }
+        return rows;
+    }
+
+    public bool TrySetLocalValue(string rowId, object? value, out string? validationError) =>
+        TryWrite(rowId, value, clear: false, out validationError);
+
+    public bool TryClearLocalValue(string rowId, out string? validationError) =>
+        TryWrite(rowId, null, clear: true, out validationError);
+
+    private bool TryWrite(string rowId, object? value, bool clear, out string? error)
+    {
+        error = null;
+        if (session.InspectionVersion != version)
+        {
+            error = "The inspector is no longer current.";
+            return false;
+        }
+        if (GetProperties().FirstOrDefault(row => row.Descriptor.Id == rowId) is not { } row ||
+            !clear && !DesignValues.Accepts(row.Descriptor.ValueType, value))
+        {
+            error = "The property or value is unavailable.";
+            return false;
+        }
+
+        DesignEdit edit;
+        if (rowId == Name)
+        {
+            edit = new DesignEdit.Rename(id, string.IsNullOrWhiteSpace((string?)value) ? null : (string?)value);
+        }
+        else if (rowId == Client)
+        {
+            if (value is not WindowSize size)
+            {
+                error = "A window needs a positive client size.";
+                return false;
+            }
+            edit = new DesignEdit.SetWindowSize(size);
+        }
+        else if (rowId.StartsWith(Resource, StringComparison.Ordinal))
+        {
+            var authored = value is string key && !string.IsNullOrWhiteSpace(key) ? new DesignResourceReference(key) : null;
+            edit = new DesignEdit.SetProperty(id, rowId[Resource.Length..], authored);
+        }
+        else
+        {
+            DesignValue? authored = clear ? null : DesignValues.Box(row.Descriptor.ValueType, value);
+            edit = rowId.StartsWith(Slot, StringComparison.Ordinal)
+                ? new DesignEdit.SetSlotProperty(id, rowId[Slot.Length..], authored)
+                : new DesignEdit.SetProperty(id, rowId, authored);
+        }
+        return session.TryApply(edit, out error);
+    }
+
+    private static bool CanReference(Type type, ImmutableDictionary<string, DesignValue> resources)
+    {
+        Type raw = Nullable.GetUnderlyingType(type) ?? type;
+        return raw == typeof(RasterImage) || raw == typeof(VectorAsset) || raw == typeof(DrawingBrush) ||
+            raw == typeof(TextFormat) ||
+            resources.Values.Any(value => value.LiteralType is { } stored &&
+                raw.IsAssignableFrom(Nullable.GetUnderlyingType(stored) ?? stored));
+    }
+
+    private static IEnumerable<PropertyRow> ReadSettings(ImmutableDictionary<string, DesignValue> values,
+        ImmutableArray<DesignSlotPropertyDescriptor> descriptors, string prefix, ImmutableDictionary<string, DesignValue> resources)
+    {
+        foreach (var descriptor in descriptors)
+        {
+            bool local = values.TryGetValue(descriptor.Id, out var value);
+            object? effective = local ? DesignValues.Resolve(value!, descriptor.ValueType, resources) : descriptor.DefaultValue;
+            yield return LocalRow(prefix + descriptor.Id, descriptor.DisplayName, descriptor.ValueType,
+                effective, local, descriptor.DefaultValue);
+        }
+    }
+
+    private static PropertyRow LocalRow(string id, string name, Type type, object? value, bool local, object? defaultValue) =>
+        new(new(id, name, type, false), new(value, local ? PropertyValueSource.Local : PropertyValueSource.Default,
+            local ? new(true, value) : default, default, default, default, defaultValue));
+}

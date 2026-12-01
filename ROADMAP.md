@@ -115,30 +115,29 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Add portable custom chrome and owned dialogs with the Windows backend. Demonstrate the approved controls in the standalone workspace sample.
 - Verify the Windows x64 and x86 matrix and record desktop observations and performance. [Architecture and verification](docs/M4WorkspaceArchitecture.md)
 
-## Permanent visual designer and code-generation objectives
+## M5 Phase A visual authoring
 
-- Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.
-- Provide zoom and panning, alignment guides and snapping, and Undo and Redo.
-- Support editable vector shapes, clipping paths, icons, and custom controls. Provide Bézier, B-spline, and NURBS control-point editing, including knot and weight editing where appropriate.
-- Build reusable GraphEditor and TimelineEditor controls on scalar functions, region boundaries, parametric geometry, and sided continuity diagnostics.
-- Support SVG import and export, including bounded conversions for geometry outside the SVG path model. Retain authoritative definitions in native interface documents.
-- Add raster-to-vector tracing in a later milestone, with editing and SVG-compatible path export.
-- Store designs and authoritative geometry in portable, editable, versioned interface documents.
-- Generate readable, compilable C# deterministically for interfaces and mathematical geometry.
-- Keep generated source files separate from handwritten application logic and preserve handwritten code during regeneration.
-- Use the same public geometry, control, layout, styling, and event APIs for generated and handwritten interfaces.
-- Let generated applications run independently of the designer.
-- Reserve `PD.CodeGeneration` as a proposed future component.
+- Author a window in memory using the standalone ProjectPD designer and public framework controls.
+- Place controls through pointer capture and layout-aware drop targets. Edit the hierarchy and typed properties, undo changes, and interact with a fresh preview.
+- Verify the Windows x64 and x86 matrix, desktop workflow, and designer performance. [Designer architecture](docs/M5DesignerArchitecture.md)
 
-## Provisional future milestones
+## M5 Phase B document persistence and deterministic C# generation
 
-| Milestone area | Scope |
-| --- | --- |
-| Advanced interaction | Qualify additional pointer devices, full IME composition, focus scopes, modal interaction, and operating-system drag-and-drop. |
-| Advanced controls and workspaces | Develop property editors, docking, custom window chrome, and application workspaces after owner review. |
-| Native accessibility | Qualify Windows UI Automation discovery, provider patterns, screen-reader interaction, and text ranges. |
-| Cross-platform integration | Qualify Linux and macOS backends and extend portable input, clipboard, display, DPI, cursor, and other system integration. |
-| Visual design, serialization, and C# generation | Build the native drag-and-drop designer around versioned design documents, editable geometry, and deterministic generation of readable C#. |
-| Application validation | Exercise the framework against applications such as QUANTUM DYNAMIX and SOUNDWAVE#. |
+- Store versioned interface documents and authoritative mathematical geometry.
+- Generate readable C# through the public runtime APIs. Keep designer-owned initialization separate from handwritten code-behind.
 
-Future milestone ordering is provisional. The owner approves the scope, order, and start of each future milestone.
+## M5 Phase C advanced vector, template, and theme authoring
+
+- Author editable shapes, clipping paths, icons, control templates, styles, and themes.
+- Extend mathematical path editing to applicable Bézier, B-spline, and NURBS definitions, including knots and weights. Retain authoritative geometry for SVG conversion. Evaluate editable raster-to-vector tracing.
+
+## M6 additional platform integration
+
+- Implement and qualify additional native backends after owner review, including portable windowing, input, clipboard, display, DPI, cursor, and system integration.
+
+## M7 application integration and refinement
+
+- Validate ProjectPD in applications such as QUANTUM DYNAMIX and SOUNDWAVE# after approval.
+- Qualify native accessibility, international input and IME, and additional pointer devices. Continue measured performance work.
+
+Each future phase or milestone begins after owner approval.

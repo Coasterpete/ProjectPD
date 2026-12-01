@@ -4,13 +4,14 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## Solution structure
 
-`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and four standalone samples. All seventeen projects target `net10.0` with nullable reference types and implicit usings enabled.
+`ProjectPD.slnx` contains twelve class libraries, one MSTest project, four standalone samples, and the designer application. All eighteen projects target `net10.0` with nullable reference types and implicit usings enabled.
 
 | Project | Planned area |
 | --- | --- |
 | `PD.Core` | Typed properties, retained visual trees, snapshots, geometric hits, and routed events |
 | `PD.Controls` | Desktop controls, drawing templates, selection, and committed Unicode text editing |
-| `PD.Designer` | Visual interface designer |
+| `PD.Designer` | Portable designer document, control registration, authoring sessions, and design surface |
+| `PD.Designer.App` | Standalone Windows authoring workspace |
 | `PD.Geometry` | Portable double-precision geometry and immutable mathematical paths |
 | `PD.Input` | Portable pointer targeting, keyboard focus, capture, and drag lifecycle |
 | `PD.Layout` | Logical measure and arrange, overlay, stack, canvas, grid, and border |
@@ -78,9 +79,13 @@ M3 adds a dispatcher-owned visual tree, typed authored properties, and double-pr
 
 ## Visual designer and code generation
 
-The planned native cross-platform designer will support drag-and-drop control placement, property editing, live previews, zoom and panning, alignment guides and snapping, and Undo and Redo. Vector tools will support editing shapes, clipping paths, custom icons and controls, Bézier and spline control points, and applicable knots and weights. Automatic raster-to-vector tracing is a future designer objective. Designs will be stored in portable, editable, versioned interface documents. Code generation will produce readable, compilable C# deterministically from those documents.
+M5 Phase A adds a Windows visual designer built with ProjectPD. Start with an empty artboard, drag a container from the toolbox, then add controls and edit their properties. Canvas supports direct positioning and resizing. Stack, grid, overlay, dock, and content slots use their normal layout rules. The hierarchy supports selection, rename, reorder, and reparenting. Undo and Redo operate on the authored document. Preview starts a fresh interactive realization.
 
-Generated source will live in separate files so regeneration preserves handwritten application logic. Generated and handwritten interfaces will use the same public geometry, control, layout, styling, and event APIs. Generated applications will run independently of the designer. `PD.CodeGeneration` is reserved as a proposed future component. [Designer and code generation](docs/VectorGeometryRequirements.md#designer-and-code-generation)
+```powershell
+dotnet run --project src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64
+```
+
+Use the property inspector to clear a local assignment or edit layout tracks and collection items. The artboard supports wheel zoom, middle-button pan, Fit, grid snapping, and alignment guides. Hold Shift to bypass snapping during a gesture. Phase A designs live in memory. Phase B will store designs and generate readable C# in a separate `MainWindow.g.cs` alongside handwritten `MainWindow.cs`. Generated applications will use the public ProjectPD APIs. [Designer architecture and usage](docs/M5DesignerArchitecture.md)
 
 ## Build and test
 
@@ -120,6 +125,7 @@ $windowingSample = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
 $renderingSample = 'samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj'
 $controlSample = 'samples/PD.Samples.Controls/PD.Samples.Controls.csproj'
 $workspaceSample = 'samples/PD.Samples.Workspace/PD.Samples.Workspace.csproj'
+$designerApp = 'src/PD.Designer.App/PD.Designer.App.csproj'
 $testProject = 'tests/PD.Tests/PD.Tests.csproj'
 foreach ($configuration in 'Debug', 'Release') {
     foreach ($architecture in 'x64', 'x86') {
@@ -127,6 +133,7 @@ foreach ($configuration in 'Debug', 'Release') {
         dotnet build $renderingSample -c $configuration -a $architecture
         dotnet build $controlSample -c $configuration -a $architecture
         dotnet build $workspaceSample -c $configuration -a $architecture
+        dotnet build $designerApp -c $configuration -a $architecture
         dotnet build $testProject -c $configuration -a $architecture
         dotnet test $testProject -c $configuration -a $architecture --no-build --blame-hang-timeout 30s --blame-hang-dump-type none
     }
@@ -144,3 +151,5 @@ Phase A adds gradient interpolation, portable frame replacement, replay recovery
 Phase D verifies all 289 existing cases and the eight diagnostic frame hashes in the Windows x64 and x86 matrix. Additional cases exercise cache keys, memory limits, replay recovery, invalidation, resizing, and teardown. [M2 Phase D verification](docs/PhaseDRendering.md#verification)
 
 M4 Phase C passed 403 tests in each Windows Debug and Release x64/x86 configuration, including all 383 Phase B identities and eight original diagnostic hashes. [Workspace verification and performance](docs/M4WorkspaceArchitecture.md#verification-and-performance)
+
+M5 Phase A passed 427 tests in each Windows configuration, including the 403 Phase C cases and eight original frame hashes. Release x64 and x86 desktop runs exercised the designer from toolbox placement through interactive Preview at 96 DPI. [Designer verification, screenshots, and measurements](artifacts/m5-designer/CompletionReport.md)

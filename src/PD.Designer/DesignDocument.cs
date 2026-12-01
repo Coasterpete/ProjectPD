@@ -1,0 +1,61 @@
+using System.Collections.Immutable;
+using PD.Platform;
+
+namespace PD.Designer;
+
+public abstract record DesignValue
+{
+    private protected DesignValue() { }
+    internal virtual Type? LiteralType => null;
+    internal virtual object? LiteralValue => null;
+}
+
+public sealed record DesignLiteral<T>(T Value) : DesignValue
+{
+    internal override Type LiteralType => typeof(T);
+    internal override object? LiteralValue => Value;
+}
+
+public sealed record DesignResourceReference(string Key) : DesignValue;
+
+public sealed record DesignDocument(
+    Guid Id, DesignWindow Window, ImmutableDictionary<string, DesignValue> Resources);
+
+public sealed record DesignWindow(
+    Guid Id, string Name, WindowSize ClientSize, DesignElement? Content,
+    ImmutableDictionary<string, DesignValue> Properties);
+
+public sealed record DesignElement(
+    Guid Id, string TypeId, string? Name,
+    ImmutableArray<DesignChild> Children,
+    ImmutableDictionary<string, DesignValue> Properties,
+    ImmutableDictionary<string, string> EventHandlers,
+    ImmutableDictionary<string, string> Metadata);
+
+public sealed record DesignChild(
+    string SlotId, DesignElement Element, ImmutableDictionary<string, DesignValue> Properties);
+
+public readonly record struct DesignChildSite(Guid ParentId, string SlotId, int Index);
+
+public abstract record DesignEdit
+{
+    private protected DesignEdit() { }
+
+    public sealed record Place(
+        string TypeId, DesignChildSite Site, ImmutableDictionary<string, DesignValue> InitialProperties,
+        bool ReplaceOccupied = false) : DesignEdit;
+
+    public sealed record Delete(ImmutableArray<Guid> Ids) : DesignEdit;
+    public sealed record Duplicate(ImmutableArray<Guid> Ids) : DesignEdit;
+    public sealed record Rename(Guid Id, string? Name) : DesignEdit;
+
+    public sealed record MoveTo(
+        Guid Id, DesignChildSite Site, bool ReplaceOccupied = false) : DesignEdit;
+
+    public sealed record SetProperty(Guid Id, string PropertyId, DesignValue? Value) : DesignEdit;
+    public sealed record SetSlotProperty(Guid Id, string PropertyId, DesignValue? Value) : DesignEdit;
+    public sealed record SetWindowSize(WindowSize ClientSize) : DesignEdit;
+    public sealed record SetResource(string Key, DesignValue? Value) : DesignEdit;
+    public sealed record SetEventHandler(Guid Id, string EventId, string? HandlerName) : DesignEdit;
+    public sealed record Batch(string Description, ImmutableArray<DesignEdit> Edits) : DesignEdit;
+}

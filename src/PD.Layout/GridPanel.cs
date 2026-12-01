@@ -31,6 +31,9 @@ public readonly record struct GridTrack
     public double? Max { get; }
 }
 
+public readonly record struct GridTrackLayout(
+    Rect2D ContentBounds, ImmutableArray<double> RowHeights, ImmutableArray<double> ColumnWidths);
+
 public sealed class GridPanel : LayoutElement
 {
     private const int MaximumSizingRounds = 8;
@@ -45,8 +48,39 @@ public sealed class GridPanel : LayoutElement
         InvalidateArrange();
     }
 
+    private bool _captureTrackLayout;
+
+    public bool CaptureTrackLayout
+    {
+        get { VerifyAccess(); return _captureTrackLayout; }
+        set
+        {
+            VerifyAccess();
+            VerifyMutationAllowed();
+            if (_captureTrackLayout == value) { return; }
+            _captureTrackLayout = value;
+            InvalidateArrange();
+        }
+    }
+
+    public bool TryGetTrackLayout(VisualSnapshot snapshot, out GridTrackLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        VerifyAccess();
+        if (_captureTrackLayout && Tree is { } tree && snapshot.IsCurrentInputPath(this, tree) &&
+            snapshot.Find(this)?.InteractionState is TrackFrame { Layout: { } captured } frame &&
+            frame.Rows == Rows && frame.Columns == Columns)
+        {
+            layout = captured;
+            return true;
+        }
+
+        layout = default;
+        return false;
+    }
+
     internal sealed record TrackFrame(ImmutableArray<GridTrack> Rows, ImmutableArray<GridTrack> Columns,
-        double[] Heights, double[] Widths);
+        double[] Heights, double[] Widths, GridTrackLayout? Layout);
 
     internal override object? CaptureInteractionState() => _trackFrame;
 
@@ -152,9 +186,12 @@ public sealed class GridPanel : LayoutElement
 
         double[] widths = ResolveTracks(columns, widthDemand, contentBounds.Width);
         double[] heights = ResolveTracks(rows, heightDemand, contentBounds.Height);
-        if (TrackRecordingEnabled)
+        if (TrackRecordingEnabled || _captureTrackLayout || _trackFrame is not null)
         {
-            _trackFrame = new(Rows, Columns, heights, widths);
+            _trackFrame = TrackRecordingEnabled || _captureTrackLayout
+                ? new(Rows, Columns, heights, widths, _captureTrackLayout
+                    ? new GridTrackLayout(contentBounds, [.. heights], [.. widths]) : null)
+                : null;
             RefreshArrangedRecording();
         }
         double[] offsetsX = Offsets(widths, contentBounds.X);

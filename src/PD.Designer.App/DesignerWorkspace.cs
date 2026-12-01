@@ -1,0 +1,704 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using PD.Controls;
+using PD.Core;
+using PD.Geometry;
+using PD.Input;
+using PD.Layout;
+using PD.Platform;
+using PD.Rendering;
+using PD.Themes;
+
+namespace PD.Designer.App;
+
+internal sealed class DesignerWorkspace : IDisposable
+{
+    private readonly IPlatformDispatcher _dispatcher;
+    private readonly DesignerAppearance _appearance;
+    private readonly DesignControlRegistry _registry = DesignControlRegistry.CreateBuiltIn();
+    private readonly StackPanel _toolbox = new() { Spacing = 2, Padding = new(5, 0, 5, 5) };
+    private readonly ScrollViewer _toolScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly TextBox _search = new() { Height = 28, AccessibleName = "Search toolbox", Margin = new(4) };
+    private readonly TextBox _rename = new() { Height = 26, AccessibleName = "Rename selected element", Visibility = Visibility.Collapsed };
+    private readonly TreeView _hierarchy = new() { AccessibleName = "Document hierarchy", ItemHeight = 23 };
+    private readonly PropertyGrid _inspector = new() { AccessibleName = "Property inspector" };
+    private readonly TextBlock _status = Label("Ready");
+    private readonly Border _surfaceHost = new();
+    private readonly ContextMenu _hierarchyMenu = new();
+    private readonly Dictionary<string, Visual> _commands = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _tools = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBlock> _toolHeadings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, VectorControlIcon> _icons = new(StringComparer.Ordinal);
+    private readonly DesignerCommand _undo, _redo, _delete, _duplicate;
+    private readonly Button _modeButton;
+    private readonly ToggleButton _grid, _snap, _guides;
+    private DesignerSession _session = null!;
+    private DesignerSurface _surface = null!;
+    private bool _synchronizing, _queued, _filterQueued, _disposed;
+    private long _treeRevision = -1;
+    private int _previewActivations;
+    private Guid? _renameId, _moveId;
+    private DesignControlDescriptor? _tool;
+    private double _scale = 1;
+
+    internal DesignerWorkspace(IPlatformDispatcher dispatcher, DesignerAppearance appearance)
+    {
+        _dispatcher = dispatcher;
+        _appearance = appearance;
+        Root = new() { TextServices = appearance.Text, AccessibleName = "ProjectPD visual designer" };
+        Styling.SetTheme(Root, appearance.Theme);
+        var enumTypes = _registry.Search().SelectMany(item => item.Properties)
+            .Select(item => item.Property.ValueType).Where(type => type.IsEnum)
+            .Append(typeof(WindowChromeMode)).Append(typeof(DockSide)).Distinct();
+        _inspector.Editors = InspectorEditors.Create(appearance.Text.DefaultFormat, Report, dispatcher, enumTypes);
+        _inspector.PropertyEdited += (_, args) => Report("Updated " + args.NewValue.Descriptor.Name);
+
+        _undo = new(() => Replay(undo: true), () => Designing && _session.CanUndo);
+        _redo = new(() => Replay(undo: false), () => Designing && _session.CanRedo);
+        _delete = new(() => Apply(new DesignEdit.Delete(_session.SelectedIds)), CanEditSelection);
+        _duplicate = new(() => Apply(new DesignEdit.Duplicate(_session.SelectedIds)),
+            () => CanEditSelection() && !_session.SelectedIds.Contains(_session.Document.Window.Content?.Id ?? Guid.Empty));
+
+        var layout = new DockPanel();
+        Root.Content = layout;
+        Dock(layout, DockSide.Top, new MenuBar
+        {
+            Height = 30,
+            Items =
+            [
+                new() { Header = "File", AccessKey = Key.F, Items = [Menu("New design", NewDesign, new(Key.N, KeyModifiers.Control))] },
+                new() { Header = "Edit", AccessKey = Key.E, Items =
+                    [Menu("Undo", _undo, new(Key.Z, KeyModifiers.Control)), Menu("Redo", _redo, new(Key.Y, KeyModifiers.Control)),
+                     Menu("Delete", _delete), Menu("Duplicate", _duplicate)] },
+                new() { Header = "View", AccessKey = Key.V, Items =
+                    [Menu("Zoom in", () => Zoom(1.25)), Menu("Zoom out", () => Zoom(0.8)),
+                     Menu("Fit to view", Fit), Menu("Grid options", GridOptions)] },
+                new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] }
+            ]
+        });
+
+        _modeButton = ActionButton("Preview", new(SwitchMode));
+        _grid = Toggle("Grid", true, state => _surface.Options = _surface.Options with { ShowGrid = state });
+        _snap = Toggle("Snap", true, state => _surface.Options = _surface.Options with { SnapToGrid = state });
+        _guides = Toggle("Align", true, state => _surface.Options = _surface.Options with { SnapToAlignment = state });
+        var toolbar = new ToolBar
+        {
+            Height = 38,
+            Items =
+            [
+                AddCommand("new", ActionButton("New", new(NewDesign))),
+                AddCommand("undo", ActionButton("Undo", _undo)), AddCommand("redo", ActionButton("Redo", _redo)),
+                AddCommand("delete", ActionButton("Delete", _delete)), AddCommand("duplicate", ActionButton("Duplicate", _duplicate)),
+                new Separator { Orientation = Orientation.Vertical, Width = 8 },
+                AddCommand("zoom-out", ActionButton("-", new(() => Zoom(0.8)), 32)),
+                AddCommand("zoom-in", ActionButton("+", new(() => Zoom(1.25)), 32)),
+                AddCommand("fit", ActionButton("Fit", new(Fit))),
+                AddCommand("grid", _grid), AddCommand("snap", _snap), AddCommand("align", _guides),
+                new Separator { Orientation = Orientation.Vertical, Width = 8 },
+                AddCommand("mode", _modeButton)
+            ]
+        };
+        Dock(layout, DockSide.Top, toolbar);
+        Dock(layout, DockSide.Bottom, new StatusBar { Height = 27, Items = [_status] });
+
+        var palette = new DockPanel();
+        var searchRow = new DockPanel();
+        Dock(searchRow, DockSide.Left, Label("Search"));
+        searchRow.AddChild(_search);
+        Dock(palette, DockSide.Top, searchRow);
+        _toolScroll.Content = _toolbox;
+        palette.AddChild(_toolScroll);
+        _search.TextChanged += (_, _) => QueueToolboxFilter();
+
+        var documentTree = new DockPanel();
+        Dock(documentTree, DockSide.Bottom, _rename);
+        documentTree.AddChild(_hierarchy);
+        ContextMenu.SetMenu(_hierarchy, _hierarchyMenu);
+        _hierarchy.SelectionChanged += (_, args) =>
+        {
+            if (_synchronizing || !Designing || !Guid.TryParse(args.NewValue, out Guid id) ||
+                _hierarchy.SelectedId != args.NewValue) { return; }
+            _session.TrySelect([id]);
+            UpdateHierarchyMenu();
+        };
+        _hierarchy.AddHandler(InputEvents.KeyPressed, (_, args) =>
+        {
+            if (!Designing) { return; }
+            if (args.Input.LogicalKey == Key.F2) { BeginRename(); args.Handled = true; }
+            else if (args.Input.LogicalKey == Key.Delete && CanEditSelection())
+            {
+                _delete.Execute(null);
+                args.Handled = true;
+            }
+        }, RoutingPhase.Tunnel);
+        _rename.AddHandler(InputEvents.KeyPressed, (_, args) =>
+        {
+            if (args.Input.LogicalKey == Key.Escape) { FinishRename(); args.Handled = true; }
+            if (args.Input.LogicalKey == Key.Enter && _renameId is { } target)
+            {
+                string? next = string.IsNullOrWhiteSpace(_rename.Text) ? null : _rename.Text;
+                if (Apply(new DesignEdit.Rename(target, next))) { FinishRename(); }
+                args.Handled = true;
+            }
+        }, RoutingPhase.Tunnel);
+
+        var workspace = new WorkspaceHost();
+        workspace.SetWorkspace(
+            [Pane("toolbox", "Toolbox", palette), Pane("hierarchy", "Hierarchy", documentTree),
+             Pane("inspector", "Properties", _inspector), Pane("design", "Artboard", _surfaceHost, DockRole.Document)],
+            new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 154), Star(1, 600)),
+                new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
+                    Group("tools", "toolbox"), Group("objects", "hierarchy")),
+                new DockSplit("right", Split(Orientation.Horizontal, Star(1, 230), Fixed(330, 250)),
+                    Group("document", "design", DockRole.Document), Group("properties", "inspector"))), []));
+        layout.AddChild(workspace);
+
+        Root.CommandBindings =
+        [
+            new(new(Key.Z, KeyModifiers.Control), _undo),
+            new(new(Key.Y, KeyModifiers.Control), _redo),
+            new(new(Key.D, KeyModifiers.Control), _duplicate)
+        ];
+        BuildToolbox();
+        NewDesign();
+    }
+
+    internal ControlRoot Root { get; }
+    internal DesignerSession Session => _session;
+    internal DesignerSurface Surface => _surface;
+
+    internal void SetScale(double scale)
+    {
+        _scale = scale;
+        _surface.DisplayScale = scale;
+    }
+
+    private bool Designing => _surface is not null && _surface.Mode == DesignerMode.Design;
+
+    private void NewDesign()
+    {
+        var previous = _session;
+        if (_surface is not null)
+        {
+            _surface.TrySetMode(DesignerMode.Design, out _);
+            _surface.RemoveHandler(InputEvents.KeyPressed, SurfaceKey);
+        }
+        if (previous is not null) { previous.Changed -= SessionChanged; }
+        _renameId = null;
+        _rename.Visibility = Visibility.Collapsed;
+        _moveId = null;
+        var document = new DesignDocument(Guid.NewGuid(),
+            new(Guid.NewGuid(), "MainWindow", new(740, 550), null, ImmutableDictionary<string, DesignValue>.Empty),
+            _appearance.CreateResources());
+        _session = new(_dispatcher, _registry, document, new(_appearance.Text, _appearance.Theme));
+        _surface = new(_session) { DisplayScale = _scale };
+        _surface.Options = _surface.Options with
+        {
+            ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked
+        };
+        _surface.AddHandler(InputEvents.KeyPressed, SurfaceKey);
+        _surface.InteractionFinished += (_, _) =>
+        {
+            if (_surface.LastInteractionError is { } error) { Report(error); }
+            else { Report("Design interaction complete"); }
+        };
+        _session.Changed += SessionChanged;
+        _inspector.Source = null;
+        _surfaceHost.Child = _surface;
+        previous?.Dispose();
+        _treeRevision = -1;
+        _session.TrySelect([document.Window.Id]);
+        Refresh();
+        Report("New design. Drag a container or control to the artboard.");
+        _dispatcher.Post(() =>
+        {
+            if (!_disposed && _session.Document.Id == document.Id) { _surface.FitToView(); }
+        });
+    }
+
+    private void BuildToolbox()
+    {
+        foreach (var category in _registry.Search().GroupBy(item => item.Category))
+        {
+            var heading = Label(category.Key);
+            heading.TextFormat = _appearance.Heading;
+            heading.Height = 23;
+            _toolHeadings.Add(category.Key, heading);
+            _toolbox.AddChild(heading);
+            foreach (var descriptor in category)
+            {
+                var row = new DockPanel();
+                var icon = descriptor.Icon ?? Icon(descriptor.Category);
+                if (icon is VectorControlIcon vector)
+                {
+                    Dock(row, DockSide.Left, new VectorView
+                    {
+                        Source = vector.Source, Width = 14, Height = 14, Margin = new(1, 0, 5, 0),
+                        VerticalAlignment = LayoutAlignment.Center
+                    });
+                }
+                row.AddChild(new TextBlock { Text = descriptor.DisplayName, VerticalAlignment = LayoutAlignment.Center });
+                var button = new Button
+                {
+                    Height = 25, Content = row, AccessibleName = descriptor.DisplayName,
+                    Background = _tool?.TypeId == descriptor.TypeId ? DesignerAppearance.Chosen : DesignerAppearance.Paper
+                };
+                button.AddHandler(InputEvents.PointerPressed, (_, args) =>
+                {
+                    if (!Designing || args.ChangedButton != PointerButton.Primary) { return; }
+                    ChooseTool(descriptor);
+                    _surface.TryBeginToolboxDrag(descriptor.TypeId, args);
+                    args.Handled = true;
+                }, RoutingPhase.Tunnel);
+                button.AddHandler(ButtonBase.ActivatedEvent, (_, _) => ChooseTool(descriptor));
+                _tools.Add(descriptor.TypeId, button);
+                _toolbox.AddChild(button);
+            }
+        }
+    }
+
+    private void QueueToolboxFilter()
+    {
+        if (_filterQueued || _disposed) { return; }
+        _filterQueued = true;
+        _dispatcher.Post(() =>
+        {
+            _filterQueued = false;
+            if (_disposed) { return; }
+            var matches = _registry.Search(_search.Text);
+            var ids = matches.Select(item => item.TypeId).ToHashSet(StringComparer.Ordinal);
+            var categories = matches.Select(item => item.Category).ToHashSet(StringComparer.Ordinal);
+            foreach ((string id, var button) in _tools)
+            {
+                button.Visibility = ids.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            foreach ((string category, var heading) in _toolHeadings)
+            {
+                heading.Visibility = categories.Contains(category) ? Visibility.Visible : Visibility.Collapsed;
+            }
+        });
+    }
+
+    private void ChooseTool(DesignControlDescriptor descriptor)
+    {
+        if (!Designing) { return; }
+        if (_tool is { } current && _tools.TryGetValue(current.TypeId, out var previous)) { previous.Background = DesignerAppearance.Paper; }
+        _tool = descriptor;
+        if (_tools.TryGetValue(descriptor.TypeId, out var button)) { button.Background = DesignerAppearance.Chosen; }
+        Report("Toolbox selected " + descriptor.DisplayName);
+        UpdateHierarchyMenu();
+    }
+
+    private void SessionChanged(object? sender, EventArgs args)
+    {
+        if (_queued || _disposed) { return; }
+        _queued = true;
+        _dispatcher.Post(() =>
+        {
+            _queued = false;
+            if (!_disposed) { Refresh(); }
+        });
+    }
+
+    private void Refresh()
+    {
+        _synchronizing = true;
+        try
+        {
+            var document = _session.Document;
+            if (_treeRevision != _session.DocumentRevision)
+            {
+                _hierarchy.Items =
+                [
+                    new(document.Window.Id.ToString("N"), document.Window.Name,
+                        document.Window.Content is { } item ? [Tree(item)] : [], Icon("Layout"))
+                ];
+                _hierarchy.TrySetExpanded(document.Window.Id.ToString("N"), true);
+                _treeRevision = _session.DocumentRevision;
+            }
+            var selection = _session.SelectedIds;
+            _hierarchy.SelectedId = Designing && !selection.IsEmpty ? selection[^1].ToString("N") : null;
+            _inspector.Source = Designing && !selection.IsEmpty ? _session.Inspect(selection[^1]) : null;
+            _hierarchy.IsEnabled = Designing;
+            _search.IsEnabled = Designing;
+            _toolbox.IsEnabled = Designing;
+            ((TextBlock)_modeButton.Content!).Text = Designing ? "Preview" : "Design";
+            _modeButton.AccessibleName = Designing ? "Preview" : "Design";
+            _undo.Refresh();
+            _redo.Refresh();
+            _delete.Refresh();
+            _duplicate.Refresh();
+            UpdateHierarchyMenu();
+        }
+        finally { _synchronizing = false; }
+    }
+
+    private TreeItem Tree(DesignElement element)
+    {
+        _registry.TryGet(element.TypeId, out var descriptor);
+        string text = element.Name is { } name ? $"{name} ({descriptor!.DisplayName})" : descriptor!.DisplayName;
+        if (element.Properties.TryGetValue("visibility", out var value))
+        {
+            if (value is DesignResourceReference reference)
+            {
+                value = _session.Document.Resources.GetValueOrDefault(reference.Key);
+            }
+            if (value is DesignLiteral<Visibility> { Value: not Visibility.Visible } visibility) { text += $" [{visibility.Value}]"; }
+        }
+        return new(element.Id.ToString("N"), text, [.. element.Children.Select(child => Tree(child.Element))],
+            descriptor.Icon ?? Icon(descriptor.Category));
+    }
+
+    private VectorControlIcon Icon(string kind)
+    {
+        if (!_icons.TryGetValue(kind, out var icon)) { _icons[kind] = icon = DesignerAppearance.RectangleIcon(kind); }
+        return icon;
+    }
+
+    private void UpdateHierarchyMenu()
+    {
+        var menu = ImmutableArray.CreateBuilder<MenuItem>();
+        if (Designing && _session.SelectedIds.LastOrDefault() is var target && target != Guid.Empty)
+        {
+            menu.Add(Menu("Rename", BeginRename));
+            if (target != _session.Document.Window.Id)
+            {
+                menu.Add(Menu("Reorder up", () => Reorder(-1)));
+                menu.Add(Menu("Reorder down", () => Reorder(1)));
+                menu.Add(Menu("Choose for move", () =>
+                {
+                    _moveId = target;
+                    Report("Select the destination in the hierarchy, then choose Move here.");
+                    UpdateHierarchyMenu();
+                }));
+                menu.Add(Menu("Duplicate", _duplicate));
+                menu.Add(Menu("Delete", _delete));
+            }
+            foreach (var slot in DestinationSlots(target))
+            {
+                if (_moveId is { } moving && moving != target)
+                {
+                    menu.Add(Menu(slot.Occupied ? $"Move here and replace {slot.Site.SlotId}" : $"Move here ({slot.Site.SlotId})",
+                        () =>
+                        {
+                            if (Apply(new DesignEdit.MoveTo(moving, slot.Site, slot.Occupied))) { _moveId = null; }
+                        }));
+                }
+                if (_tool is { } tool)
+                {
+                    menu.Add(Menu(slot.Occupied ? $"Replace {slot.Site.SlotId} with {tool.DisplayName}" : $"Place {tool.DisplayName} in {slot.Site.SlotId}",
+                        () => Apply(new DesignEdit.Place(tool.TypeId, slot.Site, ImmutableDictionary<string, DesignValue>.Empty, slot.Occupied))));
+                }
+            }
+        }
+        _hierarchyMenu.Items = menu.ToImmutable();
+    }
+
+    private IEnumerable<(DesignChildSite Site, bool Occupied)> DestinationSlots(Guid target)
+    {
+        var window = _session.Document.Window;
+        if (target == window.Id)
+        {
+            yield return (new(target, "content", 0), window.Content is not null);
+            yield break;
+        }
+        if (Find(target)?.Element is not { } element || !_registry.TryGet(element.TypeId, out var descriptor)) { yield break; }
+        foreach (var slot in descriptor!.Slots)
+        {
+            int children = element.Children.Count(child => child.SlotId == slot.Id && child.Element.Id != _moveId);
+            bool occupied = children == slot.Capacity;
+            if (!occupied || slot.Capacity == 1)
+            {
+                yield return (new(target, slot.Id, occupied ? 0 : children), occupied);
+            }
+        }
+    }
+
+    private void Reorder(int step)
+    {
+        if (Find(_session.SelectedIds.LastOrDefault()) is not { Parent: { } parent, Edge: { } edge } node) { return; }
+        int count = parent.Children.Count(child => child.SlotId == edge.SlotId);
+        int index = node.Index + step;
+        if (index >= 0 && index < count) { Apply(new DesignEdit.MoveTo(node.Element.Id, new(parent.Id, edge.SlotId, index))); }
+    }
+
+    private (DesignElement Element, DesignElement? Parent, DesignChild? Edge, int Index)? Find(Guid id)
+    {
+        return _session.Document.Window.Content is { } root ? Visit(root, null, null, 0) : null;
+
+        (DesignElement, DesignElement?, DesignChild?, int)? Visit(
+            DesignElement node, DesignElement? parent, DesignChild? edge, int index)
+        {
+            if (node.Id == id) { return (node, parent, edge, index); }
+            var counters = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var child in node.Children)
+            {
+                int next = counters.GetValueOrDefault(child.SlotId);
+                if (Visit(child.Element, node, child, next) is { } found) { return found; }
+                counters[child.SlotId] = next + 1;
+            }
+            return null;
+        }
+    }
+
+    private void BeginRename()
+    {
+        if (!Designing || _session.SelectedIds.IsEmpty) { return; }
+        _renameId = _session.SelectedIds[^1];
+        _rename.Text = _renameId == _session.Document.Window.Id ? _session.Document.Window.Name : Find(_renameId.Value)?.Element.Name ?? "";
+        _rename.Visibility = Visibility.Visible;
+        _rename.TryFocus();
+        _rename.SelectAll();
+    }
+
+    private void FinishRename()
+    {
+        _renameId = null;
+        _rename.Visibility = Visibility.Collapsed;
+        _hierarchy.TryFocus();
+    }
+
+    private void SurfaceKey(object? sender, KeyEventArgs args)
+    {
+        if (Designing && args.Input.LogicalKey == Key.Delete && CanEditSelection())
+        {
+            _delete.Execute(null);
+            args.Handled = true;
+        }
+    }
+
+    private void GridOptions()
+    {
+        var menu = new ContextMenu();
+        menu.Items = [Menu("Use 4 logical units", () => SetSpacing(4)), Menu("Use 8 logical units", () => SetSpacing(8)),
+            Menu("Use 16 logical units", () => SetSpacing(16)), Menu("Use 32 logical units", () => SetSpacing(32))];
+        menu.TryOpen(_grid);
+    }
+
+    private void SetSpacing(double size)
+    {
+        _surface.Options = _surface.Options with { GridSpacing = size };
+        Report(FormattableString.Invariant($"Grid spacing {size} logical units"));
+    }
+
+    private void SwitchMode()
+    {
+        DesignerMode next = Designing ? DesignerMode.Preview : DesignerMode.Design;
+        if (!_surface.TrySetMode(next, out var error)) { Report(error ?? "Preview failed."); return; }
+        if (next == DesignerMode.Preview) { _rename.Visibility = Visibility.Collapsed; }
+        Refresh();
+        Report(next == DesignerMode.Preview ? "Interactive preview" : "Design mode");
+    }
+
+    private void Replay(bool undo)
+    {
+        string? error;
+        bool changed = undo ? _session.TryUndo(out error) : _session.TryRedo(out error);
+        if (changed || error is not null) { Report(error ?? (undo ? "Undid the last edit" : "Redid the last edit")); }
+    }
+
+    private bool Apply(DesignEdit edit)
+    {
+        bool accepted = _session.TryApply(edit, out var error);
+        Report(error ?? "Updated design");
+        return accepted;
+    }
+
+    private bool CanEditSelection() => Designing && !_session.SelectedIds.IsEmpty &&
+        !_session.SelectedIds.Contains(_session.Document.Window.Id);
+
+    private void Zoom(double factor)
+    {
+        var view = _surface.View;
+        _surface.View = view with { Zoom = Math.Clamp(view.Zoom * factor, 0.125, 8) };
+        Report(FormattableString.Invariant($"Zoom {_surface.View.Zoom:P0}"));
+    }
+
+    private void Fit()
+    {
+        if (_surface.FitToView()) { Report(FormattableString.Invariant($"Fit to view · {_surface.View.Zoom:P0}")); }
+    }
+
+    private void Report(string text) => _status.Text = text;
+
+    internal void EnableDesktopProbe()
+    {
+        Root.AddHandler(ButtonBase.ActivatedEvent, (_, args) =>
+        {
+            if (_surface.Mode != DesignerMode.Preview) { return; }
+            for (Visual? owner = args.OriginalSource; owner is not null; owner = owner.Parent)
+            {
+                if (owner == _surface) { _previewActivations++; return; }
+            }
+        }, handledEventsToo: true);
+    }
+
+    internal object Probe(VisualSnapshot snapshot)
+    {
+        var points = new Dictionary<string, double[]>(StringComparer.Ordinal);
+        foreach (var point in _commands) { Track(point.Key, point.Value); }
+        foreach (var point in _tools) { Track(point.Key, point.Value); }
+        Track("search", _search);
+        Track("hierarchy", _hierarchy);
+        Track("inspector", _inspector);
+        Track("surface", _surface);
+        foreach (var row in _hierarchy.GetAccessibilityItems())
+        {
+            if (row.Bounds is { } bounds && snapshot.TryConvertPoint(_hierarchy, null,
+                new(bounds.X + bounds.Width * 0.65, bounds.Y + bounds.Height / 2), out var point))
+            {
+                points["tree:" + row.Id] = [point.X, point.Y];
+            }
+        }
+        foreach (var item in Descendants(Root).OfType<MenuItem>()) { Track("menu:" + item.Header, item); }
+        foreach (var entry in _session.Realization.Visuals)
+        {
+            var design = _session.Realization.Snapshot;
+            if (!design.TryGetPlacement(entry.Value, out var placement) || !placement.IsVisible) { continue; }
+            var bounds = placement.LocalBounds;
+            TrackAuthored("authored:" + entry.Key.ToString("N"), new(bounds.Width / 2, bounds.Height / 2));
+            TrackAuthored("corner:" + entry.Key.ToString("N"), new(bounds.Right, bounds.Bottom));
+
+            void TrackAuthored(string key, Point2D local)
+            {
+                if (design.TryConvertPoint(entry.Value, null, local, out var documentPoint) &&
+                    _surface.TryDocumentToViewport(documentPoint, out var viewportPoint))
+                {
+                    points[key] = [viewportPoint.X, viewportPoint.Y];
+                }
+            }
+        }
+        foreach (var text in Descendants(_inspector).OfType<TextBox>())
+        {
+            if (text.AccessibleName is { } name) { Track("property:" + name, text); }
+        }
+        foreach (var group in Descendants(_surface).OfType<Control>()
+                     .Where(item => item is TextBox or Button or CheckBox or Slider or ComboBox).GroupBy(item => item.GetType().Name))
+        {
+            int index = 0;
+            foreach (var control in group) { Track("runtime:" + group.Key + ":" + index++, control); }
+        }
+
+        var document = _session.Document;
+        var runtime = _surface.Mode == DesignerMode.Preview
+            ? Descendants(_surface).OfType<Control>().Select(control => control switch
+            {
+                TextBox box => "TextBox=" + box.Text,
+                CheckBox box => "CheckBox=" + box.IsChecked,
+                Slider slider => "Slider=" + slider.Value.ToString("R", CultureInfo.InvariantCulture),
+                ComboBox combo => "ComboBox=" + combo.SelectedIndex + ";open=" + combo.IsDropDownOpen,
+                _ => null
+            }).Where(value => value is not null).ToArray() : [];
+        return new
+        {
+            points,
+            document = document.Id,
+            revision = _session.DocumentRevision,
+            selected = _session.SelectedIds,
+            mode = _surface.Mode.ToString(),
+            root = document.Window.Content is { } root ? Describe(root) : null,
+            runtime,
+            previewActivations = _previewActivations,
+            focus = Root.Tree is { } tree ? InputManager.GetForTree(tree)?.FocusedVisual?.GetType().Name : null,
+            origin = DocumentPoint(default),
+            edge = DocumentPoint(new(document.Window.ClientSize.Width, document.Window.ClientSize.Height)),
+            canUndo = _session.CanUndo,
+            canRedo = _session.CanRedo,
+            status = _status.Text,
+            presented = snapshot.Version
+        };
+
+        void Track(string key, Visual visual)
+        {
+            if (snapshot.TryGetPlacement(visual, out var placement) && placement.IsVisible &&
+                snapshot.TryConvertPoint(visual, null, new(placement.LocalBounds.Width / 2, placement.LocalBounds.Height / 2), out var point))
+            {
+                points[key] = [point.X, point.Y];
+            }
+        }
+
+        double[]? DocumentPoint(Point2D value) =>
+            _surface.TryDocumentToViewport(value, out var point) ? [point.X, point.Y] : null;
+
+        static object Describe(DesignElement element) => new
+        {
+            id = element.Id,
+            type = element.TypeId,
+            name = element.Name,
+            properties = element.Properties.ToDictionary(pair => pair.Key, pair => pair.Value switch
+            {
+                DesignLiteral<double> value => (object?)value.Value,
+                DesignLiteral<double?> value => value.Value,
+                DesignLiteral<string> value => value.Value,
+                DesignLiteral<int> value => value.Value,
+                DesignLiteral<bool> value => value.Value,
+                _ => pair.Value.ToString()
+            }),
+            children = element.Children.Select(child => new { slot = child.SlotId, element = Describe(child.Element) })
+        };
+    }
+
+    private static IEnumerable<Visual> Descendants(Visual visual)
+    {
+        foreach (Visual child in visual.Children)
+        {
+            yield return child;
+            foreach (var descendant in Descendants(child)) { yield return descendant; }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) { return; }
+        _surface.TrySetMode(DesignerMode.Design, out _);
+        _disposed = true;
+        _session.Changed -= SessionChanged;
+        _inspector.Source = null;
+        _surfaceHost.Child = null;
+        _session.Dispose();
+    }
+
+    private LayoutElement AddCommand(string id, LayoutElement visual) { _commands.Add(id, visual); return visual; }
+
+    private static DockPane Pane(string id, string title, LayoutElement element, DockRole role = DockRole.Tool) =>
+        new(role, new(id, title, element));
+
+    private static DockGroup Group(string id, string pane, DockRole role = DockRole.Tool) => new(id, role, [pane], pane);
+    private static GridTrack Fixed(double size, double min) => new(GridUnit.Fixed, size, min);
+    private static GridTrack Star(double weight, double min) => new(GridUnit.Star, weight, min);
+    private static SplitDefinition Split(Orientation orientation, GridTrack first, GridTrack second) => new(orientation, first, second);
+
+    private static void Dock(DockPanel panel, DockSide side, LayoutElement child)
+    {
+        DockPanel.SetDock(child, side);
+        panel.AddChild(child);
+    }
+
+    private static TextBlock Label(string text) => new()
+    {
+        Text = text, Padding = new(5, 0, 5, 0), VerticalAlignment = LayoutAlignment.Center
+    };
+
+    private static MenuItem Menu(string text, Action run, KeyGesture? shortcut = null) => Menu(text, new DesignerCommand(run), shortcut);
+
+    private static MenuItem Menu(string text, DesignerCommand command, KeyGesture? shortcut = null) =>
+        new() { Header = text, Command = command, Shortcut = shortcut };
+
+    private static Button ActionButton(string title, DesignerCommand command, double? width = null) =>
+        new() { Content = Label(title), Command = command, Height = 28, Width = width };
+
+    private static ToggleButton Toggle(string text, bool initial, Action<bool> change)
+    {
+        var toggle = new ToggleButton { Content = Label(text), Height = 28, IsChecked = initial };
+        toggle.CheckedChanged += (_, args) => change(args.NewValue);
+        return toggle;
+    }
+
+    private sealed class DesignerCommand(Action run, Func<bool>? canExecute = null) : IControlCommand
+    {
+        public event EventHandler? CanExecuteChanged;
+        public bool CanExecute(object? parameter) => canExecute?.Invoke() ?? true;
+        public void Execute(object? parameter) { if (CanExecute(parameter)) { run(); } }
+        internal void Refresh() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+    }
+}
