@@ -4,25 +4,26 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## Solution structure
 
-`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and two standalone samples. All fifteen projects target `net10.0` with nullable reference types and implicit usings enabled.
+`ProjectPD.slnx` contains twelve class libraries, one MSTest project, and three standalone samples. All sixteen projects target `net10.0` with nullable reference types and implicit usings enabled.
 
 | Project | Planned area |
 | --- | --- |
 | `PD.Core` | Typed properties, retained visual trees, snapshots, geometric hits, and routed events |
-| `PD.Controls` | GUI controls |
+| `PD.Controls` | Desktop controls, drawing templates, selection, and committed Unicode text editing |
 | `PD.Designer` | Visual interface designer |
 | `PD.Geometry` | Portable double-precision geometry and immutable mathematical paths |
 | `PD.Input` | Portable pointer targeting, keyboard focus, capture, and drag lifecycle |
 | `PD.Layout` | Logical measure and arrange, overlay, stack, canvas, grid, and border |
-| `PD.Platform` | Portable windowing, input, and cursor contracts |
+| `PD.Platform` | Portable windowing, input, cursor, and text clipboard contracts |
 | `PD.Platform.Windows` | Windows platform integration |
 | `PD.Rendering` | Portable drawing recorder, brushes, and internal CPU frame and pixel exchange |
 | `PD.Rendering.Skia` | SkiaSharp CPU rasterization adapter |
 | `PD.Serialization` | Serialization |
-| `PD.Themes` | Themes |
+| `PD.Themes` | Typed style setters, selectors, scoped resources, and runtime themes |
 | `PD.Tests` | MSTest verification |
 | `PD.Samples.Windowing` | Standalone Windows windowing sample |
 | `PD.Samples.Rendering` | Standalone Windows rendering, retained layout, and interactive spline diagnostics |
+| `PD.Samples.Controls` | Standalone interactive control gallery with two opt-in appearances |
 
 ## Platform design
 
@@ -32,11 +33,21 @@ Create an uninitialized Windows backend with `WindowsPlatform.CreateBackend()` f
 
 The standalone sample opens a resizable native window, displays its scale and effective client dimensions in the title, and requests dispatcher shutdown when the window closes. Build and run it on Windows with the matching .NET 10 runtime. [Windowing sample guide](samples/PD.Samples.Windowing/README.md)
 
-Input and cursor types use platform-independent abstractions in `PD.Platform`. Future clipboard, display, DPI, and system integration APIs follow that boundary. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
+Input, cursor, and text clipboard types use platform-independent abstractions in `PD.Platform`. Windows-specific APIs belong in `PD.Platform.Windows`. The directories `src/PD.Platform.Linux/` and `src/PD.Platform.MacOS/` are reserved for future backends. Rendering backend selection is independent of platform selection.
 
 ## Input and interaction
 
 Attach an `InputManager` to a retained Windows window to enable typed visual events, snapshot-consistent pointer targeting, keyboard focus and Unicode text, cursor selection, capture, and dragging. The `--interactive` rendering sample edits a weighted spline and demonstrates transformed hit testing, Tab navigation, panning, zoom, and cancellation. [M4 Phase A input architecture](docs/M4InputInfrastructure.md) · [Rendering sample](samples/PD.Samples.Rendering/README.md)
+
+## Controls and themes
+
+Phase B adds buttons and commands, binary and grouped toggles, committed Unicode text editing, binary64 numerical controls, scroll viewers, lists, in-client dropdowns, and text, raster, and vector displays. Controls use the retained layout and input APIs. Typed styles and scoped resources resolve through the same property system as authored values. Drawing templates let applications replace a control's appearance while preserving its behavior and content. Accessible names, roles, states, and keyboard interaction provide the groundwork for future native accessibility providers. [Controls and theme APIs](docs/M4ControlsAndThemes.md)
+
+Run the Windows control gallery to switch two neutral appearances on the same controls and exercise keyboard focus, clipboard editing, selection, scrolling, and custom vector drawing. [Control gallery guide](samples/PD.Samples.Controls/README.md)
+
+```powershell
+dotnet run --project samples/PD.Samples.Controls/PD.Samples.Controls.csproj -c Release -r win-x64
+```
 
 ## Vector-first rendering
 
@@ -96,11 +107,13 @@ Run the complete matrix on an interactive Windows desktop with the x64 and x86 .
 ```powershell
 $windowingSample = 'samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj'
 $renderingSample = 'samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj'
+$controlSample = 'samples/PD.Samples.Controls/PD.Samples.Controls.csproj'
 $testProject = 'tests/PD.Tests/PD.Tests.csproj'
 foreach ($configuration in 'Debug', 'Release') {
     foreach ($architecture in 'x64', 'x86') {
         dotnet build $windowingSample -c $configuration -a $architecture
         dotnet build $renderingSample -c $configuration -a $architecture
+        dotnet build $controlSample -c $configuration -a $architecture
         dotnet build $testProject -c $configuration -a $architecture
         dotnet test $testProject -c $configuration -a $architecture --no-build --blame-hang-timeout 30s --blame-hang-dump-type none
     }

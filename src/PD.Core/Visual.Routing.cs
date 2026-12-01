@@ -191,7 +191,7 @@ public partial class Visual
                 if (!stamp.IsCurrent) { return false; }
             }
         }
-        return !requireVisible || (_tree is { } tree && IsVisibleIn(tree));
+        return !requireVisible || (_tree is { } tree && IsInputEligible(tree));
     }
 
     private bool IsAncestorOf(Visual visual)

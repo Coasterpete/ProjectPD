@@ -94,6 +94,7 @@ public sealed class TextLayout
     public IReadOnlyList<TextRange> GraphemeClusters { get; }
     public IReadOnlyList<TextLine> Lines { get; }
     public TextMeasurement Measurement { get; }
+    public TextCaretMap CreateCaretMap() => new(this);
 }
 
 public readonly record struct TextMeasurement(double AdvanceWidth, Rect2D LogicalBounds, Rect2D InkBounds);

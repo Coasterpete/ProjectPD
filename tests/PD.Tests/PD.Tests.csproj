@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/PD.Layout/PD.Layout.csproj" />
     <ProjectReference Include="../../src/PD.Input/PD.Input.csproj" />
+    <ProjectReference Include="../../src/PD.Controls/PD.Controls.csproj" />
   </ItemGroup>
 
   <ItemGroup>

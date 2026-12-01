@@ -13,12 +13,21 @@ public enum PropertyEffects
     HitTest = 8
 }
 
+[Flags]
+public enum PropertyValueOptions { None = 0, Styleable = 1, Inherits = 2 }
+
+public enum PropertyValueSource { Default, Inherited, Theme, Style, Local }
+
 /// <summary>Default, validation, and update effects for an authored property.</summary>
 /// <remarks>Property values must be immutable. Validators must be free of mutation.</remarks>
 public sealed class PropertyMetadata<T>
 {
     public PropertyMetadata(T defaultValue, PropertyEffects effects = PropertyEffects.None,
         Func<T, bool>? validate = null)
+        : this(defaultValue, effects, validate, PropertyValueOptions.None) { }
+
+    public PropertyMetadata(T defaultValue, PropertyEffects effects, Func<T, bool>? validate,
+        PropertyValueOptions valueOptions)
     {
         const PropertyEffects all = PropertyEffects.Measure | PropertyEffects.Arrange |
             PropertyEffects.Render | PropertyEffects.HitTest;
@@ -26,24 +35,31 @@ public sealed class PropertyMetadata<T>
         {
             throw new ArgumentOutOfRangeException(nameof(effects));
         }
+        if ((valueOptions & ~(PropertyValueOptions.Styleable | PropertyValueOptions.Inherits)) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(valueOptions));
+        }
 
         DefaultValue = defaultValue;
         Effects = effects;
         Validate = validate;
+        ValueOptions = valueOptions;
     }
 
     public T DefaultValue { get; }
     public PropertyEffects Effects { get; }
     public Func<T, bool>? Validate { get; }
+    public PropertyValueOptions ValueOptions { get; }
 }
 
 public abstract class PropertyDefinition
 {
     private static readonly Dictionary<(Type Owner, string Name), PropertyDefinition> Registry = [];
+    private static readonly Dictionary<Type, PropertyDefinition[]> LayeredRegistry = [];
     private static readonly object RegistryLock = new();
 
     internal PropertyDefinition(string name, Type ownerType, Type targetType, Type valueType,
-        object? defaultValue, PropertyEffects effects, bool attached, bool readOnly)
+        object? defaultValue, PropertyEffects effects, bool attached, bool readOnly, PropertyValueOptions valueOptions)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Name = name;
@@ -54,6 +70,7 @@ public abstract class PropertyDefinition
         Effects = effects;
         IsAttached = attached;
         IsReadOnly = readOnly;
+        ValueOptions = valueOptions;
     }
 
     public string Name { get; }
@@ -64,6 +81,10 @@ public abstract class PropertyDefinition
     public PropertyEffects Effects { get; }
     public bool IsAttached { get; }
     public bool IsReadOnly { get; }
+    public PropertyValueOptions ValueOptions { get; }
+
+    internal abstract bool ValuesEqual(object? first, object? second);
+    internal abstract void ValidateFor(PropertyObject owner, object? value, bool validateMetadata);
 
     /// <summary>Initializes the target hierarchy and returns its applicable registered properties.</summary>
     /// <remarks>External attached-property owners participate once their descriptors are registered.</remarks>
@@ -107,6 +128,24 @@ public abstract class PropertyDefinition
         return type != 0 ? type : StringComparer.Ordinal.Compare(first.Name, second.Name);
     }
 
+    internal static PropertyDefinition[] GetLayeredProperties(Type targetType)
+    {
+        lock (RegistryLock)
+        {
+            if (LayeredRegistry.TryGetValue(targetType, out PropertyDefinition[]? properties)) { return properties; }
+        }
+        _ = GetRegisteredProperties(targetType);
+        lock (RegistryLock)
+        {
+            PropertyDefinition[] properties = Registry.Values.Where(definition =>
+                definition.ValueOptions != PropertyValueOptions.None &&
+                definition.TargetType.IsAssignableFrom(targetType)).ToArray();
+            Array.Sort(properties, Compare);
+            LayeredRegistry[targetType] = properties;
+            return properties;
+        }
+    }
+
     internal void Register()
     {
         lock (RegistryLock)
@@ -115,6 +154,7 @@ public abstract class PropertyDefinition
             {
                 throw new InvalidOperationException($"Property '{OwnerType.FullName}.{Name}' is already registered.");
             }
+            if (ValueOptions != PropertyValueOptions.None) { LayeredRegistry.Clear(); }
         }
     }
 }
@@ -123,7 +163,8 @@ public sealed class Property<T> : PropertyDefinition
 {
     private Property(string name, Type owner, Type target, PropertyMetadata<T> metadata,
         bool attached, bool readOnly)
-        : base(name, owner, target, typeof(T), metadata.DefaultValue, metadata.Effects, attached, readOnly)
+        : base(name, owner, target, typeof(T), metadata.DefaultValue, metadata.Effects, attached, readOnly,
+            metadata.ValueOptions)
     {
         Metadata = metadata;
         PropertyObject.Validate(() => VerifyValue(metadata.DefaultValue));
@@ -154,6 +195,15 @@ public sealed class Property<T> : PropertyDefinition
             throw new ArgumentOutOfRangeException(nameof(value), $"Invalid value for '{Name}'.");
         }
     }
+
+    internal override bool ValuesEqual(object? first, object? second) =>
+        EqualityComparer<T>.Default.Equals((T)first!, (T)second!);
+
+    internal override void ValidateFor(PropertyObject owner, object? value, bool validateMetadata)
+    {
+        if (validateMetadata) { VerifyValue((T)value!); }
+        owner.ValidateInstanceValue(this, (T)value!);
+    }
 }
 
 public sealed class PropertyKey<T>
@@ -172,7 +222,7 @@ public readonly record struct PropertyChange(PropertyDefinition Property,
 /// Use immutable values and replace a value to publish edits. Keep mutable editing state outside
 /// the property store and invalidate the owning visual explicitly when that external state changes.
 /// </remarks>
-public abstract class PropertyObject
+public abstract partial class PropertyObject
 {
     private const int MaximumCascadeChanges = 256;
 
@@ -193,13 +243,22 @@ public abstract class PropertyObject
         remove { VerifyAccess(); VerifyMutationAllowed(); _propertyChanged -= value; }
     }
 
-    public T GetValue<T>(Property<T> property) =>
-        TryGetLocalValue(property, out T? value) ? value! : property.Metadata.DefaultValue;
+    public T GetValue<T>(Property<T> property)
+    {
+        VerifyProperty(property);
+        return (T)ReadEffective(property).Value!;
+    }
+
+    public PropertyValueSource GetValueSource(PropertyDefinition property)
+    {
+        VerifyProperty(property);
+        return ReadEffective(property).Source;
+    }
 
     public bool TryGetLocalValue<T>(Property<T> property, [MaybeNullWhen(false)] out T value)
     {
         VerifyProperty(property);
-        if (_values is not null && _values.TryGetValue(property, out object? stored))
+        if (ReadLocal(property, out object? stored))
         {
             value = (T)stored!;
             return true;
@@ -241,6 +300,7 @@ public abstract class PropertyObject
     }
 
     protected virtual void ValidatePropertyValue<T>(Property<T> property, T value) { }
+    internal void ValidateInstanceValue<T>(Property<T> property, T value) => ValidatePropertyValue(property, value);
 
     protected virtual void OnPropertyChanged(PropertyChange change) { }
 
@@ -287,37 +347,47 @@ public abstract class PropertyObject
         {
             throw new InvalidOperationException($"Property '{property.Name}' is read-only.");
         }
+        if (property.ValueOptions != PropertyValueOptions.None || NeedsPropertyBatch ||
+            (this is Visual visual && visual.AffectsValueCascade(property)))
+        {
+            ApplyEdits([new(this, property, value, set, hasKey)]);
+            return;
+        }
 
-        object? stored = null;
-        bool hadLocal = _values is not null && _values.TryGetValue(property, out stored);
-        if (!set && !hadLocal) { return; }
-
+        bool hadLocal = ReadCommittedLocal(property, out object? stored);
         T old = hadLocal ? (T)stored! : property.Metadata.DefaultValue;
         bool equal;
         _validationDepth++;
         try
         {
             equal = EqualityComparer<T>.Default.Equals(old, value);
-            if (equal && hadLocal == set) { return; }
-
+            if (hadLocal == set && (!set || equal)) { return; }
             property.VerifyValue(value);
             ValidatePropertyValue(property, value);
         }
         finally { _validationDepth--; }
+        CommitNotifications([new(this, new(property, old, value, hadLocal, set), !equal)], () =>
+        {
+            if (set) { (_values ??= [])[property] = value; }
+            else { _values!.Remove(property); }
+        }, admit: true, beforeNotifications: null);
+    }
 
+    private static void CommitNotifications(List<PropertyNotification> changes, Action commit, bool admit,
+        Action? beforeNotifications)
+    {
         NotificationDrain drain = _drain ??= new();
-        if (drain.Admitted == MaximumCascadeChanges)
+        if (admit && drain.Admitted == MaximumCascadeChanges)
         {
             throw new InvalidOperationException("The property notification cascade exceeded 256 committed changes.");
         }
-
-        object? next = set ? value : property.DefaultValue;
-        drain.Pending.EnsureCapacity(drain.Pending.Count + 1);
-        if (set) { (_values ??= [])[property] = next; }
-        else { _values!.Remove(property); }
-
-        drain.Admitted++;
-        drain.Pending.Enqueue((this, new(property, hadLocal ? stored : property.DefaultValue, next, hadLocal, set)));
+        drain.Pending.EnsureCapacity(drain.Pending.Count + changes.Count);
+        commit();
+        if (admit) { drain.Admitted++; }
+        foreach (PropertyNotification change in changes)
+        {
+            drain.Pending.Enqueue((change.Owner, change.Change));
+        }
         bool outer = !drain.Active;
         drain.Active = true;
         Exception? deliveryFailure = null;
@@ -325,9 +395,15 @@ public abstract class PropertyObject
         if (outer) { interaction.Enter(); }
         try
         {
-            if (!equal)
+            foreach (PropertyNotification change in changes)
             {
-                try { OnEffectivePropertyChanged(property); }
+                if (!change.AffectsValue) { continue; }
+                try { change.Owner.OnEffectivePropertyChanged(change.Change.Property); }
+                catch (Exception failure) { CallbackFailures.Record(ref drain.Failure, failure); }
+            }
+            if (beforeNotifications is not null)
+            {
+                try { beforeNotifications(); }
                 catch (Exception failure) { CallbackFailures.Record(ref drain.Failure, failure); }
             }
 

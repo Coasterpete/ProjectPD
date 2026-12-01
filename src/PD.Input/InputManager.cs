@@ -18,6 +18,10 @@ public sealed partial class InputManager : IDisposable
     private VisualSnapshot? _presented;
     private bool _keyboardActive;
     private CursorShape? _cursor;
+    private HashSet<Visual> _hoveredAncestors = new(ReferenceEqualityComparer.Instance);
+
+    internal Func<Visual?, bool>? InterceptPrimaryPress { get; set; }
+    internal Action? PopupViewportLost { get; set; }
 
     public InputManager(VisualTree tree)
     {
@@ -34,6 +38,12 @@ public sealed partial class InputManager : IDisposable
     }
 
     public VisualTree Tree { get; }
+    public static InputManager? GetForTree(VisualTree tree)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        _ = tree.Root;
+        return tree.InteractionChanged?.Target as InputManager;
+    }
     public VisualSnapshot? PresentedSnapshot { get { VerifyAccess(); return _presented; } }
     public bool IsKeyboardActive { get { VerifyAccess(); return _keyboardActive; } }
     public Visual? FocusedVisual { get { VerifyAccess(); return _focused; } }
@@ -92,7 +102,11 @@ public sealed partial class InputManager : IDisposable
         if (!ReferenceEquals(_peer, peer)) { return; }
         _dispatch.Run(() =>
         {
-            if (viewportChanged) { ClearSpatial(PointerChangeReason.ViewportChanged); }
+            if (viewportChanged)
+            {
+                ClearSpatial(PointerChangeReason.ViewportChanged);
+                PopupViewportLost?.Invoke();
+            }
             else
             {
                 _presentationSafety++;
@@ -136,6 +150,8 @@ public sealed partial class InputManager : IDisposable
         Tree.InteractionDisposing = null;
         if (_peer is { } peer) { Unbind(peer, reason); }
         _preferredFocus = null;
+        InterceptPrimaryPress = null;
+        PopupViewportLost = null;
     }
 
     private void ClearSpatial(PointerChangeReason reason)
@@ -161,7 +177,7 @@ public sealed partial class InputManager : IDisposable
 
         foreach (PointerInteraction pointer in _pointers.Values)
         {
-            if (pointer.Capture is { } captured && !captured.IsVisibleIn(Tree))
+            if (pointer.Capture is { } captured && !captured.IsInputEligible(Tree))
             {
                 CancelPointer(pointer, PointerChangeReason.VisualInvalidated);
             }
@@ -169,7 +185,7 @@ public sealed partial class InputManager : IDisposable
             {
                 for (int index = 1; index < pointer.Pressed.Length; index++)
                 {
-                    if (pointer.Pressed[index] is { } pressed && !pressed.IsVisibleIn(Tree))
+                    if (pointer.Pressed[index] is { } pressed && !pressed.IsInputEligible(Tree))
                     {
                         pointer.Pressed[index] = null;
                         QueuePointerCancel(pointer, pressed, PointerChangeReason.VisualInvalidated);
@@ -177,12 +193,33 @@ public sealed partial class InputManager : IDisposable
                 }
             }
 
-            if (pointer.Over is { } over && _presented?.IsCurrentInputPath(over, Tree) != true)
+            if (pointer.Over is { } over &&
+                (!over.IsEffectivelyEnabled || _presented?.IsCurrentInputPath(over, Tree) != true))
             {
                 ClearHover(pointer, clearClientState: false);
             }
         }
         RefreshCursor();
+    }
+
+    private void PublishHover()
+    {
+        var hovered = new HashSet<Visual>(ReferenceEqualityComparer.Instance);
+        foreach (PointerInteraction pointer in _pointers.Values)
+        {
+            for (Visual? visual = pointer.Over; visual is not null && hovered.Add(visual); visual = visual.Parent) { }
+        }
+        List<PropertyEdit> changes = [];
+        foreach (Visual visual in _hoveredAncestors)
+        {
+            if (!hovered.Contains(visual)) { changes.Add(Visual.HoverEdit(visual, false)); }
+        }
+        foreach (Visual visual in hovered)
+        {
+            if (!_hoveredAncestors.Contains(visual)) { changes.Add(Visual.HoverEdit(visual, true)); }
+        }
+        try { PropertyObject.ApplyEdits(changes, () => _hoveredAncestors = hovered); }
+        catch (Exception failure) { _dispatch.Record(failure); }
     }
 
     private void VerifyAccess()

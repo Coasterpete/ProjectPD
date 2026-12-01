@@ -22,6 +22,24 @@ public sealed class TextLayoutEngine
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(fonts);
         ArgumentNullException.ThrowIfNull(format);
+        TextRange[] graphemes = ReadGraphemes(text);
+        int[] starts = new int[text.Length + 1];
+        foreach (TextRange range in graphemes) { starts.AsSpan(range.Start, range.Length).Fill(range.Start); }
+        starts[^1] = text.Length;
+
+        using IFontSession session = _provider.OpenSession();
+        var work = new LayoutWork(_provider, session, text, starts, fonts, format, constraints ?? new());
+        return work.Run(graphemes);
+    }
+
+    public static IReadOnlyList<TextRange> GetGraphemeClusters(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return Array.AsReadOnly(ReadGraphemes(text));
+    }
+
+    private static TextRange[] ReadGraphemes(string text)
+    {
         if (text.Length > MaximumText) { throw Limit("text length"); }
 
         for (int offset = 0; offset < text.Length;)
@@ -34,18 +52,12 @@ public sealed class TextLayoutEngine
         }
 
         var graphemes = new List<TextRange>();
-        int[] starts = new int[text.Length + 1];
         foreach (Range range in Unicode.EnumerateGraphemeClusters(text))
         {
             (int start, int length) = range.GetOffsetAndLength(text.Length);
             graphemes.Add(new(start, length));
-            starts.AsSpan(start, length).Fill(start);
         }
-        starts[^1] = text.Length;
-
-        using IFontSession session = _provider.OpenSession();
-        var work = new LayoutWork(_provider, session, text, starts, fonts, format, constraints ?? new());
-        return work.Run(graphemes.ToArray());
+        return graphemes.ToArray();
     }
 
     private static AssetException Limit(string what) => new(AssetFailure.ResourceLimit, $"Text {what} exceeds the layout limit.");

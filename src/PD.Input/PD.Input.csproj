@@ -9,7 +9,9 @@
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
     <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />
+    <InternalsVisibleTo Include="PD.Controls" />
     <InternalsVisibleTo Include="PD.Tests" />
     <InternalsVisibleTo Include="PD.Samples.Rendering" />
+    <InternalsVisibleTo Include="PD.Samples.Controls" />
   </ItemGroup>
 </Project>

@@ -68,6 +68,7 @@ internal sealed class SnapshotBuilder(LayoutState? layout, VisualSnapshot? previ
                 int drawingStates = Record(node, local, translation, translated);
                 if (drawingStates != 0) { pending.Push(new(null, -1, drawingStates)); }
             }
+            else if (visible) { node.InteractionState = previous?.Find(visual)?.InteractionState; }
 
             IReadOnlyList<Visual> children = DrawingOrder(visual.ChildNodes);
             for (int child = children.Count - 1; child >= 0; child--)
@@ -118,10 +119,12 @@ internal sealed class SnapshotBuilder(LayoutState? layout, VisualSnapshot? previ
         if (visual.Recording is not { } recording || recording.Revision != visual.RecordingRevision ||
             recording.Bounds != bounds)
         {
-            recording = new(visual.RecordingRevision, bounds, visual.Record(bounds));
+            DrawingCommandList commands = visual.Record(bounds);
+            recording = new(visual.RecordingRevision, bounds, commands, visual.CaptureInteractionState());
             (_recordings ??= []).Add((visual, recording));
         }
         drawing.Append(recording.Commands);
+        node.InteractionState = recording.InteractionState;
         return states;
     }
 

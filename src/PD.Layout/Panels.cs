@@ -36,7 +36,7 @@ public sealed class StackPanel : LayoutElement
     public static readonly Property<Orientation> OrientationProperty = Property<Orientation>.Register<StackPanel>(
         nameof(Orientation), new(Orientation.Vertical, PropertyEffects.Measure, Enum.IsDefined));
     public static readonly Property<double> SpacingProperty = Property<double>.Register<StackPanel>(
-        nameof(Spacing), new(0, PropertyEffects.Measure, LayoutMath.Extent));
+        nameof(Spacing), new(0, PropertyEffects.Measure, LayoutMath.Extent, PropertyValueOptions.Styleable));
 
     public StackPanel() { }
 

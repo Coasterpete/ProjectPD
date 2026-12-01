@@ -61,8 +61,14 @@ public partial class Visual : PropertyObject
     }
 
     public void InsertChild(int index, Visual child)
+        => InsertChildCore(index, child, framework: false);
+
+    internal void AddFrameworkChild(Visual child) => InsertChildCore(ChildNodes.Count, child, framework: true);
+
+    private void InsertChildCore(int index, Visual child, bool framework)
     {
         VerifyStructuralEdit();
+        if (!framework) { VerifyChildrenAccessible(); }
         ArgumentNullException.ThrowIfNull(child);
         child.VerifyAccess();
         if (child._parent is not null || child._tree is not null)
@@ -71,11 +77,13 @@ public partial class Visual : PropertyObject
         }
 
         VerifyInsertion(index, child, ChildNodes.Count, ChildNodes.Count + 1);
+        var values = new PropertyBatch();
+        values.Prepare([], child, this);
         List<Visual>? attaching = _tree is null ? null : CollectSubtree(child);
         (_children ??= []).Insert(index, child);
         child._parent = this;
         CommitOwnership(attaching, _tree);
-        CompleteEdit(this, null, attaching, null);
+        CompleteEdit(this, null, attaching, null, values);
     }
 
     public bool RemoveChild(Visual child)
@@ -84,18 +92,22 @@ public partial class Visual : PropertyObject
         ArgumentNullException.ThrowIfNull(child);
         child.VerifyAccess();
         if (!ReferenceEquals(child._parent, this)) { return false; }
+        VerifyChildrenAccessible();
+        var values = new PropertyBatch();
+        values.Prepare([], child);
 
         List<Visual>? detaching = _tree is null ? null : CollectSubtree(child);
         _children!.RemoveAt(IndexOfChild(child));
         child._parent = null;
         CommitOwnership(detaching, null);
-        CompleteEdit(this, detaching, null, _tree);
+        CompleteEdit(this, detaching, null, _tree, values);
         return true;
     }
 
     public void MoveChild(int oldIndex, int newIndex)
     {
         VerifyStructuralEdit();
+        VerifyChildrenAccessible();
         int count = ChildNodes.Count;
         if ((uint)oldIndex >= (uint)count) { throw new ArgumentOutOfRangeException(nameof(oldIndex)); }
         if ((uint)newIndex >= (uint)count) { throw new ArgumentOutOfRangeException(nameof(newIndex)); }
@@ -114,6 +126,8 @@ public partial class Visual : PropertyObject
         ArgumentNullException.ThrowIfNull(newParent);
         newParent.VerifyAccess();
         Visual oldParent = _parent ?? throw new InvalidOperationException("Only an existing child can be reparented.");
+        oldParent.VerifyChildrenAccessible();
+        newParent.VerifyChildrenAccessible();
         if (ReferenceEquals(oldParent, newParent))
         {
             newParent.MoveChild(newParent.IndexOfChild(this), index);
@@ -127,6 +141,8 @@ public partial class Visual : PropertyObject
 
         int count = newParent.ChildNodes.Count;
         newParent.VerifyInsertion(index, this, count, count + 1);
+        var values = new PropertyBatch();
+        values.Prepare([], this, newParent);
         List<Visual> newChildren = newParent._children ??= [];
         newChildren.EnsureCapacity(count + 1);
         oldParent._children!.RemoveAt(oldParent.IndexOfChild(this));
@@ -135,14 +151,14 @@ public partial class Visual : PropertyObject
         TopologyVersion++;
         oldParent.MarkLayoutDirty(measure: true);
         newParent.MarkLayoutDirty(measure: true);
-        if (_tree is { } tree)
+        InteractionDispatch.Current.Run(() => values.Commit(beforeNotifications: () =>
         {
-            InteractionDispatch.Current.Run(() =>
+            if (_tree is { } tree)
             {
                 try { tree.Invalidate(composition: true); }
                 finally { tree.InteractionChanged?.Invoke(); }
-            });
-        }
+            }
+        }));
     }
 
     public void InvalidateRender()
@@ -157,6 +173,12 @@ public partial class Visual : PropertyObject
     protected virtual void OnRender(DrawingContext context, Rect2D localBounds) { }
     protected virtual void OnAttachedToTree(VisualTree tree) { }
     protected virtual void OnDetachedFromTree(VisualTree tree) { }
+    internal virtual object? CaptureInteractionState() => null;
+    internal void RefreshArrangedRecording()
+    {
+        if (!VisualTree.IsPreparingOnThread) { throw new InvalidOperationException("No snapshot is being prepared."); }
+        RecordingRevision++;
+    }
 
     internal virtual void ValidateChild(Visual child, int newCount)
     {
@@ -185,6 +207,8 @@ public partial class Visual : PropertyObject
 
         List<Visual>? detaching = _tree is not null && previous is not null ? CollectSubtree(previous) : null;
         List<Visual>? attaching = _tree is not null && child is not null ? CollectSubtree(child) : null;
+        var values = new PropertyBatch();
+        values.Prepare([], child, this, detaching: previous);
         _children?.Clear();
         if (previous is not null) { previous._parent = null; }
         if (child is not null)
@@ -194,7 +218,7 @@ public partial class Visual : PropertyObject
         }
         CommitOwnership(detaching, null);
         CommitOwnership(attaching, _tree);
-        CompleteEdit(this, detaching, attaching, _tree);
+        CompleteEdit(this, detaching, attaching, _tree, values);
     }
 
     internal static bool IsDeliveringLifecycle => _deliveringLifecycle;
@@ -287,21 +311,21 @@ public partial class Visual : PropertyObject
         }
         finally
         {
-            if (property == VisibilityProperty || property == FocusableProperty || property == CursorProperty)
+            if (property == VisibilityProperty || property == FocusableProperty || property == CursorProperty ||
+                property == IsEnabledProperty)
             {
                 tree.InteractionChanged?.Invoke();
             }
+            if (compose || (effects & PropertyEffects.HitTest) != 0) { tree.GeometryChanged?.Invoke(property); }
         }
     }
 
     private static void CompleteEdit(Visual parent, List<Visual>? detaching,
-        List<Visual>? attaching, VisualTree? previousTree)
+        List<Visual>? attaching, VisualTree? previousTree, PropertyBatch values)
     {
-        Exception? failure = null;
-        InteractionDispatch dispatch = InteractionDispatch.Current;
-        dispatch.Enter();
-        try
+        InteractionDispatch.Current.Run(() => values.Commit(beforeNotifications: () =>
         {
+            Exception? failure = null;
             try { parent.InvalidateLayout(measure: true); }
             catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
 
@@ -311,9 +335,8 @@ public partial class Visual : PropertyObject
                 catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
                 DeliverLifecycle(detaching, attaching, tree, ref failure);
             }
-        }
-        finally { dispatch.Exit(ref failure); }
-        CallbackFailures.Throw(failure);
+            CallbackFailures.Throw(failure);
+        }));
     }
 
     private void MarkLayoutDirty(bool measure)
@@ -329,6 +352,11 @@ public partial class Visual : PropertyObject
     {
         VerifyAccess();
         VerifyStructureAllowed();
+    }
+
+    private void VerifyChildrenAccessible()
+    {
+        if (ProtectChildren) { throw new InvalidOperationException("These visual children belong to their control."); }
     }
 
     private void VerifyInsertion(int index, Visual child, int count, int newCount)
@@ -388,4 +416,5 @@ public partial class Visual : PropertyObject
     }
 }
 
-internal readonly record struct VisualRecording(ulong Revision, Rect2D Bounds, DrawingCommandList Commands);
+internal readonly record struct VisualRecording(ulong Revision, Rect2D Bounds, DrawingCommandList Commands,
+    object? InteractionState);

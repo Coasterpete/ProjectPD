@@ -59,9 +59,10 @@ public sealed partial class InputManager
         });
     }
 
-    private Visual? KeyboardTarget() => _focused ?? (Tree.Root is { Visibility: Visibility.Visible } root ? root : null);
+    private Visual? KeyboardTarget() => _focused ?? (Tree.Root is { Visibility: Visibility.Visible,
+        IsEffectivelyEnabled: true } root ? root : null);
 
-    private bool CanFocus(Visual visual) => visual.IsVisibleIn(Tree) && visual.Focusable;
+    private bool CanFocus(Visual visual) => visual.IsInputEligible(Tree) && visual.Focusable;
 
     private void RequestFocus(Visual? target)
     {
@@ -120,8 +121,8 @@ public sealed partial class InputManager
         pending.Push(root);
         while (pending.TryPop(out Visual? visual))
         {
-            if (visual.Visibility != Visibility.Visible) { continue; }
-            if (visual.Focusable && visual.IsTabStop) { candidates.Add((visual, candidates.Count)); }
+            if (visual.Visibility != Visibility.Visible || !visual.IsEffectivelyEnabled) { continue; }
+            if (visual.Focusable && visual.IsEligibleTabStop) { candidates.Add((visual, candidates.Count)); }
             IReadOnlyList<Visual> children = visual.ChildNodes;
             for (int index = children.Count - 1; index >= 0; index--) { pending.Push(children[index]); }
         }

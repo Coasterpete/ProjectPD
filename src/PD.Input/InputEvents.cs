@@ -36,6 +36,7 @@ public sealed class PointerEventArgs : RoutedEventArgs
     public double WheelDeltaX { get; }
     public double WheelDeltaY { get; }
     public PointerChangeReason? CancelReason { get; }
+    internal VisualSnapshot? Snapshot => _snapshot;
 
     public bool TryGetPosition(Visual? relativeTo, out Point2D point) =>
         InputCoordinates.TryConvert(_snapshot, relativeTo, Position, out point);

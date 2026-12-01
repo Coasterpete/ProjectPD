@@ -22,6 +22,7 @@ public sealed class VisualTree : IDisposable
     private bool _compositionDirty = true;
     private ulong _revision;
     private ulong _preparationRevision;
+    private List<Action>? _afterPreparation;
 
     public VisualTree(IPlatformDispatcher dispatcher)
     {
@@ -136,6 +137,7 @@ public sealed class VisualTree : IDisposable
     internal static bool IsPreparingOnThread => _preparingTree is not null;
     internal Action? InteractionChanged { get; set; }
     internal Action? InteractionDisposing { get; set; }
+    internal Action<PropertyDefinition>? GeometryChanged { get; set; }
     internal void VerifyInteractionAccess()
     {
         VerifyAccess();
@@ -188,6 +190,15 @@ public sealed class VisualTree : IDisposable
         }
     }
 
+    internal void AfterPreparation(Action work)
+    {
+        if (!ReferenceEquals(_preparingTree, this))
+        {
+            throw new InvalidOperationException("The tree is not preparing a snapshot.");
+        }
+        (_afterPreparation ??= []).Add(work);
+    }
+
     private VisualSnapshot? Prepare(Size2D viewport, IDisposable? host, Func<bool>? targetStillCurrent)
     {
         Visual.VerifyStructureAllowed();
@@ -197,10 +208,12 @@ public sealed class VisualTree : IDisposable
         }
 
         _preparingTree = this;
+        List<Action>? acceptedWork = null;
         try
         {
             for (int attempt = 0; attempt < MaximumUpdateAttempts; attempt++)
             {
+                _afterPreparation = null;
                 _preparationRevision = _revision;
                 try
                 {
@@ -221,6 +234,7 @@ public sealed class VisualTree : IDisposable
                     _snapshot = candidate;
                     _dirty = false;
                     _compositionDirty = false;
+                    acceptedWork = _afterPreparation;
                     return candidate;
                 }
                 catch (ObsoletePreparationException)
@@ -233,7 +247,15 @@ public sealed class VisualTree : IDisposable
                 }
             }
         }
-        finally { _preparingTree = null; }
+        finally
+        {
+            _preparingTree = null;
+            _afterPreparation = null;
+            if (acceptedWork is not null)
+            {
+                foreach (Action work in acceptedWork) { InteractionDispatch.Current.Enqueue(work); }
+            }
+        }
 
         throw new InvalidOperationException("The visual tree did not converge after eight update attempts.");
     }

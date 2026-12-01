@@ -8,6 +8,7 @@
     <ProjectReference Include="../PD.Core/PD.Core.csproj" />
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
     <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
+    <InternalsVisibleTo Include="PD.Controls" />
   </ItemGroup>
 
 </Project>

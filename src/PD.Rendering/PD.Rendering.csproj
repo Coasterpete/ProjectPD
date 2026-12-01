@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="PD.Rendering.Skia" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />
     <InternalsVisibleTo Include="PD.Samples.Rendering" />
+    <InternalsVisibleTo Include="PD.Samples.Controls" />
     <InternalsVisibleTo Include="PD.Tests" />
     <PackageReference Include="Meziantou.Framework.Unicode" Version="[2.0.18]" GeneratePathProperty="true" />
     <None Include="$(PkgMeziantou_Framework_Unicode)/LICENSE.txt"

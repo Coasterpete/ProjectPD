@@ -151,8 +151,27 @@ public sealed partial class InputManager
         pointer.Sample = packet.Sample;
         ReconcileButtons(pointer, packet);
 
-        Visual? hit = UpdateHover(pointer, packet, snapshot);
+        Visual? hit = UpdateHover(pointer, packet, snapshot, out Visual? top);
         if (packet.Kind == PointerPacketKind.Leave || !IsCurrent()) { return; }
+        if (packet.ChangedButton == PointerButton.Primary)
+        {
+            if (packet.Kind == PointerPacketKind.Release && pointer.SuppressPrimaryRelease)
+            {
+                pointer.SuppressPrimaryRelease = false;
+                return;
+            }
+            if (packet.Kind == PointerPacketKind.Press)
+            {
+                pointer.SuppressPrimaryRelease = false;
+                if (snapshot is not null && packet.Sample.IsInClient && pointer.Capture is null &&
+                    (top is null || snapshot.IsCurrentInputPath(top, Tree)) &&
+                    InterceptPrimaryPress?.Invoke(top) == true)
+                {
+                    pointer.SuppressPrimaryRelease = true;
+                    return;
+                }
+            }
+        }
 
         Visual? target = pointer.Capture ?? hit;
         bool captured = pointer.Capture is not null;
@@ -162,7 +181,7 @@ public sealed partial class InputManager
 
         bool Eligible() => IsCurrent() && (captured
             ? ReferenceEquals(pointer.Capture, target)
-            : target is not null && snapshot?.IsCurrentInputPath(target, Tree) == true);
+            : target is { IsEffectivelyEnabled: true } && snapshot?.IsCurrentInputPath(target, Tree) == true);
 
         switch (packet.Kind)
         {
@@ -234,18 +253,23 @@ public sealed partial class InputManager
         bool IsCurrent() => binding == _bindingVersion && spatial == _spatialVersion;
     }
 
-    private Visual? UpdateHover(PointerInteraction pointer, PointerPacket packet, VisualSnapshot? snapshot)
+    private void UpdateHover(PointerInteraction pointer, PointerPacket packet, VisualSnapshot? snapshot) =>
+        UpdateHover(pointer, packet, snapshot, out _);
+
+    private Visual? UpdateHover(PointerInteraction pointer, PointerPacket packet, VisualSnapshot? snapshot, out Visual? top)
     {
+        top = null;
         Visual? hit = null;
         if (packet.Sample.IsInClient && snapshot is not null)
         {
-            Visual? top = snapshot.HitTest(new(packet.Sample.X, packet.Sample.Y))?.Visual;
-            if (top is not null && snapshot.IsCurrentInputPath(top, Tree)) { hit = top; }
+            top = snapshot.HitTest(new(packet.Sample.X, packet.Sample.Y))?.Visual;
+            if (top is { IsEffectivelyEnabled: true } && snapshot.IsCurrentInputPath(top, Tree)) { hit = top; }
         }
         Visual? previous = pointer.Over;
         if (!ReferenceEquals(previous, hit))
         {
             pointer.Over = hit;
+            PublishHover();
             ulong spatial = _spatialVersion;
             if (previous is not null)
             {
@@ -269,6 +293,7 @@ public sealed partial class InputManager
         if (pointer.Over is not { } previous) { return; }
 
         pointer.Over = null;
+        PublishHover();
         NotifyLoss(previous, InputEvents.PointerExited, new PointerEventArgs(
             new(pointer.Sample, PointerPacketKind.Leave), _presented));
     }
@@ -299,7 +324,7 @@ public sealed partial class InputManager
 
     private bool CanCapture(PointerInteraction pointer, Visual visual) =>
         !_changingNativeCapture && _peer is not null && !pointer.Canceling && !pointer.ReleasingCapture &&
-        visual.IsVisibleIn(Tree) && pointer.Sample.Buttons != PointerButtons.None &&
+        visual.IsInputEligible(Tree) && pointer.Sample.Buttons != PointerButtons.None &&
         (pointer.Capture is not null || pointer.Pressed.Any(static pressed => pressed is not null));
 
     private bool AcquireCapture(PointerInteraction pointer, Visual visual)
@@ -342,7 +367,7 @@ public sealed partial class InputManager
             }
             if (!peer.HasCapture(id)) { return false; }
             if (!requested || !ReferenceEquals(_peer, peer) || spatial != _spatialVersion ||
-                gesture != pointer.GestureVersion || !visual.IsVisibleIn(Tree))
+                gesture != pointer.GestureVersion || !visual.IsInputEligible(Tree))
             {
                 if (peer.HasCapture(id)) { peer.ReleaseCapture(id); }
                 return false;
@@ -409,7 +434,7 @@ public sealed partial class InputManager
         {
             _dispatch.Enqueue(() =>
             {
-                if (version == pointer.CaptureVersion && current.IsVisibleIn(Tree))
+                if (version == pointer.CaptureVersion && current.IsInputEligible(Tree))
                 {
                     Deliver(current, InputEvents.PointerCaptureChanged, new(id, previous, current, reason),
                         stillEligible: () => version == pointer.CaptureVersion);
@@ -507,6 +532,7 @@ public sealed partial class InputManager
         internal Drag? Drag;
         internal bool Canceling;
         internal bool ReleasingCapture;
+        internal bool SuppressPrimaryRelease;
         internal ulong GestureVersion;
         internal ulong CaptureVersion;
     }

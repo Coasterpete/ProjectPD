@@ -13,8 +13,10 @@ internal sealed class LayoutPass
     private readonly Dictionary<Visual, LayoutPlacement> _placements = new(ReferenceEqualityComparer.Instance);
     private Evaluation? _evaluation;
     private readonly LayoutCache? _previous;
+    private readonly Size2D _viewport;
+    private (LayoutElement Element, Rect2D Bounds)? _arranging;
 
-    private LayoutPass(LayoutCache? previous) => _previous = previous;
+    private LayoutPass(LayoutCache? previous, Size2D viewport) => (_previous, _viewport) = (previous, viewport);
 
     internal static LayoutState Prepare(LayoutElement root, Size2D viewport, LayoutState? previous)
     {
@@ -25,7 +27,7 @@ internal sealed class LayoutPass
             return previous!;
         }
 
-        var pass = new LayoutPass(cache);
+        var pass = new LayoutPass(cache, viewport);
         _active = pass;
         try
         {
@@ -115,7 +117,8 @@ internal sealed class LayoutPass
         {
             LayoutElement element = current.Child;
             Arrangement result;
-            if (_previous is not null && _previous.Elements.TryGetValue(element, out Arrangement? prior) &&
+            if (element.CanReuseArrangement && _previous is not null &&
+                _previous.Elements.TryGetValue(element, out Arrangement? prior) &&
                 prior.Revision == element.ArrangeRevision && prior.Slot == current.Slot &&
                 ReferenceEquals(prior.Measurement, current.Measurement))
             {
@@ -126,8 +129,9 @@ internal sealed class LayoutPass
                 Rect2D bounds = element.CalculateArrangement(current.Slot, current.Measurement.Extent);
                 var evaluation = new Evaluation(element) { Measurement = current.Measurement };
                 _evaluation = evaluation;
+                _arranging = (element, bounds);
                 try { element.EvaluateArrange(bounds); }
-                finally { _evaluation = null; }
+                finally { _evaluation = null; _arranging = null; }
 
                 IReadOnlyList<Visual> children = element.ChildNodes;
                 for (int index = 0; index < children.Count; index++)
@@ -149,6 +153,25 @@ internal sealed class LayoutPass
                 pending.Push(result.Children[index]);
             }
         }
+    }
+
+    internal static Size2D StagedViewport => _active?._viewport ??
+        throw new InvalidOperationException("Viewport requires an active layout pass.");
+
+    internal static bool TryGetStagedBounds(Visual visual, out Rect2D bounds)
+    {
+        if (_active?._arranging is { } current && current.Element == visual)
+        {
+            bounds = current.Bounds;
+            return true;
+        }
+        if (_active is { } pass && pass._placements.TryGetValue(visual, out LayoutPlacement placement))
+        {
+            bounds = placement.Bounds;
+            return true;
+        }
+        bounds = default;
+        return false;
     }
 
     private Measurement FindMeasurement(LayoutElement child)

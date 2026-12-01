@@ -9,5 +9,6 @@
     <InternalsVisibleTo Include="PD.Platform.Windows" />
     <InternalsVisibleTo Include="PD.Tests" />
     <InternalsVisibleTo Include="PD.Samples.Rendering" />
+    <InternalsVisibleTo Include="PD.Samples.Controls" />
   </ItemGroup>
 </Project>

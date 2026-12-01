@@ -21,7 +21,7 @@ public abstract class LayoutElement : Visual, ILayoutRoot
     public static readonly Property<Thickness> MarginProperty = Property<Thickness>.Register<LayoutElement>(
         nameof(Margin), new(default, PropertyEffects.Measure));
     public static readonly Property<Thickness> PaddingProperty = Property<Thickness>.Register<LayoutElement>(
-        nameof(Padding), new(default, PropertyEffects.Measure));
+        nameof(Padding), new(default, PropertyEffects.Measure, null, PropertyValueOptions.Styleable));
     public static readonly Property<LayoutAlignment> HorizontalAlignmentProperty = Property<LayoutAlignment>.Register<LayoutElement>(
         nameof(HorizontalAlignment), new(LayoutAlignment.Stretch, PropertyEffects.Arrange, Enum.IsDefined));
     public static readonly Property<LayoutAlignment> VerticalAlignmentProperty = Property<LayoutAlignment>.Register<LayoutElement>(
@@ -77,6 +77,7 @@ public abstract class LayoutElement : Visual, ILayoutRoot
     protected void ArrangeChild(LayoutElement child, Rect2D slot) => LayoutPass.ArrangeChild(this, child, slot);
 
     internal override void ValidateChild(Visual child, int newCount) { }
+    internal virtual bool CanReuseArrangement => true;
 
     LayoutState ILayoutRoot.PrepareLayout(Size2D viewport, LayoutState? previous) =>
         LayoutPass.Prepare(this, viewport, previous);

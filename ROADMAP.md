@@ -100,6 +100,13 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Associate native spatial input with a successfully presented retained snapshot and validate live ownership throughout routing.
 - Demonstrate keyboard navigation, transformed handles, captured panning, and editable weighted splines in the retained rendering sample. [M4 Phase A APIs and verification](docs/M4InputInfrastructure.md)
 
+## M4 Phase B controls, styling, and themes
+
+- Add desktop controls with portable behavior, keyboard and pointer interaction, drawing templates, and inspectable accessibility semantics.
+- Add typed style setters, selectors, inheritance, scoped resources, and runtime theme replacement through the retained property system.
+- Add committed Unicode text editing with a portable clipboard service, binary64 ranges, scrolling, and single-selection lists and dropdowns.
+- Demonstrate the same controls with two opt-in appearances in the standalone gallery. [M4 Phase B architecture and verification](docs/M4ControlsAndThemes.md) · [Control gallery](samples/PD.Samples.Controls/README.md)
+
 ## Permanent visual designer and code-generation objectives
 
 - Build a native cross-platform visual designer with drag-and-drop control placement, property editing, and live interface previews.
@@ -120,7 +127,8 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 | Milestone area | Scope |
 | --- | --- |
 | Advanced interaction | Qualify additional pointer devices, full IME composition, focus scopes, modal interaction, and operating-system drag-and-drop. |
-| Controls and themes | Build standard desktop controls, customizable themes and templates, property editors, and custom window chrome for handwritten and generated interfaces. |
+| Advanced controls and workspaces | Develop property editors, docking, custom window chrome, and application workspaces after owner review. |
+| Native accessibility | Qualify Windows UI Automation discovery, provider patterns, screen-reader interaction, and text ranges. |
 | Cross-platform integration | Qualify Linux and macOS backends and extend portable input, clipboard, display, DPI, cursor, and other system integration. |
 | Visual design, serialization, and C# generation | Build the native drag-and-drop designer around versioned design documents, editable geometry, and deterministic generation of readable C#. |
 | Application validation | Exercise the framework against applications such as QUANTUM DYNAMIX and SOUNDWAVE#. |

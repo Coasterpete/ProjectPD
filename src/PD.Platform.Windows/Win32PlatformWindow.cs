@@ -28,6 +28,10 @@ internal sealed class Win32PlatformWindow(WindowsPlatformBackend backend) : IPla
     private EventHandler? _closed;
 
     internal nint Handle => GetOpenWindow().Handle;
+    internal nint ClipboardHandle
+    {
+        get { backend.VerifyAccess(); return IsOpen ? Handle : 0; }
+    }
     private bool IsOpen => _lifetime is WindowLifetime.Open or WindowLifetime.Closing;
 
     public string Title

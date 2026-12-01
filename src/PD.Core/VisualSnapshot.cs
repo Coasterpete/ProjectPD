@@ -165,5 +165,6 @@ internal sealed class SnapshotNode(Visual visual, VisualPlacement placement, Aff
     internal readonly bool ClipToBounds = clipToBounds;
     internal readonly Path2D? Clip = clip;
     internal readonly Path2D? Geometry = geometry;
+    internal object? InteractionState;
     internal int LastChild = -1;
 }
