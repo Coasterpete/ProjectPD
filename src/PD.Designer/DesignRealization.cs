@@ -120,7 +120,7 @@ internal sealed class DesignRealization : IDisposable
         }
     }
 
-    private static void ApplyProperties(LayoutElement visual, DesignElement element,
+    internal static void ApplyProperties(LayoutElement visual, DesignElement element,
         DesignControlDescriptor descriptor, DesignSlotDescriptor slot, ImmutableDictionary<string, DesignValue> resources)
     {
         var pending = element.Properties.Select(pair =>
@@ -141,6 +141,13 @@ internal sealed class DesignRealization : IDisposable
         foreach (var item in pending.OrderBy(item => PropertyOrder(item.Property)).ThenBy(item => item.Property.Name, StringComparer.Ordinal))
         {
             if (rangeBounds && (item.Property == RangeControl.MinimumProperty || item.Property == RangeControl.MaximumProperty)) { continue; }
+            if (rangeBounds && item.Property == RangeControl.ValueProperty &&
+                item.Value is double value && BitConverter.DoubleToInt64Bits(value) == long.MinValue)
+            {
+                // SetRange authors a local value. Clear the numeric-equal positive zero before
+                // assigning the document's explicit negative zero.
+                visual.ClearLocalValue(item.Property);
+            }
             if (!visual.TrySetLocalValue(item.Property, item.Value, out string? error))
             {
                 throw new DesignRejection($"{item.Property.Name}: {error}");
@@ -156,7 +163,7 @@ internal sealed class DesignRealization : IDisposable
         }
     }
 
-    private static int PropertyOrder(PropertyDefinition property)
+    internal static int PropertyOrder(PropertyDefinition property)
     {
         if (property == ItemsControl.ItemsProperty || property == TextBox.MaxLengthProperty ||
             property == LayoutElement.MinWidthProperty || property == LayoutElement.MinHeightProperty) { return -1; }

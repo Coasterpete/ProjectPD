@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using PD.Controls;
+using PD.Layout;
 using PD.Platform;
 
 namespace PD.Designer;
@@ -31,6 +33,7 @@ internal sealed class DesignModel
         ValidateWindow(window, document.Resources);
 
         var handlers = new HashSet<string>(StringComparer.Ordinal);
+        ReadHandlers(window.EventHandlers, registry.WindowEvents);
         if (window.Content is { } content) { Visit(content, window.Id, null, DesignValues.WindowSlot); }
         if (handlers.Overlaps(model.Names))
         {
@@ -67,15 +70,7 @@ internal sealed class DesignModel
                 }
                 _ = DesignValues.Resolve(property.Value, definition.Property.ValueType, document.Resources);
             }
-            foreach (var entry in element.EventHandlers)
-            {
-                if (entry.Value is null || !DesignValues.IsIdentifier(entry.Value) ||
-                    !descriptor.Events.Any(item => item.Id == entry.Key))
-                {
-                    throw new DesignRejection($"Invalid handler declaration for '{entry.Key}'.");
-                }
-                handlers.Add(entry.Value);
-            }
+            ReadHandlers(element.EventHandlers, descriptor.Events);
 
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (DesignChild child in element.Children)
@@ -101,6 +96,20 @@ internal sealed class DesignModel
                 Visit(child.Element, element.Id, child, childSlot);
             }
         }
+
+        void ReadHandlers(System.Collections.Immutable.ImmutableDictionary<string, string> declarations,
+            System.Collections.Immutable.ImmutableArray<DesignEventDescriptor> events)
+        {
+            foreach (var entry in declarations)
+            {
+                if (entry.Value is null || !DesignValues.IsIdentifier(entry.Value) ||
+                    !events.Any(item => item.Id == entry.Key))
+                {
+                    throw new DesignRejection($"Invalid handler declaration for '{entry.Key}'.");
+                }
+                handlers.Add(entry.Value);
+            }
+        }
     }
 
     internal static DesignPropertyDescriptor? FindProperty(
@@ -116,6 +125,73 @@ internal sealed class DesignModel
 
     internal bool Contains(Guid id, Guid windowId) => id == windowId || Nodes.ContainsKey(id);
 
+    internal void ValidateRelationships(DesignDocument document, DesignControlRegistry registry)
+    {
+        foreach (var node in Nodes.Values)
+        {
+            var element = node.Element;
+            var properties = element.Properties;
+            var resources = document.Resources;
+            var runtimeType = registry.Get(element.TypeId).RuntimeType;
+            CheckExtent("min-width", "max-width");
+            CheckExtent("min-height", "max-height");
+            if (typeof(RangeControl).IsAssignableFrom(runtimeType))
+            {
+                double min = DesignValues.Read(properties, "minimum", resources, 0d);
+                double max = DesignValues.Read(properties, "maximum", resources, 100d);
+                if (min > max || !double.IsFinite(max - min))
+                {
+                    throw new DesignRejection($"Element {element.Id} has invalid range endpoints.");
+                }
+            }
+            if (runtimeType == typeof(GridPanel))
+            {
+                var rows = DesignValues.Read(properties, "rows", resources, ImmutableArray<GridTrack>.Empty);
+                var columns = DesignValues.Read(properties, "columns", resources, ImmutableArray<GridTrack>.Empty);
+                foreach (var child in element.Children)
+                {
+                    CheckTrack(child.Element, BuiltInDesignControls.Row, BuiltInDesignControls.RowSpan, Math.Max(1, rows.Length));
+                    CheckTrack(child.Element, BuiltInDesignControls.Column, BuiltInDesignControls.ColumnSpan, Math.Max(1, columns.Length));
+                }
+            }
+
+            void CheckExtent(string minId, string maxId)
+            {
+                double min = DesignValues.Read(properties, minId, resources, 0d);
+                double? max = DesignValues.Read<double?>(properties, maxId, resources, null);
+                if (min < 0 || max < min) { throw new DesignRejection($"Element {element.Id} has invalid size limits."); }
+            }
+
+            void CheckTrack(DesignElement child, string positionId, string spanId, int count)
+            {
+                int position = DesignValues.Read(child.Properties, positionId, resources, 0);
+                int span = DesignValues.Read(child.Properties, spanId, resources, 1);
+                if (position < 0 || position >= count || span < 1 || span > count - position)
+                {
+                    throw new DesignRejection($"Grid child {child.Id} has a cell or span outside the authored tracks.");
+                }
+            }
+        }
+    }
+
+    internal void ValidateBuiltInProperties(DesignDocument document, DesignControlRegistry builtIn)
+    {
+        foreach (var node in Nodes.Values)
+        {
+            if (node.Element.Properties.Count == 0 || !builtIn.TryGet(node.Element.TypeId, out var descriptor) ||
+                node.Element.Properties.Keys.Any(key => FindProperty(descriptor!, node.Slot, key) is null)) { continue; }
+            try
+            {
+                DesignRealization.ApplyProperties(descriptor!.CreateVisual(), node.Element, descriptor,
+                    node.Slot, document.Resources);
+            }
+            catch (Exception error) when (error is DesignRejection or ArgumentException or InvalidOperationException)
+            {
+                throw new DesignRejection($"Element {node.Element.Id} ({node.Element.TypeId}): {error.Message}");
+            }
+        }
+    }
+
     private static void ValidateWindow(DesignWindow window, ImmutableDictionary<string, DesignValue> resources)
     {
         foreach (var assignment in window.Properties)
@@ -126,7 +202,7 @@ internal sealed class DesignModel
                 throw new DesignRejection($"Unknown window property '{assignment.Key}'.");
             }
             object? value = DesignValues.Resolve(assignment.Value, property.ValueType, resources);
-            if ((assignment.Key == "title" && value is null) ||
+            if ((assignment.Key == "title" && (value is null || value is string title && title.Contains('\0'))) ||
                 (value is WindowSize size && (size.Width <= 0 || size.Height <= 0)))
             {
                 throw new DesignRejection($"Invalid value for '{property.DisplayName}'.");

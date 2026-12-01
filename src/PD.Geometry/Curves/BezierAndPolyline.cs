@@ -16,6 +16,7 @@ public sealed class SegmentCurve2D : Curve2D
     public SegmentCurve2D(Point2D start, PathSegment2D segment)
     {
         ArgumentNullException.ThrowIfNull(segment);
+        AuthoredStart = start;
         Segment = segment;
         (_controls, _knots) = segment switch
         {
@@ -36,6 +37,7 @@ public sealed class SegmentCurve2D : Curve2D
     }
 
     public PathSegment2D Segment { get; }
+    public Point2D AuthoredStart { get; }
     public override ParameterInterval Domain => CurveNumerics.UnitDomain;
     public override bool IsClosed => _controls[0] == _controls[^1];
     internal ReadOnlySpan<Point2D> Controls => _controls;

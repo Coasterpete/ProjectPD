@@ -85,7 +85,9 @@ M5 Phase A adds a Windows visual designer built with ProjectPD. Start with an em
 dotnet run --project src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64
 ```
 
-Use the property inspector to clear a local assignment or edit layout tracks and collection items. The artboard supports wheel zoom, middle-button pan, Fit, grid snapping, and alignment guides. Hold Shift to bypass snapping during a gesture. Phase A designs live in memory. Phase B will store designs and generate readable C# in a separate `MainWindow.g.cs` alongside handwritten `MainWindow.cs`. Generated applications will use the public ProjectPD APIs. [Designer architecture and usage](docs/M5DesignerArchitecture.md)
+Use the inspector to edit local assignments, layout tracks, collection items, and event declarations. The artboard supports wheel zoom, middle-button pan, Fit, grid snapping, and alignment guides. Hold Shift to bypass snapping during a gesture.
+
+Save a versioned `.pdform` design, reopen it, and inspect generated C#. Export the form to an application project with `MainWindow.g.cs` alongside developer-owned `MainWindow.cs` and `Program.cs`. Explicit Build and Run commands target a trusted local project. Designer Preview remains an isolated realization. [Developer tutorial](docs/M5DesignerTutorial.md) · [Form format](docs/PdformV1.md) · [Designer architecture](docs/M5DesignerArchitecture.md)
 
 ## Build and test
 
@@ -153,3 +155,5 @@ Phase D verifies all 289 existing cases and the eight diagnostic frame hashes in
 M4 Phase C passed 403 tests in each Windows Debug and Release x64/x86 configuration, including all 383 Phase B identities and eight original diagnostic hashes. [Workspace verification and performance](docs/M4WorkspaceArchitecture.md#verification-and-performance)
 
 M5 Phase A passed 427 tests in each Windows configuration, including the 403 Phase C cases and eight original frame hashes. Release x64 and x86 desktop runs exercised the designer from toolbox placement through interactive Preview at 96 DPI. [Designer verification, screenshots, and measurements](artifacts/m5-designer/CompletionReport.md)
+
+M5 Phase B passed 436 tests in each Windows Debug and Release x64/x86 configuration, including all 427 Phase A identities and eight original frame hashes. The independent application and advanced asset fixtures built in all four configurations. The Windows desktop run verified save and reopen, generated event execution, and code-behind preservation across regeneration. [Phase B completion evidence](artifacts/m5-phase-b/CompletionReport.md)

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using PD.Controls;
 using PD.Core;
 using PD.Geometry;
+using PD.Input;
 using PD.Layout;
 
 namespace PD.Designer;
@@ -138,7 +139,7 @@ internal static class BuiltInDesignControls
         return new(type, name, category, typeof(T), () => new T(),
             [.. specific.Concat(common).Select(property =>
                 new DesignPropertyDescriptor(PropertyId(property.Name), PropertyLabel(property.Name), property))],
-            slots.IsDefault ? [] : slots, events.IsDefault ? [] : events, InitialCanvasSize: size,
+            slots.IsDefault ? [] : slots, EventDescriptors<T>(events), InitialCanvasSize: size,
             CreateInitialTemplate: template is not null || initial is not null
                 ? () =>
                 {
@@ -146,6 +147,35 @@ internal static class BuiltInDesignControls
                     return element with { TypeId = type, Properties = initial ?? element.Properties };
                 }
                 : null);
+    }
+
+    private static ImmutableArray<DesignEventDescriptor> EventDescriptors<T>(ImmutableArray<DesignEventDescriptor> events)
+    {
+        var result = ImmutableArray.CreateBuilder<DesignEventDescriptor>();
+        foreach (var entry in events.IsDefault ? [] : events)
+        {
+            result.Add(entry with { HandlerEventArgsType = entry.Id switch
+            {
+                "activated" => typeof(ActivationEventArgs),
+                "checked-changed" => typeof(ValueChangedEventArgs<bool>),
+                "value-changed" => typeof(ValueChangedEventArgs<double>),
+                "text-changed" => typeof(ValueChangedEventArgs<string>),
+                "selection-changed" => typeof(ValueChangedEventArgs<int>),
+                _ => throw new InvalidOperationException($"Missing built-in event mapping for {entry.Id}.")
+            }});
+        }
+        if (typeof(T) == typeof(TabControl) || typeof(T) == typeof(TreeView))
+        {
+            result.Add(new("selection-changed", "Selection changed") { HandlerEventArgsType = typeof(ValueChangedEventArgs<string>) });
+        }
+        result.AddRange((ReadOnlySpan<DesignEventDescriptor>)
+        [
+            new DesignEventDescriptor("pointer-pressed", "Pointer pressed") { HandlerEventArgsType = typeof(PointerEventArgs) },
+            new DesignEventDescriptor("pointer-released", "Pointer released") { HandlerEventArgsType = typeof(PointerEventArgs) },
+            new DesignEventDescriptor("key-pressed", "Key pressed") { HandlerEventArgsType = typeof(KeyEventArgs) },
+            new DesignEventDescriptor("key-released", "Key released") { HandlerEventArgsType = typeof(KeyEventArgs) }
+        ]);
+        return result.ToImmutable();
     }
 
     private static string DisplayName(string name) => string.Concat(name.Select((ch, index) =>

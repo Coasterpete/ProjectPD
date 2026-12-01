@@ -251,6 +251,7 @@ public sealed class DesignerSession : IDisposable
         DesignEdit.SetSlotProperty property => $"Edit {property.PropertyId}",
         DesignEdit.SetWindowSize => "Resize window",
         DesignEdit.SetResource => "Edit resource",
+        DesignEdit.SetAssetLicense => "Edit asset license",
         DesignEdit.SetEventHandler => "Edit handler declaration",
         DesignEdit.Batch batch => batch.Description,
         _ => "Edit design"

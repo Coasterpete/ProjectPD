@@ -45,12 +45,19 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
             case DesignEdit.SetResource resource:
                 Document = Document with { Resources = Set(Document.Resources, resource.Key, resource.Value) };
                 break;
+            case DesignEdit.SetAssetLicense asset:
+                Document = Document with { AssetLicenses = Set(Document.AssetLicenses, asset.Sha256, asset.License) };
+                break;
             case DesignEdit.SetEventHandler handler:
-                Update(handler.Id, element => element with
+                if (handler.Id == Document.Window.Id)
                 {
-                    EventHandlers = handler.HandlerName is { } name ? element.EventHandlers.SetItem(handler.EventId, name)
-                        : element.EventHandlers.Remove(handler.EventId)
-                });
+                    SetWindow(Document.Window with { EventHandlers = Set(Document.Window.EventHandlers, handler.EventId, handler.HandlerName) });
+                }
+                else
+                {
+                    Update(handler.Id, element => element with
+                        { EventHandlers = Set(element.EventHandlers, handler.EventId, handler.HandlerName) });
+                }
                 break;
             case DesignEdit.Batch batch when !batch.Edits.IsDefault:
                 foreach (var item in batch.Edits) { Apply(item); }
@@ -356,9 +363,11 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     internal static DesignDocument Normalize(DesignDocument document) => document with
     {
         Resources = Ordinal(document.Resources),
+        AssetLicenses = Ordinal(document.AssetLicenses),
         Window = document.Window with
         {
             Properties = Ordinal(document.Window.Properties),
+            EventHandlers = Ordinal(document.Window.EventHandlers),
             Content = document.Window.Content is { } root ? Copy(root) : null
         }
     };
@@ -389,11 +398,16 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
         ImmutableDictionary<string, DesignValue> items, string key, DesignValue? value) =>
         value is null ? items.Remove(key) : items.SetItem(key, value);
 
+    private static ImmutableDictionary<string, T> Set<T>(ImmutableDictionary<string, T> items, string key, T? value)
+        where T : class => value is null ? items.Remove(key) : items.SetItem(key, value);
+
     internal static bool SameDocument(DesignDocument first, DesignDocument second) =>
         first.Id == second.Id && first.Window.Id == second.Window.Id && first.Window.Name == second.Window.Name &&
         first.Window.ClientSize == second.Window.ClientSize &&
         SameMap(first.Window.Properties, second.Window.Properties, DesignValues.Equal) &&
+        SameMap(first.Window.EventHandlers, second.Window.EventHandlers, (a, b) => a == b) &&
         SameMap(first.Resources, second.Resources, DesignValues.Equal) &&
+        SameMap(first.AssetLicenses, second.AssetLicenses, (a, b) => a == b) &&
         SameElement(first.Window.Content, second.Window.Content);
 
     private static bool SameElement(DesignElement? first, DesignElement? second)

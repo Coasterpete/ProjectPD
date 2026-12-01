@@ -2,7 +2,9 @@ using System.Collections.Immutable;
 using PD.Controls;
 using PD.Core;
 using PD.Geometry;
+using PD.Input;
 using PD.Layout;
+using PD.Platform;
 
 namespace PD.Designer;
 
@@ -13,7 +15,10 @@ public sealed record DesignPropertyDescriptor(string Id, string DisplayName, Pro
 public sealed record DesignSlotPropertyDescriptor(
     string Id, string DisplayName, Type ValueType, object? DefaultValue);
 
-public sealed record DesignEventDescriptor(string Id, string DisplayName);
+public sealed record DesignEventDescriptor(string Id, string DisplayName)
+{
+    public Type? HandlerEventArgsType { get; init; }
+}
 public sealed record DesignSlotChild(DesignChild Child, LayoutElement Visual);
 
 public sealed record DesignSlotDescriptor(
@@ -49,6 +54,14 @@ public sealed class DesignControlRegistry
     }
 
     public static DesignControlRegistry CreateBuiltIn() => new(BuiltInDesignControls.Descriptors());
+
+    public ImmutableArray<DesignEventDescriptor> WindowEvents { get; } =
+    [
+        new("closing", "Closing") { HandlerEventArgsType = typeof(WindowClosingEventArgs) },
+        new("closed", "Closed") { HandlerEventArgsType = typeof(EventArgs) },
+        new("size-changed", "Size changed") { HandlerEventArgsType = typeof(WindowSizeChangedEventArgs) },
+        new("scale-changed", "Scale changed") { HandlerEventArgsType = typeof(WindowScaleChangedEventArgs) }
+    ];
 
     public DesignControlRegistry With(DesignControlDescriptor descriptor) => new(_descriptors.Values.Append(descriptor));
 
@@ -131,7 +144,9 @@ public sealed class DesignControlRegistry
         {
             ArgumentNullException.ThrowIfNull(designEvent);
             if (string.IsNullOrWhiteSpace(designEvent.Id) || !ids.Add(designEvent.Id) ||
-                string.IsNullOrWhiteSpace(designEvent.DisplayName))
+                string.IsNullOrWhiteSpace(designEvent.DisplayName) ||
+                (designEvent.HandlerEventArgsType is { } args &&
+                 (!typeof(EventArgs).IsAssignableFrom(args) || args.ContainsGenericParameters)))
             {
                 throw new ArgumentException("Invalid event descriptor.", nameof(control));
             }

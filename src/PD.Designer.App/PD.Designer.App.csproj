@@ -8,11 +8,16 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PD.Tests" />
     <ProjectReference Include="../PD.Designer/PD.Designer.csproj" />
+    <ProjectReference Include="../PD.Serialization/PD.Serialization.csproj" />
     <ProjectReference Include="../PD.Platform.Windows/PD.Platform.Windows.csproj" />
     <ProjectReference Include="../PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
     <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Regular.ttf;../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Bold.ttf"
                       LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="FormAppearance.cs" LogicalName="ProjectPD.Scaffold.FormAppearance.cs" />
+    <EmbeddedResource Include="app.manifest" LogicalName="ProjectPD.Scaffold.app.manifest" />
+    <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/Noto-OFL.txt" LogicalName="ProjectPD.Scaffold.Noto-OFL.txt" />
     <None Include="../../samples/PD.Samples.Rendering/Assets/Fonts/Noto-OFL.txt" TargetPath="ThirdParty/Fonts/Noto-OFL.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

@@ -2,30 +2,68 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using PD.Controls;
 using PD.Core;
 using PD.Geometry;
 using PD.Input;
 using PD.Layout;
 using PD.Platform;
+using PD.Serialization;
+using PD.Serialization.CSharp;
 
 namespace PD.Designer.App;
 
 internal static class DesignerBenchmarks
 {
-    internal static void Run(string path)
+    internal static void Run(string path, bool authoringOnly = false)
     {
         File.WriteAllText(path, "elements,workload,samples,first_ms,p50_ms,p95_ms,p99_ms,managed_bytes_per_operation\n");
         var dispatcher = new BenchmarkDispatcher();
         var appearance = new DesignerAppearance();
         var services = new DesignerPreviewServices(appearance.Text, appearance.Theme);
         var registry = DesignControlRegistry.CreateBuiltIn();
+        var codec = new DesignDocumentCodec(registry, appearance.Assets);
+        var generator = new CSharpFormGenerator(registry);
         var empty = ImmutableDictionary<string, DesignValue>.Empty;
 
         foreach (int size in new[] { 100, 1000, 5000 })
         {
             Measure(size, "construct_document", () => GC.KeepAlive(BuildDocument(size)));
             DesignDocument document = BuildDocument(size);
+            if (authoringOnly)
+            {
+                Measure(size, "serialize_validated_document", () => codec.Write(Stream.Null, document));
+                byte[] data = Pack(codec, document);
+                Measure(size, "parse_json", () => JsonDocument.Parse(data).Dispose());
+                Measure(size, "validate_model_and_properties", () => FormatRules.ValidateModel(document, registry));
+                Measure(size, "read_validate_document", () =>
+                {
+                    using var stream = new MemoryStream(data, writable: false);
+                    GC.KeepAlive(codec.Read(stream));
+                });
+                var image = ((DesignLiteral<PD.Rendering.Images.RasterImage>)appearance.CreateResources()["sample-image"]).Value;
+                Measure(size, "decode_reference_png", () => GC.KeepAlive(appearance.Assets.Images.DecodeForAuthoring(image.EncodedSource)));
+                Measure(size, "generate_csharp", () => GC.KeepAlive(generator.Generate(document, new("Benchmarks"))));
+                var bundle = generator.Generate(document, new("Benchmarks"));
+                var directory = Directory.CreateTempSubdirectory("pd-publication-benchmark-");
+                try
+                {
+                    int iteration = 0;
+                    Measure(size, "publish_bundle_to_disk", () =>
+                    {
+                        // A fresh subdirectory measures publication without hiding it behind unchanged hashes.
+                        var target = directory.CreateSubdirectory($"run{++iteration}");
+                        GeneratedPublication.Publish(target.FullName, document.Id, document.Window.Name, bundle.Files);
+                    });
+                }
+                finally { directory.Delete(recursive: true); }
+                Measure(size, "realize_document", () =>
+                {
+                    using var candidate = new DesignerSession(dispatcher, registry, document, services);
+                });
+                continue;
+            }
             Measure(size, "realize_document", () =>
             {
                 using var candidate = new DesignerSession(dispatcher, registry, document, services);
@@ -134,6 +172,13 @@ internal static class DesignerBenchmarks
 
             double Percentile(double p) => times[(int)Math.Ceiling(times.Length * p) - 1];
         }
+    }
+
+    private static byte[] Pack(DesignDocumentCodec codec, DesignDocument document)
+    {
+        using var stream = new MemoryStream();
+        codec.Write(stream, document);
+        return stream.ToArray();
     }
 
     private static DesignDocument BuildDocument(int count)

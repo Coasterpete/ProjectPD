@@ -7,6 +7,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PD.Tests" />
     <InternalsVisibleTo Include="PD.Designer.App" />
+    <InternalsVisibleTo Include="PD.Serialization" />
     <ProjectReference Include="../PD.Controls/PD.Controls.csproj" />
     <ProjectReference Include="../PD.Core/PD.Core.csproj" />
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />

@@ -1,0 +1,680 @@
+using System.Collections.Immutable;
+using System.Text;
+using PD.Controls;
+using PD.Core;
+using PD.Input;
+using PD.Layout;
+using PD.Platform;
+using PD.Platform.Windows;
+using PD.Rendering.Skia;
+using PD.Serialization;
+using PD.Themes;
+
+namespace PD.Designer.App;
+
+internal sealed partial class DesignerWorkspace
+{
+    private readonly DocumentFiles _files;
+    private readonly ProjectExporter _exporter;
+    private IPlatformBackend? _backend;
+    private IPlatformWindow? _owner;
+    private IFileDialogService? _dialogs;
+    private bool _documentOpen, _modalOpen, _fileBusy, _closeAllowed;
+    private string? _documentPath, _savedFileHash, _savedContentHash, _documentTitle;
+    private DesignDocument? _savedContent, _comparedContent;
+    private bool _contentIsDirty;
+    private string _sourceNamespace = "ProjectPD.Application";
+    private string? _projectPath;
+    private DesignDocument? _exportedDocument;
+    private CancellationTokenSource? _buildCancellation;
+    private (BuildResult Result, string Identity, DesignDocument Document)? _lastBuild;
+    private readonly ScrollViewer _events = new() { AccessibleName = "Events inspector" };
+    private bool _showEvents;
+    private Guid _inspectedId;
+    private long _inspectedVersion = -1;
+
+    private bool IsDirty
+    {
+        get
+        {
+            if (!_documentOpen) { return false; }
+            var document = _session.Document;
+            if (_savedContent is { } saved && (ReferenceEquals(saved, document) || DesignDraft.SameDocument(saved, document)))
+            {
+                return false;
+            }
+            if (!ReferenceEquals(_comparedContent, document))
+            {
+                _comparedContent = document;
+                // Most edits differ structurally. Try canonical equality when a document has a baseline.
+                _contentIsDirty = true;
+                if (_savedContentHash is { } baseline)
+                {
+                    try { _contentIsDirty = _files.ContentIdentity(document) != baseline; }
+                    catch (DesignAuthoringException) { }
+                }
+            }
+            return _contentIsDirty;
+        }
+    }
+
+    internal void AttachFileCommands(IPlatformBackend backend, IPlatformWindow owner, IFileDialogService dialogs,
+        bool confirmOnClose)
+    {
+        _backend = backend;
+        _owner = owner;
+        _dialogs = dialogs;
+        if (confirmOnClose)
+        {
+            owner.Closing += (_, args) =>
+            {
+                if (_closeAllowed) { return; }
+                if (!_modalOpen && !_fileBusy && !IsDirty) { return; }
+                args.Cancel = true;
+                if (!_modalOpen && !_fileBusy)
+                {
+                    _dispatcher.Post(() => FileCommand(() => ReplaceIfConfirmed(() =>
+                    {
+                        _closeAllowed = true;
+                        try { owner.Close(); }
+                        finally { _closeAllowed = false; }
+                    })));
+                }
+            };
+        }
+        RefreshDocumentTitle();
+    }
+
+    private ImmutableArray<MenuItem> FileMenu() =>
+    [
+        Menu("New design", NewDesign),
+        Menu("Open…", () => FileCommand(OpenDesign)),
+        Menu("Save", () => FileCommand(() => SaveDesign(false))),
+        Menu("Save As…", () => FileCommand(() => SaveDesign(true))),
+        Menu("Close design", () => FileCommand(() => ReplaceIfConfirmed(() => InstallNewDesign(open: false)))),
+        Menu("Import image resource…", () => FileCommand(ImportRaster)),
+        Menu("Asset licenses…", () => FileCommand(EditAssetLicenses)),
+        Menu("Generated source…", () => FileCommand(ShowGeneratedSource)),
+        Menu("Export C#…", () => FileCommand(() => ExportApplication(newProject: false)))
+    ];
+
+    private ImmutableArray<MenuItem> ApplicationMenu() =>
+    [
+        Menu("Create application project…", () => FileCommand(() => ExportApplication(newProject: true))),
+        Menu("Select application project…", () => FileCommand(SelectProject)),
+        Menu("Build…", () => FileCommand(ChooseBuild)),
+        Menu("Build results…", () => FileCommand(() =>
+        {
+            if (_buildOutput is { } output) { ShowText("Build results", output); }
+        })),
+        Menu("Cancel build", () => _buildCancellation?.Cancel()),
+        Menu("Run", () => FileCommand(RunApplication))
+    ];
+
+    private void InitializeFileState(bool open, string? path, string? fileHash, string? contentHash)
+    {
+        _documentOpen = open;
+        _documentPath = path;
+        _savedFileHash = fileHash;
+        _savedContent = open ? _session.Document : null;
+        _savedContentHash = contentHash;
+        _comparedContent = null;
+        _documentTitle = null;
+        _projectPath = null;
+        _exportedDocument = null;
+        _lastBuild = null;
+        _inspectedVersion = -1;
+    }
+
+    private void RefreshDocumentTitle()
+    {
+        string title = !_documentOpen ? "ProjectPD Designer" :
+            $"{(IsDirty ? "*" : "")}{(_documentPath is null ? _session.Document.Window.Name : Path.GetFileName(_documentPath))} — ProjectPD Designer";
+        if (_owner is not null && title != _documentTitle)
+        {
+            _owner.Title = title;
+            _documentTitle = title;
+        }
+    }
+
+    private void FileCommand(Action action)
+    {
+        if (_fileBusy || _modalOpen || _disposed) { return; }
+        _fileBusy = true;
+        try { action(); }
+        catch (Exception error) when (IsFileFailure(error)) { Report(error.Message); }
+        finally { _fileBusy = false; }
+    }
+
+    private static bool IsFileFailure(Exception error) => error is IOException or UnauthorizedAccessException or
+        ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or
+        System.Text.Json.JsonException or System.ComponentModel.Win32Exception;
+
+    private void ReplaceIfConfirmed(Action replace)
+    {
+        if (!IsDirty) { replace(); return; }
+        var text = new TextBlock
+        {
+            Text = "Save changes to the current design before continuing?", Wrap = PD.Rendering.Text.TextWrap.Word
+        };
+        ShowPanel("Unsaved design", new(470, 125), text,
+            ("Save", () => FileCommand(() => { if (SaveDesign(false)) { replace(); } })),
+            ("Discard", () => FileCommand(replace)), ("Cancel", null));
+    }
+
+    private void OpenDesign()
+    {
+        if (_owner is null || _dialogs is null) { return; }
+        string? path = _dialogs.ShowOpenFile(_owner, FormPicker("Open ProjectPD design"));
+        if (path is null) { return; }
+        // Parse before asking to discard anything. A realization is prepared before publishing the candidate.
+        var loaded = _files.Open(path);
+        ReplaceIfConfirmed(() =>
+        {
+            if (FilePublication.Fingerprint(path) != loaded.Fingerprint)
+            {
+                if (!string.Equals(path, _documentPath, StringComparison.OrdinalIgnoreCase) ||
+                    FilePublication.Fingerprint(path) != _savedFileHash)
+                {
+                    throw new IOException("The selected design changed after opening the picker. Open it again.");
+                }
+                loaded = _files.Open(path);
+            }
+            InstallDocument(loaded.Document, open: true, Path.GetFullPath(path), loaded.Fingerprint);
+            Report("Opened " + Path.GetFileName(path));
+        });
+    }
+
+    private FileDialogOptions FormPicker(string title) => new(title, InitialDirectory(),
+        _documentPath is null ? _session.Document.Window.Name : Path.GetFileName(_documentPath),
+        "pdform", [new("ProjectPD designs", "*.pdform")]);
+
+    private string? InitialDirectory() => _documentPath is { } path ? Path.GetDirectoryName(path) : null;
+
+    private bool SaveDesign(bool saveAs)
+    {
+        if (!_documentOpen) { Report("Open or create a design first."); return false; }
+        string? path = saveAs ? null : _documentPath;
+        if (path is null)
+        {
+            if (_owner is null || _dialogs is null) { return false; }
+            path = _dialogs.ShowSaveFile(_owner, FormPicker("Save ProjectPD design"));
+            if (path is null) { return false; }
+        }
+        path = Path.GetFullPath(path);
+        if (!Path.GetExtension(path).Equals(".pdform", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IOException("Choose a .pdform filename.");
+        }
+        string? expected = string.Equals(path, _documentPath, StringComparison.OrdinalIgnoreCase)
+            ? _savedFileHash : FilePublication.Fingerprint(path);
+        string hash = _files.Save(path, _session.Document, expected);
+        MarkSaved(path, hash);
+        Report("Saved " + Path.GetFileName(path));
+        return true;
+    }
+
+    private void MarkSaved(string path, string fingerprint)
+    {
+        _documentPath = path;
+        _savedFileHash = fingerprint;
+        _savedContent = _session.Document;
+        _savedContentHash = fingerprint;
+        _comparedContent = null;
+        RefreshDocumentTitle();
+    }
+
+    private void ShowGeneratedSource()
+    {
+        if (!_documentOpen) { Report("Open or create a design first."); return; }
+        var generated = _exporter.Generate(_session.Document, _sourceNamespace);
+        var file = generated.Files.First(file => file.RelativePath.EndsWith(".g.cs", StringComparison.Ordinal));
+        Guid element = _session.SelectedIds.LastOrDefault();
+        string title = generated.Declarations.TryGetValue(element, out var selected)
+            ? $"{file.RelativePath} — selected declaration at line {selected.Line}" : file.RelativePath;
+        string source = Encoding.UTF8.GetString(file.Bytes.AsSpan());
+        ShowText(title, source, selected?.Line ?? 1);
+        Report("Generated " + file.RelativePath);
+    }
+
+    private void ExportApplication(bool newProject)
+    {
+        if (!_documentOpen || _owner is null || _dialogs is null) { Report("Open or create a design first."); return; }
+        string? folder = _dialogs.ShowSelectFolder(_owner,
+            newProject ? "Choose an empty application project folder" : "Choose the application project folder", InitialDirectory());
+        if (folder is null) { return; }
+        var name = new TextBox { Text = _sourceNamespace, Height = 30, AccessibleName = "Generated C# namespace" };
+        var fields = new StackPanel { Spacing = 6 };
+        fields.AddChild(Label("C# namespace"));
+        fields.AddChild(name);
+        var stub = new CheckBox { Content = Label("Create initial handwritten code-behind and handler stubs"), Height = 31 };
+        if (newProject) { fields.AddChild(stub); }
+        ShowPanel(newProject ? "Create application project" : "Export generated form", new(590, newProject ? 162 : 132),
+            fields, (newProject ? "Create" : "Export", () => FileCommand(() =>
+            {
+                if (newProject)
+                {
+                    var created = _exporter.CreateProject(folder, _session.Document, name.Text.Trim(), stub.IsChecked);
+                    SetProject(created.Project);
+                    _exportedDocument = _session.Document;
+                    MarkSaved(created.Design, created.Fingerprint);
+                    Report("Created " + created.Project);
+                }
+                else
+                {
+                    _exporter.ExportForm(folder, _session.Document, name.Text.Trim());
+                    if (string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.GetDirectoryName(_projectPath),
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        _exportedDocument = _session.Document;
+                    }
+                    _lastBuild = null;
+                    Report("Exported generated C# to " + folder);
+                }
+                _sourceNamespace = name.Text.Trim();
+            })), ("Cancel", null));
+    }
+
+    private void ImportRaster()
+    {
+        if (!Designing || _owner is null || _dialogs is null) { Report("Open a design and switch to Design mode first."); return; }
+        string? path = _dialogs.ShowOpenFile(_owner, new("Import an image resource", InitialDirectory(),
+            Filters: [new("PNG and JPEG images", "*.png;*.jpg;*.jpeg")]));
+        if (path is null) { return; }
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 1 or > 16 * 1024 * 1024) { throw new IOException("The encoded image exceeds the document asset limit."); }
+        byte[] bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        var image = _appearance.Assets.Images.DecodeForAuthoring(bytes);
+        string hash = BinaryAssets.Hash(bytes);
+        var fields = new StackPanel { Spacing = 5 };
+        var key = new TextBox { Text = Path.GetFileNameWithoutExtension(path), Height = 29, AccessibleName = "Resource key" };
+        var grant = new CheckBox { Content = Label("I have permission to redistribute this image"), Height = 28 };
+        var notice = new TextBox { Height = 52, IsMultiline = true, AccessibleName = "Image license notice" };
+        fields.AddChild(Label("Resource key"));
+        fields.AddChild(key);
+        fields.AddChild(grant);
+        fields.AddChild(Label("License notice"));
+        fields.AddChild(notice);
+        ShowPanel("Import image resource", new(590, 250), fields, ("Import", () => FileCommand(() =>
+        {
+            string id = key.Text.Trim();
+            if (id.Length == 0 || _session.Document.Resources.ContainsKey(id))
+            {
+                throw new IOException("Choose a nonempty, unused resource key.");
+            }
+            ImmutableArray<DesignEdit> edits = [new DesignEdit.SetResource(id, new DesignLiteral<PD.Rendering.Images.RasterImage>(image))];
+            if (grant.IsChecked || notice.Text.Length != 0)
+            {
+                edits = edits.Add(new DesignEdit.SetAssetLicense(hash, new(notice.Text, grant.IsChecked)));
+            }
+            if (Apply(new DesignEdit.Batch("Import image resource", edits))) { Report("Imported resource " + id); }
+        })), ("Cancel", null));
+    }
+
+    private void EditAssetLicenses()
+    {
+        if (!Designing) { Report("Open a design and switch to Design mode first."); return; }
+        var document = _session.Document;
+        var binaries = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        Collect(document.Resources.Values);
+        Collect(document.Window.Properties.Values);
+        foreach (var node in _session.Realization.Model.Nodes.Values)
+        {
+            Collect(node.Element.Properties.Values);
+            if (node.Edge is { } edge) { Collect(edge.Properties.Values); }
+        }
+        if (binaries.Count == 0) { Report("This form has no embedded binary assets."); return; }
+
+        var entries = binaries.ToArray();
+        var fields = new StackPanel { Spacing = 5 };
+        var asset = new ComboBox
+        {
+            Items = [.. entries.Select(entry => new SelectionItem($"{entry.Value} ({entry.Key[..12]})"))],
+            SelectedIndex = 0, Height = 29
+        };
+        var grant = new CheckBox { Content = Label("I have permission to redistribute this asset"), Height = 28 };
+        var notice = new TextBox { Height = 105, IsMultiline = true, AccessibleName = "Asset license notice" };
+        fields.AddChild(asset);
+        fields.AddChild(grant);
+        fields.AddChild(Label("Developer-supplied license notice"));
+        fields.AddChild(notice);
+        asset.SelectionChanged += (_, _) => LoadLicense();
+        LoadLicense();
+        ShowPanel("Embedded asset licenses", new(600, 250), fields,
+            ("Save license", () => FileCommand(() =>
+            {
+                string hash = entries[asset.SelectedIndex].Key;
+                DesignAssetLicense? license = !grant.IsChecked && notice.Text.Length == 0 ? null : new(notice.Text, grant.IsChecked);
+                Apply(new DesignEdit.SetAssetLicense(hash, license));
+            })), ("Cancel", null));
+
+        void Collect(IEnumerable<DesignValue> values)
+        {
+            foreach (var value in values)
+            {
+                if (value.LiteralValue is PD.Rendering.Text.TextFormat { Font.Face: { } face })
+                {
+                    binaries.TryAdd(face.Id.Sha256.ToLowerInvariant(), face.Family + " font");
+                }
+                if (value.LiteralValue is PD.Rendering.Images.RasterImage image && !image.EncodedSource.IsEmpty)
+                {
+                    binaries.TryAdd(BinaryAssets.Hash(image.EncodedSource), $"{image.Format} {image.PixelWidth}×{image.PixelHeight}");
+                }
+            }
+        }
+
+        void LoadLicense()
+        {
+            var license = document.AssetLicenses.GetValueOrDefault(entries[Math.Max(0, asset.SelectedIndex)].Key);
+            grant.IsChecked = license?.AllowRedistribution == true;
+            notice.Text = license?.Notice ?? "";
+        }
+    }
+
+    private void SelectProject()
+    {
+        if (_owner is null || _dialogs is null) { return; }
+        string? project = _dialogs.ShowOpenFile(_owner,
+            new("Select a local application project", InitialDirectory(), Filters: [new(".NET C# projects", "*.csproj")]));
+        if (project is not null) { SetProject(project); Report("Selected " + _projectPath); }
+    }
+
+    private void SetProject(string path)
+    {
+        _projectPath = ApplicationBuild.ValidateProject(path);
+        _exportedDocument = null;
+        _lastBuild = null;
+    }
+
+    private void ChooseBuild()
+    {
+        if (_buildCancellation is not null) { Report("A build is already running."); return; }
+        if (_projectPath is null) { SelectProject(); }
+        if (_projectPath is not { } project) { return; }
+        var fields = new StackPanel { Spacing = 8 };
+        fields.AddChild(new TextBlock { Text = project, Wrap = PD.Rendering.Text.TextWrap.WordOrGrapheme });
+        fields.AddChild(new TextBlock
+        {
+            Text = "Build only a trusted project. The .NET SDK may execute MSBuild targets, generators, and other build-time code.",
+            Wrap = PD.Rendering.Text.TextWrap.Word
+        });
+        var configuration = new ComboBox { Items = [new("Debug"), new("Release")], SelectedIndex = 0, Height = 29 };
+        var architecture = new ComboBox { Items = [new("Windows x64"), new("Windows x86")], SelectedIndex = 0, Height = 29 };
+        fields.AddChild(configuration);
+        fields.AddChild(architecture);
+        ShowPanel("Build trusted application", new(660, 225), fields,
+            ("Build", () => FileCommand(() => StartBuild(project, configuration.SelectedIndex == 1 ? "Release" : "Debug",
+                architecture.SelectedIndex == 1 ? "x86" : "x64"))), ("Cancel", null));
+    }
+
+    private void StartBuild(string project, string config, string arch)
+    {
+        _lastBuild = null;
+        var document = _session.Document;
+        if (_exportedDocument is { } exported && !DesignDraft.SameDocument(exported, document))
+        {
+            Report("Export the current design to the selected project before building it.");
+            return;
+        }
+        var cancellation = new CancellationTokenSource();
+        _buildCancellation = cancellation;
+        Report($"Building {config} win-{arch}…");
+        _ = BuildAndPublish();
+
+        async Task BuildAndPublish()
+        {
+            BuildResult? result = null;
+            string? identity = null;
+            string? failure = null;
+            try
+            {
+                await Task.Run(async () =>
+                {
+                    identity = ApplicationBuild.ProjectIdentity(project);
+                    result = await ApplicationBuild.Build(project, config, arch, cancellation.Token);
+                    if (identity != ApplicationBuild.ProjectIdentity(project))
+                    {
+                        failure = "Project inputs changed during the build. Build again.";
+                    }
+                }, cancellation.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { failure = "Build cancelled."; }
+            catch (Exception error) when (IsFileFailure(error)) { failure = error.Message; }
+            try
+            {
+                _dispatcher.Post(() =>
+                {
+                    _buildCancellation = null;
+                    cancellation.Dispose();
+                    if (_disposed) { return; }
+                    if (failure is null && result is { ExitCode: 0 } && _projectPath == project &&
+                        ReferenceEquals(document, _session.Document))
+                    {
+                        _lastBuild = (result, identity!, document);
+                        Report($"Build succeeded · {config} win-{arch}");
+                    }
+                    else { Report(failure ?? (result is { ExitCode: 0 } ? "Build was superseded." : "Build failed.")); }
+                    _buildOutput = failure is null ? result?.Output : failure + "\n" + result?.Output;
+                    if (!_modalOpen && _buildOutput is { Length: > 0 }) { ShowText("Build results", _buildOutput); }
+                });
+            }
+            catch (InvalidOperationException) { cancellation.Dispose(); }
+        }
+    }
+
+    private string? _buildOutput;
+
+    private void RunApplication()
+    {
+        if (_lastBuild is not { } built || _projectPath is not { } project ||
+            !ReferenceEquals(_session.Document, built.Document) || built.Identity != ApplicationBuild.ProjectIdentity(project))
+        {
+            Report("Build the current trusted application before running it.");
+            return;
+        }
+        ApplicationBuild.Run(project, built.Result);
+        Report("Started compiled application");
+    }
+
+    private void ShowText(string title, string source, int selectedLine = 1)
+    {
+        var pages = new List<(int Line, string Text)>();
+        var buffer = new StringBuilder();
+        int line = 1, start = 1;
+        foreach (var text in source.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (buffer.Length >= 24_000 || line - start >= 280 || (line == selectedLine && selectedLine > 32))
+            {
+                pages.Add((start, buffer.ToString()));
+                buffer.Clear();
+                start = line;
+            }
+            for (int index = 0; index < text.Length; index += 24_000)
+            {
+                if (buffer.Length != 0 && buffer.Length + Math.Min(24_000, text.Length - index) > 49_000)
+                {
+                    pages.Add((start, buffer.ToString()));
+                    buffer.Clear();
+                    start = line;
+                }
+                buffer.Append(text.AsSpan(index, Math.Min(24_000, text.Length - index)));
+            }
+            buffer.Append('\n');
+            line++;
+        }
+        pages.Add((start, buffer.ToString()));
+        int current = Math.Max(0, pages.FindLastIndex(page => page.Line <= selectedLine));
+        var readOnly = new TextBox { IsMultiline = true, IsReadOnly = true, AccessibleName = title };
+        var body = new DockPanel();
+        var navigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Height = 31 };
+        var range = Label("");
+        navigation.AddChild(ActionButton("Previous", new(() => ShowPage(Math.Max(0, current - 1)))));
+        navigation.AddChild(ActionButton("Next", new(() => ShowPage(Math.Min(pages.Count - 1, current + 1)))));
+        navigation.AddChild(range);
+        if (pages.Count > 1) { Dock(body, DockSide.Top, navigation); }
+        body.AddChild(readOnly);
+        ShowPage(current);
+        ShowPanel(title, new(950, 635), body,
+            ("Copy", () => Report(Root.Clipboard?.TryWriteText(source) == true ? "Copied to clipboard" : "Clipboard unavailable")),
+            ("Close", null));
+
+        void ShowPage(int index)
+        {
+            current = index;
+            readOnly.Text = pages[index].Text;
+            readOnly.ScrollTo(0, 0);
+            range.Text = $"Line {pages[index].Line} · Page {index + 1} of {pages.Count}";
+        }
+    }
+
+    private void ShowPanel(string title, WindowSize size, LayoutElement body, params (string Label, Action? Action)[] choices)
+    {
+        if (_backend is null || _owner is null || _modalOpen) { return; }
+        var window = (IPlatformOwnedWindow)_backend.CreateWindow(new WindowOptions
+        {
+            Owner = _owner, Title = title, InitialClientSize = size
+        });
+        var root = new ControlRoot { TextServices = _appearance.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
+        Styling.SetTheme(root, _appearance.Theme);
+        var content = new DockPanel { Padding = new(10) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Height = 34 };
+        Dock(content, DockSide.Bottom, actions);
+        content.AddChild(body);
+        root.Content = content;
+        Action? result = null;
+        foreach (var choice in choices)
+        {
+            Action? selected = choice.Action;
+            actions.AddChild(ActionButton(choice.Label, new(() => { result = selected; window.Close(); })));
+        }
+        root.AddHandler(InputEvents.KeyPressed, (_, args) =>
+        {
+            if (args.Input.LogicalKey == Key.Escape) { args.Handled = true; window.Close(); }
+        }, RoutingPhase.Tunnel);
+        var tree = new VisualTree(_dispatcher) { Root = root };
+        var input = new InputManager(tree);
+        IDisposable? presentation = null;
+        bool ready = false;
+        try
+        {
+            presentation = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(), DesignerAppearance.Background, input);
+            window.Closed += (_, _) => _dispatcher.Post(() =>
+            {
+                if (!ready) { return; }
+                presentation.Dispose();
+                input.Dispose();
+                tree.Dispose();
+                window.Dispose();
+                _modalOpen = false;
+                if (!_disposed) { result?.Invoke(); }
+            });
+            _modalOpen = true;
+            _ = window.ShowDialogAsync();
+            ready = true;
+        }
+        catch
+        {
+            _modalOpen = false;
+            presentation?.Dispose();
+            input.Dispose();
+            tree.Dispose();
+            window.Dispose();
+            throw;
+        }
+    }
+
+    private LayoutElement CreateInspector()
+    {
+        var panel = new DockPanel();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = 31 };
+        var properties = ActionButton("Properties", new(() => SetInspectorMode(false)));
+        var events = ActionButton("Events", new(() => SetInspectorMode(true)));
+        buttons.AddChild(AddCommand("inspect-properties", properties));
+        buttons.AddChild(AddCommand("inspect-events", events));
+        Dock(panel, DockSide.Top, buttons);
+        var pages = new OverlayPanel();
+        pages.AddChild(_inspector);
+        pages.AddChild(_events);
+        _events.Visibility = Visibility.Collapsed;
+        panel.AddChild(pages);
+        return panel;
+    }
+
+    private void SetInspectorMode(bool events)
+    {
+        _showEvents = events;
+        _events.Visibility = events ? Visibility.Visible : Visibility.Collapsed;
+        _inspector.Visibility = events ? Visibility.Collapsed : Visibility.Visible;
+        _inspectedVersion = -1;
+        RefreshInspector(_session.SelectedIds.LastOrDefault());
+    }
+
+    private void RefreshInspector(Guid id)
+    {
+        if (!Designing) { id = Guid.Empty; }
+        long version = _session.InspectionVersion;
+        if (_inspectedId == id && _inspectedVersion == version) { return; }
+        _inspectedId = id;
+        _inspectedVersion = version;
+        _inspector.Source = !_showEvents && id != Guid.Empty ? _session.Inspect(id) : null;
+        if (!_showEvents) { _events.Content = null; return; }
+        var rows = new StackPanel { Spacing = 7, Padding = new(5) };
+        _events.Content = rows;
+        if (id == Guid.Empty) { rows.AddChild(Label("Select a control or window.")); return; }
+        var window = _session.Document.Window;
+        var element = id == window.Id ? null : _session.Realization.Model.Get(id).Element;
+        var descriptors = element is null ? _registry.WindowEvents : _registry.Get(element.TypeId).Events;
+        var handlers = element?.EventHandlers ?? window.EventHandlers;
+        foreach (var entry in descriptors)
+        {
+            var editor = new TextBox
+            {
+                Text = handlers.GetValueOrDefault(entry.Id) ?? "", Height = 27, AccessibleName = entry.DisplayName
+            };
+            rows.AddChild(Label(entry.DisplayName));
+            if (entry.HandlerEventArgsType is { } args)
+            {
+                rows.AddChild(new TextBlock
+                {
+                    Text = $"void Handler(object? sender, {EventTypeName(args)} e)",
+                    Wrap = PD.Rendering.Text.TextWrap.WordOrGrapheme
+                });
+            }
+            var row = new DockPanel();
+            Dock(row, DockSide.Right, ActionButton("Set", new(Commit)));
+            row.AddChild(editor);
+            rows.AddChild(row);
+            editor.AddHandler(InputEvents.KeyPressed, (_, routing) =>
+            {
+                if (routing.Input.LogicalKey != Key.Enter) { return; }
+                routing.Handled = true;
+                Commit();
+            }, RoutingPhase.Tunnel);
+
+            void Commit()
+            {
+                string handler = editor.Text.Trim();
+                _dispatcher.Post(() =>
+                {
+                    if (_disposed || !Designing || version != _session.InspectionVersion ||
+                        _session.SelectedIds.LastOrDefault() != id) { return; }
+                    if (Apply(new DesignEdit.SetEventHandler(id, entry.Id, handler.Length == 0 ? null : handler)))
+                    {
+                        Report(handler.Length == 0 ? "Cleared " + entry.DisplayName : "Assigned " + handler);
+                    }
+                });
+            }
+        }
+    }
+
+    private static string EventTypeName(Type type)
+    {
+        if (type == typeof(bool)) { return "bool"; }
+        if (type == typeof(int)) { return "int"; }
+        if (type == typeof(double)) { return "double"; }
+        if (type == typeof(string)) { return "string"; }
+        return type.IsGenericType ? type.Name.Split((char)96)[0] +
+            "<" + string.Join(", ", type.GetGenericArguments().Select(EventTypeName)) + ">" : type.Name;
+    }
+}

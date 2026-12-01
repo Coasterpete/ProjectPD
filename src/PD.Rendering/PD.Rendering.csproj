@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
+    <InternalsVisibleTo Include="PD.Serialization" />
     <InternalsVisibleTo Include="PD.Rendering.Skia" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />
     <InternalsVisibleTo Include="PD.Samples.Rendering" />

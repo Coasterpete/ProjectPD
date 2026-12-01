@@ -30,6 +30,7 @@ public readonly record struct ImagePixelRect
 public sealed class RasterImage
 {
     private readonly byte[] _pixels;
+    private readonly byte[]? _encodedSource;
 
     internal RasterImage(int width, int height, RasterImageFormat format, byte[] ownedPixels)
     {
@@ -52,6 +53,18 @@ public sealed class RasterImage
     public int Stride { get; }
     public RasterImageFormat Format { get; }
     public string Sha256 { get; }
+    public ReadOnlySpan<byte> EncodedSource => _encodedSource;
+
+    internal RasterImage(RasterImage decoded, byte[] encodedSource)
+    {
+        PixelWidth = decoded.PixelWidth;
+        PixelHeight = decoded.PixelHeight;
+        Stride = decoded.Stride;
+        Format = decoded.Format;
+        Sha256 = decoded.Sha256;
+        _pixels = decoded._pixels;
+        _encodedSource = encodedSource;
+    }
 
     public Rect2D FitWithin(Rect2D bounds) => AssetPlacement.Contain(PixelWidth, PixelHeight, bounds);
 
@@ -76,6 +89,13 @@ public sealed class RasterImageDecoder
     }
 
     public RasterImage Decode(Stream source) => Decode(AssetInput.Read(source, EncodedLimit));
+
+    public RasterImage DecodeForAuthoring(ReadOnlySpan<byte> source)
+    {
+        AssetInput.CheckLength(source.Length, EncodedLimit);
+        byte[] owned = source.ToArray();
+        return new(Decode(owned), owned);
+    }
 
     public RasterImage Decode(ReadOnlySpan<byte> source)
     {

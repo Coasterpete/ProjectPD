@@ -18,11 +18,12 @@ internal static class DesignValues
 {
     private static readonly HashSet<Type> SupportedTypes =
     [
-        typeof(string), typeof(bool), typeof(int), typeof(double),
+        typeof(string), typeof(bool), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort),
+        typeof(int), typeof(uint), typeof(long), typeof(ulong), typeof(double),
         typeof(ColorRgba32), typeof(DrawingBrush), typeof(SolidBrush), typeof(LinearGradientBrush),
         typeof(RadialGradientBrush), typeof(TextFormat), typeof(RasterImage), typeof(VectorAsset),
         typeof(Thickness), typeof(Affine2D), typeof(Point2D), typeof(Vector2D), typeof(Size2D),
-        typeof(Rect2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
+        typeof(Rect2D), typeof(Path2D), typeof(Curve2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
         typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>)
     ];
 
@@ -48,7 +49,8 @@ internal static class DesignValues
         "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static", "string", "struct",
         "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
         "using", "virtual", "void", "volatile", "while", "__arglist", "__makeref", "__reftype", "__refvalue",
-        "InitializeComponent", "CreateWindow", "CreateContent", "Window", "Content", "Resources",
+        "InitializeComponent", "CreateWindow", "CreateContent", "CreateWindowOptions", "ConnectWindowEvents",
+        "Window", "Content", "Resources",
         "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ReferenceEquals", "ToString", "Finalize"
     };
 

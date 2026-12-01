@@ -123,13 +123,15 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 ## M5 Phase B document persistence and deterministic C# generation
 
-- Store versioned interface documents and authoritative mathematical geometry.
-- Generate readable C# through the public runtime APIs. Keep designer-owned initialization separate from handwritten code-behind.
+- Save and reopen version 1 `.pdform` documents with typed values, original mathematical geometry, embedded assets, and event declarations.
+- Generate C# through the public runtime APIs. Use ownership manifests for generated files and optional create-new code-behind for standalone .NET 10 projects.
+- Use the Windows designer to preview generated source, export, and build or run a trusted project explicitly. [Designer architecture](docs/M5DesignerArchitecture.md) · [Developer tutorial](docs/M5DesignerTutorial.md)
 
 ## M5 Phase C advanced vector, template, and theme authoring
 
 - Author editable shapes, clipping paths, icons, control templates, styles, and themes.
 - Extend mathematical path editing to applicable Bézier, B-spline, and NURBS definitions, including knots and weights. Retain authoritative geometry for SVG conversion. Evaluate editable raster-to-vector tracing.
+- Evaluate authored graph series, timeline channels, and complex tree data. Callback-backed runtime behavior requires an explicit portable data model before it can enter file persistence.
 
 ## M6 additional platform integration
 

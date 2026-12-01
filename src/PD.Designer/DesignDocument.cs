@@ -14,16 +14,34 @@ public sealed record DesignLiteral<T>(T Value) : DesignValue
 {
     internal override Type LiteralType => typeof(T);
     internal override object? LiteralValue => Value;
+
+    public bool Equals(DesignLiteral<T>? other) => other is not null &&
+        (Value is double first && other.Value is double second
+            ? BitConverter.DoubleToInt64Bits(first) == BitConverter.DoubleToInt64Bits(second)
+            : EqualityComparer<T>.Default.Equals(Value, other.Value));
+
+    public override int GetHashCode() => Value is double number
+        ? BitConverter.DoubleToInt64Bits(number).GetHashCode() : EqualityComparer<T>.Default.GetHashCode(Value!);
 }
 
 public sealed record DesignResourceReference(string Key) : DesignValue;
 
 public sealed record DesignDocument(
-    Guid Id, DesignWindow Window, ImmutableDictionary<string, DesignValue> Resources);
+    Guid Id, DesignWindow Window, ImmutableDictionary<string, DesignValue> Resources)
+{
+    public ImmutableDictionary<string, DesignAssetLicense> AssetLicenses { get; init; } =
+        ImmutableDictionary<string, DesignAssetLicense>.Empty;
+}
+
+public sealed record DesignAssetLicense(string Notice, bool AllowRedistribution);
 
 public sealed record DesignWindow(
     Guid Id, string Name, WindowSize ClientSize, DesignElement? Content,
-    ImmutableDictionary<string, DesignValue> Properties);
+    ImmutableDictionary<string, DesignValue> Properties)
+{
+    public ImmutableDictionary<string, string> EventHandlers { get; init; } =
+        ImmutableDictionary<string, string>.Empty;
+}
 
 public sealed record DesignElement(
     Guid Id, string TypeId, string? Name,
@@ -56,6 +74,7 @@ public abstract record DesignEdit
     public sealed record SetSlotProperty(Guid Id, string PropertyId, DesignValue? Value) : DesignEdit;
     public sealed record SetWindowSize(WindowSize ClientSize) : DesignEdit;
     public sealed record SetResource(string Key, DesignValue? Value) : DesignEdit;
+    public sealed record SetAssetLicense(string Sha256, DesignAssetLicense? License) : DesignEdit;
     public sealed record SetEventHandler(Guid Id, string EventId, string? HandlerName) : DesignEdit;
     public sealed record Batch(string Description, ImmutableArray<DesignEdit> Edits) : DesignEdit;
 }

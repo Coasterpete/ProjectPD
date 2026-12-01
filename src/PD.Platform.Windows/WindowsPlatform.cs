@@ -8,6 +8,8 @@ public static class WindowsPlatform
     /// <summary>Creates a backend to initialize on the application's UI thread.</summary>
     public static IPlatformBackend CreateBackend() => new WindowsPlatformBackend();
 
+    public static IFileDialogService GetFileDialogService() => new Win32FileDialogService();
+
     public static ITextClipboard GetClipboard(IPlatformWindow window)
     {
         ArgumentNullException.ThrowIfNull(window);

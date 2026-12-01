@@ -12,6 +12,8 @@
     <ProjectReference Include="../../src/PD.Input/PD.Input.csproj" />
     <ProjectReference Include="../../src/PD.Controls/PD.Controls.csproj" />
     <ProjectReference Include="../../src/PD.Designer/PD.Designer.csproj" />
+    <ProjectReference Include="../../src/PD.Serialization/PD.Serialization.csproj" />
+    <ProjectReference Include="../../src/PD.Designer.App/PD.Designer.App.csproj" />
   </ItemGroup>
 
   <ItemGroup>

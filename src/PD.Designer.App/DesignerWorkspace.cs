@@ -11,7 +11,7 @@ using PD.Themes;
 
 namespace PD.Designer.App;
 
-internal sealed class DesignerWorkspace : IDisposable
+internal sealed partial class DesignerWorkspace : IDisposable
 {
     private readonly IPlatformDispatcher _dispatcher;
     private readonly DesignerAppearance _appearance;
@@ -45,6 +45,8 @@ internal sealed class DesignerWorkspace : IDisposable
     {
         _dispatcher = dispatcher;
         _appearance = appearance;
+        _files = new(new(_registry, appearance.Assets));
+        _exporter = new(_registry, _files);
         Root = new() { TextServices = appearance.Text, AccessibleName = "ProjectPD visual designer" };
         Styling.SetTheme(Root, appearance.Theme);
         var enumTypes = _registry.Search().SelectMany(item => item.Properties)
@@ -66,14 +68,15 @@ internal sealed class DesignerWorkspace : IDisposable
             Height = 30,
             Items =
             [
-                new() { Header = "File", AccessKey = Key.F, Items = [Menu("New design", NewDesign, new(Key.N, KeyModifiers.Control))] },
+                new() { Header = "File", AccessKey = Key.F, Items = FileMenu() },
                 new() { Header = "Edit", AccessKey = Key.E, Items =
                     [Menu("Undo", _undo, new(Key.Z, KeyModifiers.Control)), Menu("Redo", _redo, new(Key.Y, KeyModifiers.Control)),
                      Menu("Delete", _delete), Menu("Duplicate", _duplicate)] },
                 new() { Header = "View", AccessKey = Key.V, Items =
                     [Menu("Zoom in", () => Zoom(1.25)), Menu("Zoom out", () => Zoom(0.8)),
                      Menu("Fit to view", Fit), Menu("Grid options", GridOptions)] },
-                new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] }
+                new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] },
+                new() { Header = "Application", Items = ApplicationMenu() }
             ]
         });
 
@@ -145,7 +148,7 @@ internal sealed class DesignerWorkspace : IDisposable
         var workspace = new WorkspaceHost();
         workspace.SetWorkspace(
             [Pane("toolbox", "Toolbox", palette), Pane("hierarchy", "Hierarchy", documentTree),
-             Pane("inspector", "Properties", _inspector), Pane("design", "Artboard", _surfaceHost, DockRole.Document)],
+             Pane("inspector", "Inspector", CreateInspector()), Pane("design", "Artboard", _surfaceHost, DockRole.Document)],
             new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 154), Star(1, 600)),
                 new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
                     Group("tools", "toolbox"), Group("objects", "hierarchy")),
@@ -157,10 +160,14 @@ internal sealed class DesignerWorkspace : IDisposable
         [
             new(new(Key.Z, KeyModifiers.Control), _undo),
             new(new(Key.Y, KeyModifiers.Control), _redo),
-            new(new(Key.D, KeyModifiers.Control), _duplicate)
+            new(new(Key.D, KeyModifiers.Control), _duplicate),
+            new(new(Key.N, KeyModifiers.Control), new DesignerCommand(NewDesign)),
+            new(new(Key.O, KeyModifiers.Control), new DesignerCommand(() => FileCommand(OpenDesign))),
+            new(new(Key.S, KeyModifiers.Control), new DesignerCommand(() => FileCommand(() => SaveDesign(false)))),
+            new(new(Key.S, KeyModifiers.Control | KeyModifiers.Shift), new DesignerCommand(() => FileCommand(() => SaveDesign(true))))
         ];
         BuildToolbox();
-        NewDesign();
+        InstallNewDesign(open: true);
     }
 
     internal ControlRoot Root { get; }
@@ -173,10 +180,31 @@ internal sealed class DesignerWorkspace : IDisposable
         _surface.DisplayScale = scale;
     }
 
-    private bool Designing => _surface is not null && _surface.Mode == DesignerMode.Design;
+    private bool Designing => _documentOpen && _surface is not null && _surface.Mode == DesignerMode.Design;
 
     private void NewDesign()
     {
+        FileCommand(() => ReplaceIfConfirmed(() => InstallNewDesign(open: true)));
+    }
+
+    private void InstallNewDesign(bool open)
+    {
+        var document = new DesignDocument(Guid.NewGuid(),
+            new(Guid.NewGuid(), "MainWindow", new(740, 550), null, ImmutableDictionary<string, DesignValue>.Empty),
+            _appearance.CreateResources());
+        InstallDocument(document, open, null, null);
+        Report(open ? "New design. Drag a container or control to the artboard." : "Design closed. Choose New or Open.");
+    }
+
+    private void InstallDocument(DesignDocument document, bool open, string? path, string? fileHash)
+    {
+        string? contentHash = fileHash is null ? null : _files.ContentIdentity(document);
+        var candidate = new DesignerSession(_dispatcher, _registry, document, new(_appearance.Text, _appearance.Theme));
+        var surface = new DesignerSurface(candidate) { DisplayScale = _scale };
+        surface.Options = surface.Options with
+        {
+            ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked
+        };
         var previous = _session;
         if (_surface is not null)
         {
@@ -187,15 +215,9 @@ internal sealed class DesignerWorkspace : IDisposable
         _renameId = null;
         _rename.Visibility = Visibility.Collapsed;
         _moveId = null;
-        var document = new DesignDocument(Guid.NewGuid(),
-            new(Guid.NewGuid(), "MainWindow", new(740, 550), null, ImmutableDictionary<string, DesignValue>.Empty),
-            _appearance.CreateResources());
-        _session = new(_dispatcher, _registry, document, new(_appearance.Text, _appearance.Theme));
-        _surface = new(_session) { DisplayScale = _scale };
-        _surface.Options = _surface.Options with
-        {
-            ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked
-        };
+        _session = candidate;
+        _surface = surface;
+        InitializeFileState(open, path, fileHash, contentHash);
         _surface.AddHandler(InputEvents.KeyPressed, SurfaceKey);
         _surface.InteractionFinished += (_, _) =>
         {
@@ -204,15 +226,14 @@ internal sealed class DesignerWorkspace : IDisposable
         };
         _session.Changed += SessionChanged;
         _inspector.Source = null;
-        _surfaceHost.Child = _surface;
+        _surfaceHost.Child = open ? _surface : null;
         previous?.Dispose();
         _treeRevision = -1;
-        _session.TrySelect([document.Window.Id]);
+        if (open) { _session.TrySelect([document.Window.Id]); }
         Refresh();
-        Report("New design. Drag a container or control to the artboard.");
         _dispatcher.Post(() =>
         {
-            if (!_disposed && _session.Document.Id == document.Id) { _surface.FitToView(); }
+            if (open && !_disposed && _session.Document.Id == document.Id) { _surface.FitToView(); }
         });
     }
 
@@ -308,20 +329,22 @@ internal sealed class DesignerWorkspace : IDisposable
             var document = _session.Document;
             if (_treeRevision != _session.DocumentRevision)
             {
-                _hierarchy.Items =
+                _hierarchy.Items = !_documentOpen ? [] :
                 [
                     new(document.Window.Id.ToString("N"), document.Window.Name,
                         document.Window.Content is { } item ? [Tree(item)] : [], Icon("Layout"))
                 ];
-                _hierarchy.TrySetExpanded(document.Window.Id.ToString("N"), true);
+                if (_documentOpen) { _hierarchy.TrySetExpanded(document.Window.Id.ToString("N"), true); }
                 _treeRevision = _session.DocumentRevision;
             }
             var selection = _session.SelectedIds;
             _hierarchy.SelectedId = Designing && !selection.IsEmpty ? selection[^1].ToString("N") : null;
-            _inspector.Source = Designing && !selection.IsEmpty ? _session.Inspect(selection[^1]) : null;
+            RefreshInspector(selection.LastOrDefault());
+            RefreshDocumentTitle();
             _hierarchy.IsEnabled = Designing;
             _search.IsEnabled = Designing;
             _toolbox.IsEnabled = Designing;
+            _modeButton.IsEnabled = _documentOpen;
             ((TextBlock)_modeButton.Content!).Text = Designing ? "Preview" : "Design";
             _modeButton.AccessibleName = Designing ? "Preview" : "Design";
             _undo.Refresh();
@@ -483,6 +506,7 @@ internal sealed class DesignerWorkspace : IDisposable
 
     private void SwitchMode()
     {
+        if (!_documentOpen) { return; }
         DesignerMode next = Designing ? DesignerMode.Preview : DesignerMode.Design;
         if (!_surface.TrySetMode(next, out var error)) { Report(error ?? "Preview failed."); return; }
         if (next == DesignerMode.Preview) { _rename.Visibility = Visibility.Collapsed; }
@@ -541,6 +565,11 @@ internal sealed class DesignerWorkspace : IDisposable
         Track("search", _search);
         Track("hierarchy", _hierarchy);
         Track("inspector", _inspector);
+        Track("events", _events);
+        foreach (var text in Descendants(_events).OfType<TextBox>())
+        {
+            if (text.AccessibleName is { } name) { Track("event:" + name, text); }
+        }
         Track("surface", _surface);
         foreach (var row in _hierarchy.GetAccessibilityItems())
         {
@@ -593,6 +622,9 @@ internal sealed class DesignerWorkspace : IDisposable
         {
             points,
             document = document.Id,
+            documentPath = _documentPath,
+            dirty = IsDirty,
+            handlers = document.Window.EventHandlers,
             revision = _session.DocumentRevision,
             selected = _session.SelectedIds,
             mode = _surface.Mode.ToString(),
@@ -625,6 +657,7 @@ internal sealed class DesignerWorkspace : IDisposable
             id = element.Id,
             type = element.TypeId,
             name = element.Name,
+            handlers = element.EventHandlers,
             properties = element.Properties.ToDictionary(pair => pair.Key, pair => pair.Value switch
             {
                 DesignLiteral<double> value => (object?)value.Value,
@@ -652,6 +685,7 @@ internal sealed class DesignerWorkspace : IDisposable
         if (_disposed) { return; }
         _surface.TrySetMode(DesignerMode.Design, out _);
         _disposed = true;
+        _buildCancellation?.Cancel();
         _session.Changed -= SessionChanged;
         _inspector.Source = null;
         _surfaceHost.Child = null;

@@ -67,7 +67,8 @@ public sealed class FontFace
     public FontFaceId Id { get; }
     public string Family { get; }
     public FontStyle Style { get; }
-    internal ReadOnlySpan<byte> Data => _data;
+    public ReadOnlySpan<byte> SourceData => _data;
+    internal ReadOnlySpan<byte> Data => SourceData;
 }
 
 public sealed class FontLoader
