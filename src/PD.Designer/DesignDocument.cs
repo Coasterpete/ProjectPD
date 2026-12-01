@@ -29,6 +29,9 @@ public sealed record DesignResourceReference(string Key) : DesignValue;
 public sealed record DesignDocument(
     Guid Id, DesignWindow Window, ImmutableDictionary<string, DesignValue> Resources)
 {
+    public ImmutableDictionary<Guid, DesignResource> ResourceLibrary { get; init; } = ImmutableDictionary<Guid, DesignResource>.Empty;
+    public Guid? ThemeId { get; init; }
+
     public ImmutableDictionary<string, DesignAssetLicense> AssetLicenses { get; init; } =
         ImmutableDictionary<string, DesignAssetLicense>.Empty;
 }
@@ -48,7 +51,10 @@ public sealed record DesignElement(
     ImmutableArray<DesignChild> Children,
     ImmutableDictionary<string, DesignValue> Properties,
     ImmutableDictionary<string, string> EventHandlers,
-    ImmutableDictionary<string, string> Metadata);
+    ImmutableDictionary<string, string> Metadata)
+{
+    public Guid? PlotResourceId { get; init; }
+}
 
 public sealed record DesignChild(
     string SlotId, DesignElement Element, ImmutableDictionary<string, DesignValue> Properties);
@@ -74,6 +80,12 @@ public abstract record DesignEdit
     public sealed record SetSlotProperty(Guid Id, string PropertyId, DesignValue? Value) : DesignEdit;
     public sealed record SetWindowSize(WindowSize ClientSize) : DesignEdit;
     public sealed record SetResource(string Key, DesignValue? Value) : DesignEdit;
+    public sealed record SetResourceEntry(DesignResource Resource) : DesignEdit;
+    public sealed record RemoveResourceEntry(Guid Id, Guid? ReplacementId = null) : DesignEdit;
+    public sealed record DuplicateResourceEntry(Guid Id, Guid NewId, string Name) : DesignEdit;
+    public sealed record PromoteResource(string LegacyKey, Guid Id, string Name) : DesignEdit;
+    public sealed record SetTheme(Guid? ThemeId) : DesignEdit;
+    public sealed record SetPlotResource(Guid ElementId, Guid? ResourceId) : DesignEdit;
     public sealed record SetAssetLicense(string Sha256, DesignAssetLicense? License) : DesignEdit;
     public sealed record SetEventHandler(Guid Id, string EventId, string? HandlerName) : DesignEdit;
     public sealed record Batch(string Description, ImmutableArray<DesignEdit> Edits) : DesignEdit;

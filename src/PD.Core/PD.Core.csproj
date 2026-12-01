@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="PD.Input" />
     <InternalsVisibleTo Include="PD.Platform.Windows" />
     <InternalsVisibleTo Include="PD.Tests" />
+    <InternalsVisibleTo Include="PD.Designer" />
+    <InternalsVisibleTo Include="PD.Designer.App" />
   </ItemGroup>
 
 </Project>

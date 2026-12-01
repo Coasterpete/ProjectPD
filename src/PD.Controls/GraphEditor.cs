@@ -33,6 +33,18 @@ public sealed class GraphEditor : Control
     private PlotViewport _view = new(new(0, 1), new(0, 1));
     private GraphPointSelection? _selection;
     private string? _selectedSeries;
+    private double? _position;
+
+    public double? Position
+    {
+        get { VerifyAccess(); return _position; }
+        set
+        {
+            VerifyAccess();
+            if (value is double position && !double.IsFinite(position)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (_position != value) { _position = value; InvalidateRender(); }
+        }
+    }
 
     public GraphEditor()
     {
@@ -48,6 +60,14 @@ public sealed class GraphEditor : Control
     public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    private PlotAxisAppearance? _axisAppearance;
+
+    public PlotAxisAppearance? AxisAppearance
+    {
+        get { VerifyAccess(); return _axisAppearance; }
+        set { VerifyAccess(); if (_axisAppearance != value) { _axisAppearance = value; InvalidateRender(); } }
+    }
+
     public IEditSink? EditSink { get; set; }
 
     public PlotViewport Viewport
@@ -154,7 +174,7 @@ public sealed class GraphEditor : Control
     {
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
-        _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit);
+        _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
         context.PushClip(frame.Bounds);
         context.PushTransform(frame.Transform);
         foreach (GraphSeries series in _series)
@@ -174,6 +194,12 @@ public sealed class GraphEditor : Control
                 if (!TryPlace(frame, point, out var local) || !frame.Contains(local)) { continue; }
                 PlotFrame.Handle(context, local, IndicatorBrush ?? series.Appearance.Brush, _selection == new GraphPointSelection(series.Id, index));
             }
+        }
+        if (Position is double position && position >= _view.Horizontal.Minimum &&
+            position <= _view.Horizontal.Maximum && (IndicatorBrush ?? Foreground) is { } indicator)
+        {
+            double x = frame.ToLocal(new(position, _view.Vertical.Minimum)).X;
+            context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), indicator, new(1.5));
         }
         context.Pop();
     }

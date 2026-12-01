@@ -63,3 +63,15 @@ An existing compatible SDK-style project can include the .g.cs through its ordin
 ~~~
 
 The exporter stops if generated ownership cannot be established. Inspect the conflicting path and restore the recorded generated content or choose a different project folder. **File → Import image resource** keeps original PNG/JPEG bytes. **File → Asset licenses** records the permissions and notice needed for binary asset export. The editable design remains the source of interface generation.
+
+
+## Author resources and apply them
+
+Use **Resources → Resource manager** to create artwork, colors, brushes, appearances, styles, themes, graphs, and timelines. A legacy resource can be promoted by choosing **Edit**. Choose **Manage** to rename or duplicate a resource, inspect its uses, select a replacement for safe deletion, or export its library closure. Use the Resources menu to import local SVG, font faces, or a library file. Record permissions and notices under **Asset licenses** before distributing source assets or derived artwork.
+
+- **Vector artwork.** Create a VectorArtwork resource. In the vector workspace, choose **Cubic Bézier** or **NURBS** and drag across the drawing area. Choose **Select** and drag a point handle. Square blue handles mark controls, green circles mark interpolation points, and violet markers show evaluated positions. The path inspector shows closure and parameter data. Edit fill, stroke, opacity, clipping, and the affine map in the inspector. Use the same resource as the source of two VectorView controls.
+- **Control appearance.** Add a Button and create an Appearance resource. Add a normal variant and assign vector artwork to its background layer. Add hovered, pressed, and disabled variants in increasing priority order. Change scaling and anchors, then interact with the sample buttons. Apply the resource to the Button and use form Preview to check its usual activation behavior.
+- **Theme.** Create Brush and Typography resources and a Style resource. Select the target control, optionally add class or state conditions, and choose typed setters. Add the resources and ordered styles to a Theme. Preview the theme in its workspace, then apply it to the form in one edit. Explicit local properties continue to override the theme.
+- **Plots.** Create a Graph or Timeline resource, then add a series or channel. Drag a graph control point, timeline keyframe, or region boundary. Undo and Redo in the plot workspace. Set domain bounds, grid appearance, and the evaluation marker separately from temporary zoom. Select a compatible GraphEditor or TimelineEditor and connect the resource. Save, close, and reopen the form to check the original definitions.
+
+The designer selects v2 automatically for advanced resources. **File → Readable generated source** shows the optional C# style, and the application export dialog lets you choose it. Both styles use the same authored values and preserve developer-owned files during regeneration. [Version 2 format](PdformV2.md)

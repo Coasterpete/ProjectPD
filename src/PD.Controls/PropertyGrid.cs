@@ -257,6 +257,7 @@ public sealed class PropertyGrid : Control
     {
         PropertyRow[] rows = _source?.GetProperties().ToArray() ?? [];
         if (!force && _rows.SequenceEqual(rows)) { return; }
+        if (RealizationDiagnostics.Current is { } work) { work.InspectorRebuilds++; }
         ulong generation = _generation + 1;
         var list = new StackPanel { Spacing = 2 };
         foreach (PropertyRow row in rows) { list.AddChild(BuildRow(new(this, row, generation))); }

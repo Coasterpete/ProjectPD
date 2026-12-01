@@ -38,8 +38,11 @@ public sealed class DesignControlRegistry
 {
     private readonly ImmutableDictionary<string, DesignControlDescriptor> _descriptors;
 
-    public DesignControlRegistry(IEnumerable<DesignControlDescriptor> descriptors)
+    public DesignControlRegistry(IEnumerable<DesignControlDescriptor> descriptors) : this(descriptors, false) { }
+
+    private DesignControlRegistry(IEnumerable<DesignControlDescriptor> descriptors, bool isBuiltIn)
     {
+        IsBuiltIn = isBuiltIn;
         ArgumentNullException.ThrowIfNull(descriptors);
         var entries = ImmutableDictionary.CreateBuilder<string, DesignControlDescriptor>(StringComparer.Ordinal);
         foreach (DesignControlDescriptor descriptor in descriptors)
@@ -53,7 +56,9 @@ public sealed class DesignControlRegistry
         _descriptors = entries.ToImmutable();
     }
 
-    public static DesignControlRegistry CreateBuiltIn() => new(BuiltInDesignControls.Descriptors());
+    internal bool IsBuiltIn { get; }
+
+    public static DesignControlRegistry CreateBuiltIn() => new(BuiltInDesignControls.Descriptors(), true);
 
     public ImmutableArray<DesignEventDescriptor> WindowEvents { get; } =
     [

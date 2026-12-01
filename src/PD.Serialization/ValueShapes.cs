@@ -1,4 +1,5 @@
 using PD.Controls;
+using PD.Designer;
 using PD.Geometry;
 using PD.Layout;
 using PD.Platform;
@@ -85,6 +86,46 @@ internal sealed partial class ValueCodec
             a => new VectorShape((VectorGeometry)a[0]!, (VectorPaint?)a[1], (VectorPaint?)a[2], (StrokeStyle?)a[3],
                 (Affine2D)a[4]!, (double)a[5]!, (VectorClip?)a[6]));
         Add<VectorAsset>("vector-asset", "Viewport Root");
+        Add<DesignVectorArtwork>("design-vector", "Viewport Root");
+        Add<DesignVectorGroup>("design-group", "Id Transform Opacity Clip Children");
+        Add<DesignVectorShape>("design-shape", "Id Transform Opacity Clip Geometry Fill Stroke StrokeStyle");
+        Add<DesignVectorPaint>("design-paint", "Brush BrushToLocal Opacity Interpolation");
+        Add<DesignSolidBrush>("design-solid", "Color");
+        Add<DesignGradientStop>("design-stop", "Offset Color");
+        Add<DesignLinearBrush>("design-linear", "Start End Stops");
+        Add<DesignRadialBrush>("design-radial", "Center Radius Stops");
+        Add<DesignFont>("design-font", "Face Size");
+        Add<DesignTypography>("design-typography", "Font FallbackFamilies Direction Alignment Language LineSpacingMultiplier Kerning StandardLigatures");
+        Add<DesignAppearanceLayer>("design-layer", "Slot Artwork Target Scale HorizontalAnchor VerticalAnchor ClipToTarget");
+        Add<DesignAppearanceVariant>("design-variant", "Required Excluded Layers");
+        Add<DesignAppearance>("design-appearance", "ContentInsets Variants ReplaceDefaultBackground ReplaceDefaultFocus");
+        Add<DesignStyleSetter>("design-setter", "PropertyId Value");
+        Add<DesignStyle>("design-style", "TargetTypeId StyleClass Required Excluded Setters");
+        Add<DesignTheme>("design-theme", "PaletteIds StyleIds");
+        Add<DesignPlotView>("design-plot-view", "Viewport GridBrush LabelBrush GridStroke Position");
+        Add<DesignPlotStroke>("design-plot-stroke", "Brush Stroke");
+        Add<DesignGraphSeries.Parametric>("design-parametric-series", "Id Appearance Curve");
+        Add<DesignGraphSeries.Scalar>("design-scalar-series", "Id Appearance Function");
+        Add<DesignScalarFunction.Easing>("design-scalar-easing", "Value");
+        Add<DesignScalarFunction.Envelope>("design-scalar-envelope", "Value");
+        Add<DesignScalarFunction.Spline>("design-scalar-spline", "Definition Coefficients");
+        Add<DesignScalarFunction.Segment>("design-scalar-segment", "Domain Function Scale Offset");
+        Add<DesignScalarFunction.Piecewise>("design-scalar-piecewise", "Segments Boundary AllowDiscontinuities");
+        Add<DesignScalarFunction.Keyframes>("design-scalar-keyframes", "Keys Interpolation Easing Boundary");
+        Add<DesignGraph>("design-graph", "View Series");
+        Add<DesignTimelineChannel>("design-channel", "Id Name Keys Regions Appearance");
+        Add<DesignTimeline>("design-timeline", "View Channels");
+        Add<PlotViewport>("design-viewport", "Horizontal Vertical");
+        Add<PlotAxisAppearance>("design-axis-paint", "GridBrush LabelBrush GridStroke");
+        Add<GraphKeyframe>("design-keyframe", "Coordinate Value Slope");
+        Add<TimelineKey>("design-timeline-key", "Id Keyframe OutgoingInterpolation Easing");
+        Add<TimelineRegion>("design-timeline-region", "Id Name Domain");
+        Add<EasingFunction>("design-easing", "Kind Direction HoldStart HoldEnd HoldValue");
+        Add<RiseHoldFallEnvelope>("design-envelope", "RiseEnd FallStart");
+        Add<AppearanceLayer>("design-runtime-layer", "Slot Artwork Target Scale HorizontalAnchor VerticalAnchor ClipToTarget");
+        Add<AppearanceVariant>("design-runtime-variant", "Required Excluded Layers");
+        Add<ControlAppearanceDefinition>("design-runtime-appearance", "ContentInsets Variants ReplaceDefaultBackground ReplaceDefaultFocus");
+        Add<VectorControlIcon>("design-runtime-icon", "Source");
         return shapes;
 
         void Add<T>(string tag, string properties, Func<object?[], T>? read = null,

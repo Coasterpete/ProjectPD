@@ -129,9 +129,10 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 ## M5 Phase C advanced vector, template, and theme authoring
 
-- Author editable shapes, clipping paths, icons, control templates, styles, and themes.
-- Extend mathematical path editing to applicable Bézier, B-spline, and NURBS definitions, including knots and weights. Retain authoritative geometry for SVG conversion. Evaluate editable raster-to-vector tracing.
-- Evaluate authored graph series, timeline channels, and complex tree data. Callback-backed runtime behavior requires an explicit portable data model before it can enter file persistence.
+- Author editable vector assets, clipping paths, icons, drawing appearances, styles, and themes with the existing ProjectPD controls.
+- Preserve curve families, knots, weights, parameterization, and mathematical graph and timeline definitions through persistence and generated runtime code.
+- Use version 2 for advanced resources and keep canonical version 1 output for compatible designs. Prepare supported localized designer edits incrementally.
+- Defer robust path Booleans, exact spline refinement beyond interval splitting, bitmap tracing, cross-channel shared partitions, independent region functions, and general visual-tree templates. [Phase C architecture](docs/M5DesignerArchitecture.md#m5-phase-c-advanced-authoring)
 
 ## M6 additional platform integration
 

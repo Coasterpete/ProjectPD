@@ -18,6 +18,9 @@ public sealed class DesignerSession : IDisposable
     private DesignRealization _realization;
     private EventHandler? _changed;
     private Exception? _cleanupError;
+    private Exception? _recoveryError;
+    internal bool ForceFullRealization { get; set; }
+    internal string? LastRealizationPath { get; private set; }
     private long _revision;
     private long _inspectionVersion;
     private bool _busy;
@@ -58,7 +61,15 @@ public sealed class DesignerSession : IDisposable
     internal IPlatformDispatcher Dispatcher { get; }
     internal DesignControlRegistry Registry { get; }
     internal DesignerPreviewServices Services { get; }
-    internal DesignRealization Realization { get { VerifyLive(); return _realization; } }
+    internal DesignRealization Realization
+    {
+        get
+        {
+            VerifyLive();
+            if (_recoveryError is { } error) { throw new InvalidOperationException("The design realization needs recovery.", error); }
+            return _realization;
+        }
+    }
     internal long InspectionVersion { get { VerifyLive(); return _inspectionVersion; } }
     internal bool IsDisposed => _disposed;
 
@@ -75,6 +86,12 @@ public sealed class DesignerSession : IDisposable
         try { Publish(); }
         finally { _busy = false; }
         return true;
+    }
+
+    public ImmutableArray<DesignResourceUse> GetResourceUses(Guid resourceId)
+    {
+        VerifyLive();
+        return _realization.Model.Resources.Uses.TryGetValue(resourceId, out var uses) ? uses : [];
     }
 
     public IPropertyInspectionSource Inspect(Guid id)
@@ -94,12 +111,14 @@ public sealed class DesignerSession : IDisposable
         _busy = true;
         try
         {
+            if (!TryRecover(out error)) { return false; }
             var draft = new DesignDraft(_state, Registry);
             long before = _revision;
             bool changed;
             try
             {
                 draft.Apply(edit);
+                draft.PruneRemovedAssetLicenses();
                 if (DesignDraft.SameDocument(_state.Document, draft.Document))
                 {
                     error = null;
@@ -135,6 +154,7 @@ public sealed class DesignerSession : IDisposable
         _busy = true;
         try
         {
+            if (!TryRecover(out error)) { return false; }
             bool changed;
             long before = _revision;
             try { changed = undo ? _history.Undo() : _history.Redo(); }
@@ -158,15 +178,70 @@ public sealed class DesignerSession : IDisposable
     private void Install(DesignState state)
     {
         long nextRevision = checked(_revision + 1);
-        DesignRealization next = Build(state.Document);
-        var selection = state.Selection.Where(id => next.Model.Contains(id, state.Document.Window.Id)).ToImmutableArray();
         var previous = _realization;
+        DesignRealization next;
+        try
+        {
+            if (!ForceFullRealization && previous.TryPatch(_state.Document, state.Document, Registry, Services, _created,
+                out string? patch, out var cleanup))
+            {
+                next = previous;
+                LastRealizationPath = patch;
+                if (cleanup is not null) { RememberPublicationError(cleanup); }
+            }
+            else
+            {
+                if (RealizationDiagnostics.Current is { } work) { work.FullCandidates++; }
+                next = Build(state.Document);
+                LastRealizationPath = "full";
+            }
+        }
+        catch (IncrementalRealizationFailure error)
+        {
+            _recoveryError = error;
+            if (TryRecover(out string? recovery))
+            {
+                throw new DesignRejection($"The edit was rejected and the previous design was restored. {error.InnerException!.Message}");
+            }
+            throw new DesignRejection(recovery!);
+        }
+        var selection = state.Selection.Where(id => next.Model.Contains(id, state.Document.Window.Id)).ToImmutableArray();
         _realization = next;
         _state = state with { Selection = selection };
         _revision = nextRevision;
         _inspectionVersion++;
-        try { previous.Dispose(); }
-        catch (Exception error) { _cleanupError = error; }
+        if (!ReferenceEquals(previous, next))
+        {
+            try { previous.Dispose(); }
+            catch (Exception error) { RememberPublicationError(error); }
+        }
+    }
+
+    private bool TryRecover(out string? error)
+    {
+        error = null;
+        if (_recoveryError is null) { return true; }
+        try
+        {
+            if (RealizationDiagnostics.Current is { } work)
+            {
+                work.Recoveries++;
+                work.Probe?.Invoke("recovery");
+            }
+            var recovery = Build(_state.Document);
+            var abandoned = _realization;
+            _realization = recovery;
+            _recoveryError = null;
+            try { abandoned.Dispose(); }
+            catch (Exception cleanup) { RememberPublicationError(cleanup); }
+            return true;
+        }
+        catch (Exception recovery)
+        {
+            _recoveryError = recovery;
+            error = $"The previous design could not be prepared. Retry the edit to attempt recovery. {recovery.Message}";
+            return false;
+        }
     }
 
     internal DesignRealization BuildPreview()
@@ -250,7 +325,12 @@ public sealed class DesignerSession : IDisposable
         DesignEdit.SetProperty property => $"Edit {property.PropertyId}",
         DesignEdit.SetSlotProperty property => $"Edit {property.PropertyId}",
         DesignEdit.SetWindowSize => "Resize window",
-        DesignEdit.SetResource => "Edit resource",
+        DesignEdit.SetResource or DesignEdit.SetResourceEntry => "Edit resource",
+        DesignEdit.RemoveResourceEntry => "Remove resource",
+        DesignEdit.DuplicateResourceEntry => "Duplicate resource",
+        DesignEdit.PromoteResource => "Promote resource",
+        DesignEdit.SetTheme => "Apply theme",
+        DesignEdit.SetPlotResource => "Connect plot resource",
         DesignEdit.SetAssetLicense => "Edit asset license",
         DesignEdit.SetEventHandler => "Edit handler declaration",
         DesignEdit.Batch batch => batch.Description,

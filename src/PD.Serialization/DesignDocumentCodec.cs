@@ -15,9 +15,11 @@ public sealed class DesignAuthoringException(DesignDiagnostic diagnostic, Except
     public DesignDiagnostic Diagnostic { get; } = diagnostic;
 }
 
+public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2 }
+
 public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetServices? assets = null)
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
     public const string FileExtension = ".pdform";
 
     private readonly DesignControlRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -39,17 +41,26 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
 
             using var json = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
                 new JsonDocumentOptions { MaxDepth = FormatRules.MaximumJsonDepth });
-            var root = new ObjectFields(json.RootElement, "$", "format version id window resources assets");
-            if (root.Text("format") != "projectpd.form" || root["version"].GetInt32() != CurrentVersion)
+            int version = json.RootElement.TryGetProperty("version", out var field) ? field.GetInt32() : 0;
+            if (version is not (1 or CurrentVersion))
             {
-                throw FormatRules.Fail("PD1002", "$.version", "Expected projectpd.form version 1.");
+                throw FormatRules.Fail("PD1002", "$.version", "Expected projectpd.form version 1 or 2.");
             }
-            var binary = BinaryAssets.Read(root["assets"], assets);
-            var reader = new DocumentReader(binary);
+            bool advanced = version == CurrentVersion;
+            var root = new ObjectFields(json.RootElement, "$", advanced
+                ? "format version id window resources library theme assets" : "format version id window resources assets");
+            if (root.Text("format") != "projectpd.form")
+            {
+                throw FormatRules.Fail("PD1002", "$.format", "Expected projectpd.form.");
+            }
+            var binary = BinaryAssets.Read(root["assets"], assets, advanced);
+            var reader = new DocumentReader(binary, advanced);
             var document = new DesignDocument(root.Guid("id"), reader.Window(root["window"]),
                 reader.Values(root["resources"], "$.resources", resources: true))
             {
-                AssetLicenses = binary.Licenses()
+                AssetLicenses = binary.Licenses(),
+                ResourceLibrary = advanced ? reader.Library(root["library"]) : ImmutableDictionary<Guid, DesignResource>.Empty,
+                ThemeId = advanced && root["theme"].ValueKind != JsonValueKind.Null ? root.Guid("theme") : null
             };
             FormatRules.ValidateModel(document, _registry);
             binary.CheckReferences();
@@ -61,27 +72,45 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
         }
     }
 
-    public void Write(Stream destination, DesignDocument document)
+    public void Write(Stream destination, DesignDocument document) =>
+        Write(destination, document, DesignDocumentFormatVersion.Automatic);
+
+    public void Write(Stream destination, DesignDocument document, DesignDocumentFormatVersion version)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(document);
         using var buffer = new CappedBuffer();
         try
         {
+            bool needsAdvanced = FormatRules.RequiresVersion2(document);
+            bool advanced = version switch
+            {
+                DesignDocumentFormatVersion.Automatic => needsAdvanced,
+                DesignDocumentFormatVersion.Version1 when !needsAdvanced => false,
+                DesignDocumentFormatVersion.Version2 => true,
+                _ => throw FormatRules.Fail("PD1002", "$.version", "This document cannot be written in the requested version.")
+            };
             var binary = new BinaryAssets();
-            var writer = new DocumentWriter(binary);
+            var writer = new DocumentWriter(binary, advanced);
             // Check the bounded traversal before invoking the model's recursive validation.
             using (var json = new Utf8JsonWriter(buffer,
                 new JsonWriterOptions { Indented = true, MaxDepth = FormatRules.MaximumJsonDepth }))
             {
                 json.WriteStartObject();
                 json.WriteString("format", "projectpd.form");
-                json.WriteNumber("version", CurrentVersion);
+                json.WriteNumber("version", advanced ? CurrentVersion : 1);
                 json.WriteString("id", document.Id);
                 json.WritePropertyName("window");
                 writer.Window(json, document.Window);
                 json.WritePropertyName("resources");
                 writer.Values(json, document.Resources, "$.resources", resources: true);
+                if (advanced)
+                {
+                    json.WritePropertyName("library");
+                    writer.Library(json, document.ResourceLibrary);
+                    if (document.ThemeId is Guid theme) { json.WriteString("theme", theme); }
+                    else { json.WriteNull("theme"); }
+                }
                 json.WritePropertyName("assets");
                 binary.Write(json, document.AssetLicenses);
                 json.WriteEndObject();
@@ -143,7 +172,29 @@ internal static class FormatRules
         Exception? inner = null, Guid? id = null) => new(new(code, path, message, id), inner);
 
     internal static DesignAuthoringException Limit(string path, string budget) =>
-        Fail("PD1003", path, $"Exceeded the version 1 limit for {budget}.");
+        Fail("PD1003", path, $"Exceeded the document limit for {budget}.");
+
+    internal static bool RequiresVersion2(DesignDocument document)
+    {
+        if (!document.ResourceLibrary.IsEmpty || document.ThemeId is not null || NewValue(document.Window.Properties, false) ||
+            NewValue(document.Resources, false)) { return true; }
+        return document.Window.Content is { } root && Visit(root, 1);
+
+        static bool Visit(DesignElement element, int depth)
+        {
+            if (depth > MaximumElementDepth) { throw Limit("$.window.content", "element depth"); }
+            return element.PlotResourceId is not null || NewValue(element.Properties, true) ||
+                element.Children.Any(child => NewValue(child.Properties, true) || Visit(child.Element, depth + 1));
+        }
+    }
+
+    internal static bool AdvancedProperty(string key) =>
+        key is "template" or "header-template" or "classes" or "focus-brush" or "focus-thickness";
+
+    private static bool NewValue(ImmutableDictionary<string, DesignValue> values, bool properties) =>
+        values.Any(pair => (properties && AdvancedProperty(pair.Key)) ||
+            pair.Value is DesignResourceIdReference || pair.Value.LiteralType == typeof(PD.Rendering.Text.FontDescription));
+
 
     internal static bool IsDataError(Exception error) =>
         error is JsonException or InvalidOperationException or ArgumentException or
@@ -215,9 +266,9 @@ internal sealed class ObjectFields
         throw FormatRules.Fail("PD1001", $"{_path}.{name}", "Expected a GUID in hyphenated form.");
 }
 
-internal sealed class DocumentReader(BinaryAssets binary)
+internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false)
 {
-    private readonly ValueCodec _value = new(binary);
+    private readonly ValueCodec _value = new(binary, advanced);
     private int _elements, _assignments;
 
     internal DesignWindow Window(JsonElement json)
@@ -239,21 +290,45 @@ internal sealed class DocumentReader(BinaryAssets binary)
         {
             throw FormatRules.Limit(path, "element count or depth");
         }
-        var obj = new ObjectFields(json, path, "id type name properties events metadata children");
+        var obj = new ObjectFields(json, path, advanced
+            ? "id type name properties events metadata children plotResource" : "id type name properties events metadata children");
         var children = ImmutableArray.CreateBuilder<DesignChild>();
         foreach (var child in obj["children"].EnumerateArray())
         {
             string childPath = $"{path}.children[{children.Count}]";
             var edge = new ObjectFields(child, childPath, "slot properties element");
             children.Add(new(edge.Text("slot"), Element(edge["element"], childPath + ".element", depth + 1),
-                Values(edge["properties"], childPath + ".properties")));
+                Values(edge["properties"], childPath + ".properties", properties: true)));
         }
         return new(obj.Guid("id"), obj.Text("type"), obj["name"].ValueKind == JsonValueKind.Null ? null : obj.Text("name"),
-            children.ToImmutable(), Values(obj["properties"], path + ".properties"),
-            Strings(obj["events"], path + ".events"), Strings(obj["metadata"], path + ".metadata"));
+            children.ToImmutable(), Values(obj["properties"], path + ".properties", properties: true),
+            Strings(obj["events"], path + ".events"), Strings(obj["metadata"], path + ".metadata"))
+        {
+            PlotResourceId = advanced && obj["plotResource"].ValueKind != JsonValueKind.Null ? obj.Guid("plotResource") : null
+        };
     }
 
-    internal ImmutableDictionary<string, DesignValue> Values(JsonElement json, string path, bool resources = false)
+    internal ImmutableDictionary<Guid, DesignResource> Library(JsonElement json)
+    {
+        var library = ImmutableDictionary.CreateBuilder<Guid, DesignResource>();
+        foreach (var entry in json.EnumerateArray())
+        {
+            string path = $"$.library[{library.Count}]";
+            if (library.Count >= FormatRules.MaximumResources) { throw FormatRules.Limit(path, "resources"); }
+            var fields = new ObjectFields(entry, path, "id name kind value originalSvg");
+            Guid id = fields.Guid("id");
+            var kind = (DesignResourceKind)_value.Read(typeof(DesignResourceKind), fields["kind"], path + ".kind")!;
+            if (!library.TryAdd(id, new DesignResource(id, fields.Text("name"), kind,
+                _value.ReadEnvelope(fields["value"], path + ".value"), fields["originalSvg"].ValueKind == JsonValueKind.Null
+                    ? default : binary.Svg(fields.Text("originalSvg"), path + ".originalSvg"))))
+            {
+                throw FormatRules.Fail("PD1001", path, "Duplicate library identity.");
+            }
+        }
+        return library.ToImmutable();
+    }
+
+    internal ImmutableDictionary<string, DesignValue> Values(JsonElement json, string path, bool resources = false, bool properties = false)
     {
         var result = ImmutableDictionary.CreateBuilder<string, DesignValue>(StringComparer.Ordinal);
         foreach (var entry in FormatRules.Map(json, path))
@@ -261,6 +336,15 @@ internal sealed class DocumentReader(BinaryAssets binary)
             Count(path);
             if (resources && result.Count >= FormatRules.MaximumResources) { throw FormatRules.Limit(path, "resources"); }
             string location = $"{path}.{entry.Name}";
+            if (!advanced && properties && FormatRules.AdvancedProperty(entry.Name))
+            {
+                throw FormatRules.Fail("PD1002", location, "This property requires version 2.");
+            }
+            if (advanced)
+            {
+                result.Add(entry.Name, _value.ReadEnvelope(entry.Value, location));
+                continue;
+            }
             var obj = new ObjectFields(entry.Value, location,
                 entry.Value.TryGetProperty("resource", out _) ? "resource" : "type value");
             DesignValue value;
@@ -268,6 +352,10 @@ internal sealed class DocumentReader(BinaryAssets binary)
             else
             {
                 Type type = _value.ResolveTag(obj.Text("type"), location);
+                if (type == typeof(PD.Rendering.Text.FontDescription))
+                {
+                    throw FormatRules.Fail("PD1002", location, "A standalone font definition requires version 2.");
+                }
                 value = DesignValues.Box(type, _value.Read(type, obj["value"], location + ".value"));
             }
             result.Add(entry.Name, value);
@@ -292,9 +380,9 @@ internal sealed class DocumentReader(BinaryAssets binary)
     }
 }
 
-internal sealed class DocumentWriter(BinaryAssets binary)
+internal sealed class DocumentWriter(BinaryAssets binary, bool advanced = false)
 {
-    private readonly ValueCodec _value = new(binary);
+    private readonly ValueCodec _value = new(binary, advanced);
     private int _elements, _assignments;
 
     internal void Window(Utf8JsonWriter json, DesignWindow window)
@@ -328,6 +416,11 @@ internal sealed class DocumentWriter(BinaryAssets binary)
         json.WriteString("id", element.Id);
         json.WriteString("type", FormatRules.CheckText(element.TypeId, path));
         json.WriteString("name", element.Name is null ? null : FormatRules.CheckText(element.Name, path));
+        if (advanced)
+        {
+            if (element.PlotResourceId is Guid plot) { json.WriteString("plotResource", plot); }
+            else { json.WriteNull("plotResource"); }
+        }
         json.WritePropertyName("properties");
         Values(json, element.Properties, path + ".properties");
         json.WritePropertyName("events");
@@ -352,6 +445,29 @@ internal sealed class DocumentWriter(BinaryAssets binary)
         FlushChunk(json);
     }
 
+    internal void Library(Utf8JsonWriter json, ImmutableDictionary<Guid, DesignResource> library)
+    {
+        if (library.Count > FormatRules.MaximumResources) { throw FormatRules.Limit("$.library", "resources"); }
+        json.WriteStartArray();
+        foreach (var entry in library.OrderBy(pair => pair.Key.ToString("D"), StringComparer.Ordinal))
+        {
+            var resource = entry.Value;
+            string path = $"$.library[{entry.Key:D}]";
+            if (resource is null || resource.Id != entry.Key) { throw FormatRules.Fail("PD1001", path, "Resource identity mismatch."); }
+            json.WriteStartObject();
+            json.WriteString("id", entry.Key);
+            json.WriteString("name", FormatRules.CheckText(resource.Name, path + ".name"));
+            json.WritePropertyName("kind");
+            _value.Write(json, typeof(DesignResourceKind), resource.Kind, path + ".kind");
+            json.WritePropertyName("value");
+            _value.WriteEnvelope(json, resource.Value, path + ".value");
+            if (resource.OriginalSvg.IsDefaultOrEmpty) { json.WriteNull("originalSvg"); }
+            else { json.WriteString("originalSvg", binary.RegisterSvg(resource.OriginalSvg, path + ".originalSvg")); }
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+    }
+
     internal void Values(Utf8JsonWriter json, ImmutableDictionary<string, DesignValue> values, string path, bool resources = false)
     {
         ArgumentNullException.ThrowIfNull(values);
@@ -360,8 +476,15 @@ internal sealed class DocumentWriter(BinaryAssets binary)
         foreach (var entry in values.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
             Count(path);
-            json.WriteStartObject(FormatRules.CheckText(entry.Key, path));
             string location = $"{path}.{entry.Key}";
+            if (advanced)
+            {
+                json.WritePropertyName(FormatRules.CheckText(entry.Key, path));
+                _value.WriteEnvelope(json, entry.Value, location);
+                FlushChunk(json);
+                continue;
+            }
+            json.WriteStartObject(FormatRules.CheckText(entry.Key, path));
             if (entry.Value is DesignResourceReference reference)
             {
                 json.WriteString("resource", FormatRules.CheckText(reference.Key, location));

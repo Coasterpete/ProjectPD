@@ -32,7 +32,7 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             [
                 LocalRow(Name, "Window name", typeof(string), window.Name, true, null),
                 LocalRow(Client, "Client size", typeof(WindowSize), window.ClientSize, true, null),
-                .. ReadSettings(window.Properties, DesignValues.WindowProperties, "", document.Resources)
+                .. ReadSettings(window.Properties, DesignValues.WindowProperties, "", session.Realization.Model.Resources)
             ];
         }
         if (!session.Realization.Model.Nodes.TryGetValue(id, out var node)) { return []; }
@@ -42,7 +42,7 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
         var rows = new List<PropertyRow> { LocalRow(Name, "Name", typeof(string), node.Element.Name, node.Element.Name is not null, null) };
         if (node.Edge is { } edge)
         {
-            rows.AddRange(ReadSettings(edge.Properties, node.Slot.Properties, Slot, document.Resources));
+            rows.AddRange(ReadSettings(edge.Properties, node.Slot.Properties, Slot, session.Realization.Model.Resources));
         }
         foreach (var property in descriptor.Properties.Concat(BuiltInDesignControls.Attached))
         {
@@ -51,13 +51,19 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             bool local = node.Element.Properties.TryGetValue(property.Id, out var authored);
             inspection = inspection with
             {
-                Local = local ? new(true, DesignValues.Resolve(authored!, property.Property.ValueType, document.Resources)) : default
+                Local = local ? new(true, session.Realization.Model.Resources.Resolve(authored!, property.Property.ValueType)) : default
             };
             rows.Add(new(new(property.Id, property.DisplayName, property.Property.ValueType, false, property.Property), inspection));
 
-            if (CanReference(property.Property.ValueType, document.Resources))
+            if (CanReference(property.Property.ValueType, document.Resources) ||
+                session.Realization.Model.Resources.Values.Values.Any(value => DesignValues.Accepts(property.Property.ValueType, value)))
             {
-                string? key = (authored as DesignResourceReference)?.Key;
+                string? key = authored switch
+                {
+                    DesignResourceReference legacy => legacy.Key,
+                    DesignResourceIdReference reference => document.ResourceLibrary[reference.Id].Name,
+                    _ => null
+                };
                 rows.Add(LocalRow(Resource + property.Id, property.DisplayName + " key", typeof(string), key, key is not null, null));
             }
         }
@@ -101,7 +107,12 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
         }
         else if (rowId.StartsWith(Resource, StringComparison.Ordinal))
         {
-            var authored = value is string key && !string.IsNullOrWhiteSpace(key) ? new DesignResourceReference(key) : null;
+            DesignValue? authored = null;
+            if (value is string key && !string.IsNullOrWhiteSpace(key))
+            {
+                var resource = session.Document.ResourceLibrary.Values.FirstOrDefault(entry => entry.Name == key);
+                authored = resource is null ? new DesignResourceReference(key) : new DesignResourceIdReference(resource.Id);
+            }
             edit = new DesignEdit.SetProperty(id, rowId[Resource.Length..], authored);
         }
         else
@@ -118,18 +129,18 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
     {
         Type raw = Nullable.GetUnderlyingType(type) ?? type;
         return raw == typeof(RasterImage) || raw == typeof(VectorAsset) || raw == typeof(DrawingBrush) ||
-            raw == typeof(TextFormat) ||
+            raw == typeof(TextFormat) || raw == typeof(ControlTemplate) || raw == typeof(ControlIcon) ||
             resources.Values.Any(value => value.LiteralType is { } stored &&
                 raw.IsAssignableFrom(Nullable.GetUnderlyingType(stored) ?? stored));
     }
 
     private static IEnumerable<PropertyRow> ReadSettings(ImmutableDictionary<string, DesignValue> values,
-        ImmutableArray<DesignSlotPropertyDescriptor> descriptors, string prefix, ImmutableDictionary<string, DesignValue> resources)
+        ImmutableArray<DesignSlotPropertyDescriptor> descriptors, string prefix, DesignResources resources)
     {
         foreach (var descriptor in descriptors)
         {
             bool local = values.TryGetValue(descriptor.Id, out var value);
-            object? effective = local ? DesignValues.Resolve(value!, descriptor.ValueType, resources) : descriptor.DefaultValue;
+            object? effective = local ? resources.Resolve(value!, descriptor.ValueType) : descriptor.DefaultValue;
             yield return LocalRow(prefix + descriptor.Id, descriptor.DisplayName, descriptor.ValueType,
                 effective, local, descriptor.DefaultValue);
         }

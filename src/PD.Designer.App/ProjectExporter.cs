@@ -10,18 +10,21 @@ internal sealed class ProjectExporter(DesignControlRegistry registry, DocumentFi
 {
     private readonly CSharpFormGenerator _generator = new(registry);
 
-    internal CSharpFormOutput Generate(DesignDocument document, string nameSpace, string? stem = null) =>
-        _generator.Generate(document, new(nameSpace, stem));
+    internal CSharpFormOutput Generate(DesignDocument document, string nameSpace, string? stem = null,
+        CSharpFormSourceStyle style = CSharpFormSourceStyle.FullyQualified) =>
+        _generator.Generate(document, new(nameSpace, stem) { SourceStyle = style });
 
-    internal void ExportForm(string directory, DesignDocument document, string nameSpace)
+    internal void ExportForm(string directory, DesignDocument document, string nameSpace,
+        CSharpFormSourceStyle style = CSharpFormSourceStyle.FullyQualified)
     {
         string stem = GeneratedPublication.InstalledStem(directory, document.Id) ?? DefaultFileStem(document);
-        var output = Generate(document, nameSpace, stem);
+        var output = Generate(document, nameSpace, stem, style);
         GeneratedPublication.Publish(directory, document.Id, stem, output.Files);
     }
 
     internal (string Project, string Design, string Fingerprint) CreateProject(
-        string directory, DesignDocument document, string nameSpace, bool createCodeBehind)
+        string directory, DesignDocument document, string nameSpace, bool createCodeBehind,
+        CSharpFormSourceStyle style = CSharpFormSourceStyle.FullyQualified)
     {
         directory = GeneratedPublication.RequireRoot(directory);
         if (Directory.EnumerateFileSystemEntries(directory).Any())
@@ -30,7 +33,7 @@ internal sealed class ProjectExporter(DesignControlRegistry registry, DocumentFi
         }
 
         string stem = DefaultFileStem(document);
-        var output = Generate(document, nameSpace, stem);
+        var output = Generate(document, nameSpace, stem, style);
         string projectPath = GeneratedPublication.SafePath(directory, "ProjectPD.Application.csproj");
         string designPath = GeneratedPublication.SafePath(directory, stem + DesignDocumentCodec.FileExtension);
         string sourceNamespace = string.Join('.', nameSpace.Split('.').Select(Identifier));

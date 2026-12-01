@@ -119,6 +119,11 @@ internal sealed class SnapshotBuilder(LayoutState? layout, VisualSnapshot? previ
         if (visual.Recording is not { } recording || recording.Revision != visual.RecordingRevision ||
             recording.Bounds != bounds)
         {
+            if (RealizationDiagnostics.Current is { } work)
+            {
+                work.Recordings++;
+                work.Probe?.Invoke("recording");
+            }
             DrawingCommandList commands = visual.Record(bounds);
             recording = new(visual.RecordingRevision, bounds, commands, visual.CaptureInteractionState());
             (_recordings ??= []).Add((visual, recording));

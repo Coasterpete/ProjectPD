@@ -5,6 +5,7 @@ using PD.Designer;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Text;
+using PD.Rendering.Vector;
 
 namespace PD.Serialization;
 
@@ -55,7 +56,17 @@ internal sealed class BinaryAssets(AssetServices? services = null)
         return hash;
     }
 
-    internal static BinaryAssets Read(JsonElement json, AssetServices? services)
+    internal string RegisterSvg(ImmutableArray<byte> bytes, string path) =>
+        Register(bytes, bytes.AsSpan(), "svg", path);
+
+    internal ImmutableArray<byte> Svg(string hash, string path)
+    {
+        var asset = Find(hash, path);
+        if (asset.Kind != "svg") { throw FormatRules.Fail("PD1101", path, "Expected original SVG bytes."); }
+        return System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(asset.Bytes);
+    }
+
+    internal static BinaryAssets Read(JsonElement json, AssetServices? services, bool advanced = false)
     {
         var table = new BinaryAssets(services);
         foreach (var entry in FormatRules.Map(json, "$.assets"))
@@ -64,6 +75,7 @@ internal sealed class BinaryAssets(AssetServices? services = null)
             RequireHash(entry.Name, path);
             var fields = new ObjectFields(entry.Value, path, "kind data license");
             string kind = fields.Text("kind");
+            if (!advanced && kind == "svg") { throw FormatRules.Fail("PD1101", path, "SVG provenance requires version 2."); }
             string? encoded = fields["data"].GetString();
             if (encoded is null || (encoded.Length & 3) != 0)
             {
@@ -201,6 +213,12 @@ internal sealed class BinaryAssets(AssetServices? services = null)
     private void CheckHeader(string kind, ReadOnlySpan<byte> bytes, string path)
     {
         if (kind == "font") { return; }
+        if (kind == "svg")
+        {
+            try { _ = SvgAssetCodec.Import(bytes); }
+            catch (AssetException error) { throw FormatRules.Fail("PD1101", path, error.Message, error); }
+            return;
+        }
         if (kind is not ("png" or "jpeg")) { throw FormatRules.Fail("PD1101", path, $"Unsupported asset kind '{kind}'."); }
         try
         {

@@ -100,6 +100,7 @@ internal sealed class LayoutPass
         _evaluation = current;
         try
         {
+            if (RealizationDiagnostics.Current is { } work) { work.Measures++; }
             var size = element.EvaluateMeasure(available);
             var result = new Measurement(element.MeasureRevision, available, size.Extent, size.Outer,
                 current.MeasuredChildren);
@@ -130,6 +131,7 @@ internal sealed class LayoutPass
                 var evaluation = new Evaluation(element) { Measurement = current.Measurement };
                 _evaluation = evaluation;
                 _arranging = (element, bounds);
+                if (RealizationDiagnostics.Current is { } work) { work.Arranges++; }
                 try { element.EvaluateArrange(bounds); }
                 finally { _evaluation = null; _arranging = null; }
 

@@ -11,6 +11,9 @@ namespace PD.Controls;
 public readonly record struct PlotViewport(ParameterInterval Horizontal, ParameterInterval Vertical);
 public readonly record struct PlotAppearance(DrawingBrush Brush, StrokeStyle Stroke);
 
+public sealed record PlotAxisAppearance(
+    DrawingBrush? GridBrush = null, DrawingBrush? LabelBrush = null, StrokeStyle? GridStroke = null);
+
 internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView, Action<PlotViewport> setView,
     Func<T> read, Action<T> write, Func<IEditSink?> sink, Func<Point2D, bool> choose,
     Func<T, Point2D, T> move, Action<T, T> committed, string editDescription)
@@ -40,14 +43,15 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         return Recording.Value;
     }
 
-    internal void Axes(PlotFrame frame, DrawingContext context, bool grid, bool labels, string horizontal, string vertical)
+    internal void Axes(PlotFrame frame, DrawingContext context, bool grid, bool labels, string horizontal, string vertical,
+        PlotAxisAppearance? appearance = null)
     {
         if (_labelServices != owner.TextServices || _labelFormat != owner.TextFormat)
         {
             _labels.Clear();
             (_labelServices, _labelFormat) = (owner.TextServices, owner.TextFormat);
         }
-        frame.Axes(owner, context, grid, labels, horizontal, vertical, Label);
+        frame.Axes(owner, context, grid, labels, horizontal, vertical, Label, appearance);
     }
 
     private TextLayout? Label(string text)
@@ -192,24 +196,23 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
     }
 
     internal void Axes(Control owner, DrawingContext context, bool showGrid, bool showLabels, string horizontal, string vertical,
-        Func<string, TextLayout?> layout)
+        Func<string, TextLayout?> layout, PlotAxisAppearance? appearance)
     {
         if (!IsUsable) { return; }
-        var foreground = owner.Foreground;
-        if (foreground is null) { return; }
-        var line = owner.BorderBrush ?? foreground;
-        var pen = new StrokeStyle(0.5);
+        var foreground = appearance?.LabelBrush ?? owner.Foreground;
+        var line = appearance?.GridBrush ?? (foreground is null && appearance is null ? null : owner.BorderBrush ?? foreground);
+        var pen = appearance?.GridStroke ?? new StrokeStyle(0.5);
         for (int i = 0; i <= 4; i++)
         {
             double fraction = i / 4d;
             double x = double.Lerp(Bounds.X, Bounds.Right, fraction);
             double y = double.Lerp(Bounds.Bottom, Bounds.Y, fraction);
-            if (showGrid)
+            if (showGrid && line is not null)
             {
                 context.DrawLine(new(new(x, Bounds.Y), new(x, Bounds.Bottom)), line, pen);
                 context.DrawLine(new(new(Bounds.X, y), new(Bounds.Right, y)), line, pen);
             }
-            if (!showLabels) { continue; }
+            if (!showLabels || foreground is null) { continue; }
             double gy = double.Lerp(View.Vertical.Minimum, View.Vertical.Maximum, fraction);
             if (layout(Format(gy, vertical)) is { } text)
             {
@@ -217,7 +220,7 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
             }
         }
 
-        if (!showLabels) { return; }
+        if (!showLabels || foreground is null) { return; }
         ReadOnlySpan<int> priority = [0, 4, 2, 1, 3];
         Span<(double Left, double Right)> placed = stackalloc (double, double)[5];
         int count = 0;

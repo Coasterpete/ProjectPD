@@ -8,6 +8,7 @@ using PD.Platform;
 using PD.Platform.Windows;
 using PD.Rendering.Skia;
 using PD.Serialization;
+using PD.Serialization.CSharp;
 using PD.Themes;
 
 namespace PD.Designer.App;
@@ -30,6 +31,10 @@ internal sealed partial class DesignerWorkspace
     private (BuildResult Result, string Identity, DesignDocument Document)? _lastBuild;
     private readonly ScrollViewer _events = new() { AccessibleName = "Events inspector" };
     private bool _showEvents;
+    private readonly TextBox _propertySearch = new() { AccessibleName = "Search properties", Height = 26 };
+    private readonly ComboBox _propertyCategory = new() { AccessibleName = "Property category", Height = 26,
+        Items = [new("All properties"), new("Layout"), new("Appearance"), new("Resources"), new("Other")], SelectedIndex = 0 };
+    private FilteredInspection? _propertySource;
     private Guid _inspectedId;
     private long _inspectedVersion = -1;
 
@@ -55,6 +60,17 @@ internal sealed partial class DesignerWorkspace
                 }
             }
             return _contentIsDirty;
+        }
+    }
+
+    internal void OpenEvidenceForm(string path, string? resource)
+    {
+        var opened = _files.Open(path);
+        InstallDocument(opened.Document, open: true, path, opened.Fingerprint);
+        if (resource is not null)
+        {
+            var entry = _session.Document.ResourceLibrary.Values.Single(item => item.Name == resource);
+            EditResource(entry.Id);
         }
     }
 
@@ -94,7 +110,8 @@ internal sealed partial class DesignerWorkspace
         Menu("Close design", () => FileCommand(() => ReplaceIfConfirmed(() => InstallNewDesign(open: false)))),
         Menu("Import image resource…", () => FileCommand(ImportRaster)),
         Menu("Asset licenses…", () => FileCommand(EditAssetLicenses)),
-        Menu("Generated source…", () => FileCommand(ShowGeneratedSource)),
+        Menu("Generated source…", () => FileCommand(() => ShowGeneratedSource(CSharpFormSourceStyle.FullyQualified))),
+        Menu("Readable generated source…", () => FileCommand(() => ShowGeneratedSource(CSharpFormSourceStyle.Readable))),
         Menu("Export C#…", () => FileCommand(() => ExportApplication(newProject: false)))
     ];
 
@@ -224,10 +241,10 @@ internal sealed partial class DesignerWorkspace
         RefreshDocumentTitle();
     }
 
-    private void ShowGeneratedSource()
+    private void ShowGeneratedSource(CSharpFormSourceStyle style)
     {
         if (!_documentOpen) { Report("Open or create a design first."); return; }
-        var generated = _exporter.Generate(_session.Document, _sourceNamespace);
+        var generated = _exporter.Generate(_session.Document, _sourceNamespace, style: style);
         var file = generated.Files.First(file => file.RelativePath.EndsWith(".g.cs", StringComparison.Ordinal));
         Guid element = _session.SelectedIds.LastOrDefault();
         string title = generated.Declarations.TryGetValue(element, out var selected)
@@ -247,14 +264,17 @@ internal sealed partial class DesignerWorkspace
         var fields = new StackPanel { Spacing = 6 };
         fields.AddChild(Label("C# namespace"));
         fields.AddChild(name);
+        var readable = new CheckBox { Content = Label("Generate readable C#"), Height = 31 };
+        fields.AddChild(readable);
         var stub = new CheckBox { Content = Label("Create initial handwritten code-behind and handler stubs"), Height = 31 };
         if (newProject) { fields.AddChild(stub); }
-        ShowPanel(newProject ? "Create application project" : "Export generated form", new(590, newProject ? 162 : 132),
+        ShowPanel(newProject ? "Create application project" : "Export generated form", new(590, newProject ? 198 : 168),
             fields, (newProject ? "Create" : "Export", () => FileCommand(() =>
             {
+                var style = readable.IsChecked ? CSharpFormSourceStyle.Readable : CSharpFormSourceStyle.FullyQualified;
                 if (newProject)
                 {
-                    var created = _exporter.CreateProject(folder, _session.Document, name.Text.Trim(), stub.IsChecked);
+                    var created = _exporter.CreateProject(folder, _session.Document, name.Text.Trim(), stub.IsChecked, style);
                     SetProject(created.Project);
                     _exportedDocument = _session.Document;
                     MarkSaved(created.Design, created.Fingerprint);
@@ -262,7 +282,7 @@ internal sealed partial class DesignerWorkspace
                 }
                 else
                 {
-                    _exporter.ExportForm(folder, _session.Document, name.Text.Trim());
+                    _exporter.ExportForm(folder, _session.Document, name.Text.Trim(), style);
                     if (string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.GetDirectoryName(_projectPath),
                         StringComparison.OrdinalIgnoreCase))
                     {
@@ -318,6 +338,18 @@ internal sealed partial class DesignerWorkspace
         var document = _session.Document;
         var binaries = new SortedDictionary<string, string>(StringComparer.Ordinal);
         Collect(document.Resources.Values);
+        foreach (var resource in document.ResourceLibrary.Values)
+        {
+            Collect([resource.Value]);
+            if (!resource.OriginalSvg.IsDefaultOrEmpty)
+            {
+                binaries.TryAdd(BinaryAssets.Hash(resource.OriginalSvg.AsSpan()), resource.Name + " SVG source");
+            }
+            if (_session.Realization.Model.Resources.Get(resource.Id) is PD.Rendering.Text.FontFace face)
+            {
+                binaries.TryAdd(face.Id.Sha256.ToLowerInvariant(), face.Family + " font");
+            }
+        }
         Collect(document.Window.Properties.Values);
         foreach (var node in _session.Realization.Model.Nodes.Values)
         {
@@ -551,7 +583,7 @@ internal sealed partial class DesignerWorkspace
         root.AddHandler(InputEvents.KeyPressed, (_, args) =>
         {
             if (args.Input.LogicalKey == Key.Escape) { args.Handled = true; window.Close(); }
-        }, RoutingPhase.Tunnel);
+        });
         var tree = new VisualTree(_dispatcher) { Root = root };
         var input = new InputManager(tree);
         IDisposable? presentation = null;
@@ -593,6 +625,10 @@ internal sealed partial class DesignerWorkspace
         buttons.AddChild(AddCommand("inspect-properties", properties));
         buttons.AddChild(AddCommand("inspect-events", events));
         Dock(panel, DockSide.Top, buttons);
+        Dock(panel, DockSide.Top, _propertySearch);
+        Dock(panel, DockSide.Top, _propertyCategory);
+        _propertySearch.TextChanged += (_, _) => _propertySource?.Refresh();
+        _propertyCategory.SelectionChanged += (_, _) => _propertySource?.Refresh();
         var pages = new OverlayPanel();
         pages.AddChild(_inspector);
         pages.AddChild(_events);
@@ -606,6 +642,7 @@ internal sealed partial class DesignerWorkspace
         _showEvents = events;
         _events.Visibility = events ? Visibility.Visible : Visibility.Collapsed;
         _inspector.Visibility = events ? Visibility.Collapsed : Visibility.Visible;
+        _propertySearch.Visibility = _propertyCategory.Visibility = _inspector.Visibility;
         _inspectedVersion = -1;
         RefreshInspector(_session.SelectedIds.LastOrDefault());
     }
@@ -617,7 +654,20 @@ internal sealed partial class DesignerWorkspace
         if (_inspectedId == id && _inspectedVersion == version) { return; }
         _inspectedId = id;
         _inspectedVersion = version;
-        _inspector.Source = !_showEvents && id != Guid.Empty ? _session.Inspect(id) : null;
+        if (!_showEvents && id != Guid.Empty)
+        {
+            if (_propertySource is null || !ReferenceEquals(_propertySource.Session, _session) || _propertySource.Id != id)
+            {
+                _propertySource = new(_session, id, () => _propertySearch.Text, () => _propertyCategory.SelectedIndex);
+                _inspector.Source = _propertySource;
+            }
+            else { _propertySource.Refresh(); }
+        }
+        else
+        {
+            _inspector.Source = null;
+            _propertySource = null;
+        }
         if (!_showEvents) { _events.Content = null; return; }
         var rows = new StackPanel { Spacing = 7, Padding = new(5) };
         _events.Content = rows;
@@ -666,6 +716,39 @@ internal sealed partial class DesignerWorkspace
                 });
             }
         }
+    }
+
+    private sealed class FilteredInspection(DesignerSession session, Guid id, Func<string> search, Func<int> category)
+        : IPropertyInspectionSource
+    {
+        internal DesignerSession Session => session;
+        internal Guid Id => id;
+        public event EventHandler? Changed;
+
+        internal void Refresh() => Changed?.Invoke(this, EventArgs.Empty);
+
+        public IReadOnlyList<PropertyRow> GetProperties()
+        {
+            if (!session.Realization.Model.Contains(id, session.Document.Window.Id)) { return []; }
+            string term = search().Trim();
+            int filter = category();
+            return session.Inspect(id).GetProperties().Where(row =>
+                (filter <= 0 || Category(row.Descriptor) == filter) &&
+                (term.Length == 0 || row.Descriptor.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    row.Descriptor.Id.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+        }
+
+        public bool TrySetLocalValue(string id, object? value, out string? error) =>
+            session.Inspect(Id).TrySetLocalValue(id, value, out error);
+
+        public bool TryClearLocalValue(string id, out string? error) =>
+            session.Inspect(Id).TryClearLocalValue(id, out error);
+
+        private static int Category(PropertyRowDescriptor property) =>
+            property.Id.StartsWith("resource/", StringComparison.Ordinal) ? 3 :
+            property.Id.StartsWith("layout.", StringComparison.Ordinal) ||
+                property.Property?.OwnerType == typeof(LayoutElement) ? 1 :
+            property.Property is { } descriptor && (descriptor.ValueOptions & PropertyValueOptions.Styleable) != 0 ? 2 : 4;
     }
 
     private static string EventTypeName(Type type)

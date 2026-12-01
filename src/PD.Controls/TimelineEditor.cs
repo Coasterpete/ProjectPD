@@ -75,6 +75,11 @@ public sealed class TimelineEditor : Control
     public static readonly Property<string> VerticalUnitProperty = Appearance<TimelineEditor, string>(
         nameof(VerticalUnit), "", validate: value => value is not null);
 
+    public static readonly Property<bool> ShowGridProperty = Appearance<TimelineEditor, bool>(nameof(ShowGrid), true);
+    public static readonly Property<bool> ShowAxisLabelsProperty = Appearance<TimelineEditor, bool>(nameof(ShowAxisLabels), true);
+    public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
+    public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
+
     private readonly PlotSurface<ImmutableArray<TimelineChannel>> _surface;
     private readonly ConditionalWeakTable<TimelineChannel, PiecewiseScalarFunction> _functions = new();
     private ImmutableArray<TimelineChannel> _channels = [];
@@ -95,6 +100,14 @@ public sealed class TimelineEditor : Control
 
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    private PlotAxisAppearance? _axisAppearance;
+
+    public PlotAxisAppearance? AxisAppearance
+    {
+        get { VerifyAccess(); return _axisAppearance; }
+        set { VerifyAccess(); if (_axisAppearance != value) { _axisAppearance = value; InvalidateRender(); } }
+    }
+
     public IEditSink? EditSink { get; set; }
 
     public PlotViewport Viewport
@@ -195,7 +208,7 @@ public sealed class TimelineEditor : Control
     {
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
-        _surface.Axes(frame, context, true, true, HorizontalUnit, VerticalUnit);
+        _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
         context.PushClip(frame.Bounds);
         foreach (var channel in _channels)
         {

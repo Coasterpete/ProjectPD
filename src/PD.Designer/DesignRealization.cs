@@ -9,12 +9,12 @@ using PD.Themes;
 
 namespace PD.Designer;
 
-internal sealed class DesignRealization : IDisposable
+internal sealed partial class DesignRealization : IDisposable
 {
     private readonly VisualTree _tree;
     private readonly ControlRoot _root;
     private bool _ownsVisuals = true;
-    internal DesignModel Model { get; }
+    internal DesignModel Model { get; private set; }
     internal Dictionary<Guid, LayoutElement> Visuals { get; } = [];
     internal Dictionary<Visual, Guid> Ids { get; } = new(ReferenceEqualityComparer.Instance);
     internal VisualSnapshot Snapshot { get; private set; } = null!;
@@ -23,7 +23,7 @@ internal sealed class DesignRealization : IDisposable
     {
         Model = model;
         _root = new() { TextServices = services.TextServices };
-        Styling.SetTheme(_root, services.Theme);
+        Styling.SetTheme(_root, model.Resources.Theme ?? services.Theme);
         _tree = new(dispatcher);
     }
 
@@ -35,7 +35,7 @@ internal sealed class DesignRealization : IDisposable
         {
             if (document.Window.Content is { } content)
             {
-                candidate._root.Content = BuildElement(content);
+                candidate._root.Content = BuildElement(content, registry, candidate.Model, created, candidate.Visuals, candidate.Ids);
             }
             candidate._tree.Root = candidate._root;
             candidate.Snapshot = candidate._tree.Update(new(document.Window.ClientSize.Width, document.Window.ClientSize.Height));
@@ -48,64 +48,68 @@ internal sealed class DesignRealization : IDisposable
             throw;
         }
 
-        LayoutElement BuildElement(DesignElement element)
+    }
+
+    private static LayoutElement BuildElement(DesignElement element, DesignControlRegistry registry, DesignModel model,
+        ConditionalWeakTable<LayoutElement, object> created, Dictionary<Guid, LayoutElement> visuals, Dictionary<Visual, Guid> ids)
+    {
+        var descriptor = registry.Get(element.TypeId);
+        if (RealizationDiagnostics.Current is { } work) { work.Visuals++; }
+        LayoutElement visual = descriptor.CreateVisual() ??
+            throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned null.");
+        if (!visual.CheckAccess() || visual.Tree is not null || visual.Parent is not null ||
+            !created.TryAdd(visual, new object()))
         {
-            var descriptor = registry.Get(element.TypeId);
-            LayoutElement visual = descriptor.CreateVisual() ??
-                throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned null.");
-            if (!visual.CheckAccess() || visual.Tree is not null || visual.Parent is not null ||
-                !created.TryAdd(visual, new object()))
-            {
-                throw new DesignRejection($"The '{descriptor.DisplayName}' factory must return a fresh, detached visual.");
-            }
-            candidate.Visuals.Add(element.Id, visual);
-            candidate.Ids.Add(visual, element.Id);
-            if (!descriptor.RuntimeType.IsInstanceOfType(visual))
-            {
-                throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned an incompatible visual.");
-            }
-
-            ApplyProperties(visual, element, descriptor, candidate.Model.Get(element.Id).Slot, document.Resources);
-            if (visual is GridPanel grid) { grid.CaptureTrackLayout = true; }
-
-            var children = element.Children.Select(child => new DesignSlotChild(
-                ResolveSlot(child, descriptor, document.Resources), BuildElement(child.Element))).ToArray();
-            foreach (var slot in descriptor.Slots)
-            {
-                slot.AttachChildren(visual, [.. children.Where(child => child.Child.SlotId == slot.Id)]);
-            }
-            foreach (var child in children)
-            {
-                if (!OwnedBy(visual, child.Visual))
-                {
-                    throw new DesignRejection($"Slot '{child.Child.SlotId}' did not attach its authored child.");
-                }
-                if (visual is GridPanel gridParent) { ValidateGridCell(gridParent, child.Visual); }
-            }
-            return visual;
+            throw new DesignRejection($"The '{descriptor.DisplayName}' factory must return a fresh, detached visual.");
         }
+        visuals.Add(element.Id, visual);
+        ids.Add(visual, element.Id);
+        if (!descriptor.RuntimeType.IsInstanceOfType(visual))
+        {
+            throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned an incompatible visual.");
+        }
+
+        ApplyProperties(visual, element, descriptor, model.Get(element.Id).Slot, model.Resources);
+        if (element.PlotResourceId is Guid plot) { model.Resources.ApplyPlot((Control)visual, plot); }
+        if (visual is GridPanel grid) { grid.CaptureTrackLayout = true; }
+
+        var children = element.Children.Select(child => new DesignSlotChild(
+            ResolveSlot(child, descriptor, model.Resources), BuildElement(child.Element, registry, model, created, visuals, ids))).ToArray();
+        foreach (var slot in descriptor.Slots)
+        {
+            slot.AttachChildren(visual, [.. children.Where(child => child.Child.SlotId == slot.Id)]);
+        }
+        foreach (var child in children)
+        {
+            if (!OwnedBy(visual, child.Visual))
+            {
+                throw new DesignRejection($"Slot '{child.Child.SlotId}' did not attach its authored child.");
+            }
+            if (visual is GridPanel gridParent) { ValidateGridCell(gridParent, child.Visual); }
+        }
+        return visual;
 
         bool OwnedBy(LayoutElement owner, LayoutElement child)
         {
             for (Visual? visual = child.Parent; visual is not null; visual = visual.Parent)
             {
                 if (ReferenceEquals(visual, owner)) { return true; }
-                if (candidate.Ids.ContainsKey(visual)) { return false; }
+                if (ids.ContainsKey(visual)) { return false; }
             }
             return false;
         }
     }
 
     private static DesignChild ResolveSlot(DesignChild child, DesignControlDescriptor descriptor,
-        ImmutableDictionary<string, DesignValue> resources)
+        DesignResources resources)
     {
         var properties = child.Properties;
         foreach (var pair in properties)
         {
-            if (pair.Value is not DesignResourceReference) { continue; }
+            if (pair.Value is not (DesignResourceReference or DesignResourceIdReference)) { continue; }
             var slot = descriptor.Slots.First(item => item.Id == child.SlotId);
             Type type = slot.Properties.First(item => item.Id == pair.Key).ValueType;
-            properties = properties.SetItem(pair.Key, DesignValues.Box(type, DesignValues.Resolve(pair.Value, type, resources)));
+            properties = properties.SetItem(pair.Key, DesignValues.Box(type, resources.Resolve(pair.Value, type)));
         }
         return child with { Properties = properties };
     }
@@ -121,12 +125,12 @@ internal sealed class DesignRealization : IDisposable
     }
 
     internal static void ApplyProperties(LayoutElement visual, DesignElement element,
-        DesignControlDescriptor descriptor, DesignSlotDescriptor slot, ImmutableDictionary<string, DesignValue> resources)
+        DesignControlDescriptor descriptor, DesignSlotDescriptor slot, DesignResources resources)
     {
         var pending = element.Properties.Select(pair =>
         {
             var definition = DesignModel.FindProperty(descriptor, slot, pair.Key)!.Property;
-            return (Property: definition, Value: DesignValues.Resolve(pair.Value, definition.ValueType, resources));
+            return (Property: definition, Value: resources.Resolve(pair.Value, definition.ValueType));
         }).ToArray();
 
         bool rangeBounds = visual is RangeControl && pending.Any(item =>

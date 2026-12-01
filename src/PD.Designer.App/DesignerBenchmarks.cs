@@ -16,9 +16,12 @@ namespace PD.Designer.App;
 
 internal static class DesignerBenchmarks
 {
-    internal static void Run(string path, bool authoringOnly = false)
+    internal static void Run(string path, bool authoringOnly = false, bool editsOnly = false, bool forceFull = false,
+        bool recoveryOnly = false)
     {
-        File.WriteAllText(path, "elements,workload,samples,first_ms,p50_ms,p95_ms,p99_ms,managed_bytes_per_operation\n");
+        string columns = "elements,workload,samples,first_ms,p50_ms,p95_ms,p99_ms,managed_bytes_per_operation";
+        if (editsOnly) { columns += ",authored_visuals,measure_calls,arrange_calls,text_layouts,recordings,inspector_rebuilds,full_candidates,recoveries"; }
+        File.WriteAllText(path, columns + "\n");
         var dispatcher = new BenchmarkDispatcher();
         var appearance = new DesignerAppearance();
         var services = new DesignerPreviewServices(appearance.Text, appearance.Theme);
@@ -68,7 +71,7 @@ internal static class DesignerBenchmarks
             {
                 using var candidate = new DesignerSession(dispatcher, registry, document, services);
             });
-            using var session = new DesignerSession(dispatcher, registry, document, services);
+            using var session = new DesignerSession(dispatcher, registry, document, services) { ForceFullRealization = forceFull };
             var surface = new DesignerSurface(session);
             var inspector = new PropertyGrid();
             var hierarchy = new TreeView();
@@ -146,31 +149,69 @@ internal static class DesignerBenchmarks
                 Require(surface.TrySetMode(DesignerMode.Design, out error), error);
                 tree.Update(viewport);
             });
+            if (recoveryOnly)
+            {
+                bool inject = false;
+                Measure(size, "rejected_edit_and_recovery", () =>
+                {
+                    inject = true;
+                    var committed = session.Document;
+                    bool accepted = session.TryApply(new DesignEdit.SetProperty(first, "text", new DesignLiteral<string>("Rejected")),
+                        out var error);
+                    Require(!accepted && !inject && ReferenceEquals(committed, session.Document) &&
+                        error?.Contains("Injected publication failure", StringComparison.Ordinal) == true, error);
+                    tree.Update(viewport);
+                }, stage =>
+                {
+                    if (!inject || stage != "publication") { return; }
+                    inject = false;
+                    throw new InvalidOperationException("Injected publication failure");
+                });
+            }
         }
         File.AppendAllText(path, $"# {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}, 1080x550 logical, dispatcher-side CPU preparation\n");
 
-        void Measure(int elementCount, string name, Action action)
+        void Measure(int elementCount, string name, Action action, Action<string>? probe = null)
         {
+            if (recoveryOnly && probe is null) { return; }
+            if (!recoveryOnly && editsOnly && name is not ("realize_document" or "placement_and_shell_prepare" or "move_commit_and_prepare"
+                or "resize_commit_and_prepare" or "property_commit_inspector_and_prepare")) { return; }
             int count = elementCount >= 5000 ? 5 : elementCount >= 1000 ? 10 : 25;
-            long start = Stopwatch.GetTimestamp();
-            action();
-            double first = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            for (int i = 0; i < (elementCount >= 5000 ? 1 : 3); i++) { action(); }
+            var warmup = probe is null ? null : new RealizationDiagnostics { Probe = probe };
+            double first = Sample(warmup);
+            for (int i = 0; i < (elementCount >= 5000 ? 1 : 3); i++) { Sample(warmup); }
             var times = new double[count];
             long bytes = 0;
+            var metrics = editsOnly ? new RealizationDiagnostics { Probe = probe } : null;
             for (int i = 0; i < times.Length; i++)
             {
                 long before = GC.GetAllocatedBytesForCurrentThread();
-                start = Stopwatch.GetTimestamp();
-                action();
-                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                times[i] = Sample(metrics);
                 bytes += GC.GetAllocatedBytesForCurrentThread() - before;
             }
             Array.Sort(times);
-            File.AppendAllText(path, string.Create(CultureInfo.InvariantCulture,
-                $"{elementCount},{name},{count},{first:F4},{Percentile(.5):F4},{Percentile(.95):F4},{Percentile(.99):F4},{bytes / (double)count:F0}\n"));
+            string line = string.Create(CultureInfo.InvariantCulture,
+                $"{elementCount},{name},{count},{first:F4},{Percentile(.5):F4},{Percentile(.95):F4},{Percentile(.99):F4},{bytes / (double)count:F0}");
+            if (metrics is { } work)
+            {
+                line += string.Create(CultureInfo.InvariantCulture,
+                    $",{work.Visuals / (double)count:F1},{work.Measures / (double)count:F1},{work.Arranges / (double)count:F1},{work.TextLayouts / (double)count:F1},{work.Recordings / (double)count:F1},{work.InspectorRebuilds / (double)count:F1},{work.FullCandidates / (double)count:F1},{work.Recoveries / (double)count:F1}");
+            }
+            File.AppendAllText(path, line + "\n");
 
             double Percentile(double p) => times[(int)Math.Ceiling(times.Length * p) - 1];
+
+            double Sample(RealizationDiagnostics? diagnostics)
+            {
+                RealizationDiagnostics.Current = diagnostics;
+                try
+                {
+                    long start = Stopwatch.GetTimestamp();
+                    action();
+                    return Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+                finally { RealizationDiagnostics.Current = null; }
+            }
         }
     }
 

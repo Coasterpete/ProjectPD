@@ -45,6 +45,12 @@ public sealed class ControlTemplate
     public ControlTemplate(Func<Control, ControlAppearance> createAppearance) =>
         _createAppearance = createAppearance ?? throw new ArgumentNullException(nameof(createAppearance));
 
+    public static ControlTemplate FromDefinition(ControlAppearanceDefinition definition)
+    {
+        DeclarativeAppearance.Validate(definition);
+        return new ControlTemplate(_ => new DeclarativeAppearance(definition));
+    }
+
     internal ControlAppearance Create(Control owner) =>
         _createAppearance(owner) ?? throw new InvalidOperationException("The template returned no appearance.");
 }
@@ -200,14 +206,32 @@ public abstract class Control : LayoutElement
     protected sealed override void OnRender(DrawingContext context, Rect2D localBounds)
     {
         Rect2D content = GetContentBounds(localBounds);
+        if (_appearance is DeclarativeAppearance authored)
+        {
+            var variant = authored.Select(Styling.GetStates(this));
+            if (variant is null || !authored.Definition.ReplaceDefaultBackground) { DrawChrome(context, localBounds); }
+            DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Background, localBounds, content);
+            DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Foreground, localBounds, content);
+            OnRenderContent(context, content);
+            if (IsFocused)
+            {
+                if (variant is null || !authored.Definition.ReplaceDefaultFocus) { DrawDefaultFocus(context, localBounds); }
+                DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Focus, localBounds, content);
+            }
+            return;
+        }
         if (_appearance is { } appearance) { appearance.DrawBackground(context, this, localBounds, content); }
         else { DrawChrome(context, localBounds); }
         OnRenderContent(context, content);
         if (_appearance is { } foreground) { foreground.DrawForeground(context, this, localBounds, content); }
-        else if (IsFocused && FocusBrush is { } brush)
+        else if (IsFocused) { DrawDefaultFocus(context, localBounds); }
+    }
+
+    private void DrawDefaultFocus(DrawingContext context, Rect2D bounds)
+    {
+        if (FocusBrush is { } brush)
         {
-            Thickness band = new(BorderThickness);
-            Stroke(context, Inset(localBounds, band), brush, FocusThickness, CornerRadius);
+            Stroke(context, Inset(bounds, new Thickness(BorderThickness)), brush, FocusThickness, CornerRadius);
         }
     }
 
@@ -288,6 +312,7 @@ public abstract class Control : LayoutElement
         if (!ReferenceEquals(services, _cachedServices) || !ReferenceEquals(format, _cachedFormat) ||
             text != _cachedText || options != _textOptions)
         {
+            if (RealizationDiagnostics.Current is { } work) { work.TextLayouts++; }
             _cachedLayout = services.Engine.Layout(text, services.Fonts, format, new(width, wrap));
             (_cachedServices, _cachedFormat, _cachedText, _textOptions) = (services, format, text, options);
         }

@@ -30,6 +30,13 @@ public sealed partial class DesignerSurface : LayoutElement
     private DesignerSurfaceOptions _options = new(new(249, 249, 251));
     private double _displayScale = 1;
     private Size2D _surfaceSize;
+    private bool _showRulers;
+
+    internal bool ShowRulers
+    {
+        get => _showRulers;
+        set { if (_showRulers != value) { _showRulers = value; _layer.InvalidateRender(); } }
+    }
 
     public DesignerSurface(DesignerSession session)
     {
@@ -158,7 +165,8 @@ public sealed partial class DesignerSurface : LayoutElement
             using var realization = _session.BuildPreview();
             LayoutElement[] owned = realization.OwnableVisuals();
             LayoutElement? content = realization.ExtractContent();
-            candidate = new(_session.Services, _options.Background, owned);
+            candidate = new(_session.Services with { Theme = realization.Model.Resources.Theme ?? _session.Services.Theme },
+                _options.Background, owned);
             candidate.Content = content;
             candidate.LocalTransform = Camera;
             ReplaceLayer(candidate);
@@ -341,20 +349,37 @@ public sealed partial class DesignerSurface : LayoutElement
                 if (double.IsFinite(spacing))
                 {
                     var brush = new SolidBrush(new(224, 226, 231));
+                    var major = new SolidBrush(new(183, 194, 206));
                     var stroke = new StrokeStyle(0.5 / owner.View.Zoom);
                     for (int i = 1; i <= 512 && i * spacing < bounds.Width; i++)
                     {
                         double x = i * spacing;
-                        context.DrawLine(new(new(x, 0), new(x, bounds.Height)), brush, stroke);
+                        context.DrawLine(new(new(x, 0), new(x, bounds.Height)), i % 5 == 0 ? major : brush, stroke);
                     }
                     for (int i = 1; i <= 512 && i * spacing < bounds.Height; i++)
                     {
                         double y = i * spacing;
-                        context.DrawLine(new(new(0, y), new(bounds.Width, y)), brush, stroke);
+                        context.DrawLine(new(new(0, y), new(bounds.Width, y)), i % 5 == 0 ? major : brush, stroke);
                     }
                 }
             }
             context.DrawCommands(commands);
+            if (owner.ShowRulers)
+            {
+                var ruler = new SolidBrush(new(221, 228, 234));
+                var tick = new SolidBrush(new(57, 74, 91));
+                double thickness = 13 / owner.View.Zoom;
+                double interval = Math.Max(20, 40 / owner.View.Zoom);
+                var pen = new StrokeStyle(1 / owner.View.Zoom);
+                context.FillRectangle(new(0, 0, bounds.Width, Math.Min(bounds.Height, thickness)), ruler);
+                context.FillRectangle(new(0, 0, Math.Min(bounds.Width, thickness), bounds.Height), ruler);
+                for (int i = 1; i <= 512 && i * interval < Math.Max(bounds.Width, bounds.Height); i++)
+                {
+                    double at = i * interval, length = i % 5 == 0 ? thickness : thickness * .55;
+                    if (at < bounds.Width) { context.DrawLine(new(new(at, 0), new(at, length)), tick, pen); }
+                    if (at < bounds.Height) { context.DrawLine(new(new(0, at), new(length, at)), tick, pen); }
+                }
+            }
         }
     }
 

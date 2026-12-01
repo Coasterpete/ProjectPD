@@ -24,7 +24,8 @@ internal static class DesignValues
         typeof(RadialGradientBrush), typeof(TextFormat), typeof(RasterImage), typeof(VectorAsset),
         typeof(Thickness), typeof(Affine2D), typeof(Point2D), typeof(Vector2D), typeof(Size2D),
         typeof(Rect2D), typeof(Path2D), typeof(Curve2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
-        typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>)
+        typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>),
+        typeof(ImmutableArray<string>), typeof(ControlTemplate), typeof(ControlIcon), typeof(FontFace), typeof(FontDescription)
     ];
 
     internal static readonly DesignSlotDescriptor WindowSlot = new(

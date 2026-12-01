@@ -89,6 +89,8 @@ Use the inspector to edit local assignments, layout tracks, collection items, an
 
 Save a versioned `.pdform` design, reopen it, and inspect generated C#. Export the form to an application project with `MainWindow.g.cs` alongside developer-owned `MainWindow.cs` and `Program.cs`. Explicit Build and Run commands target a trusted local project. Designer Preview remains an isolated realization. [Developer tutorial](docs/M5DesignerTutorial.md) · [Form format](docs/PdformV1.md) · [Designer architecture](docs/M5DesignerArchitecture.md)
 
+Phase C adds mathematical artwork editing, named resources, appearance and theme authoring, and declarative graph and timeline definitions. The designer uses incremental realization for supported local edits and retains the complete realization as a correctness reference. [Phase C architecture](docs/M5DesignerArchitecture.md#m5-phase-c-advanced-authoring) · [Version 2 format](docs/PdformV2.md) · [Authoring tutorial](docs/M5DesignerTutorial.md#author-resources-and-apply-them)
+
 ## Build and test
 
 Install the .NET 10 SDK and make the owner-built

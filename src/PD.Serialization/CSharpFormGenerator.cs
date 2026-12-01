@@ -9,14 +9,19 @@ using PD.Platform;
 
 namespace PD.Serialization.CSharp;
 
-public sealed record CSharpFormOptions(string Namespace, string? FileStem = null);
+public enum CSharpFormSourceStyle { FullyQualified, Readable }
+
+public sealed record CSharpFormOptions(string Namespace, string? FileStem = null)
+{
+    public CSharpFormSourceStyle SourceStyle { get; init; }
+}
 public sealed record CSharpOutputFile(string RelativePath, ImmutableArray<byte> Bytes);
 public sealed record CSharpSourceLocation(string RelativePath, int Line);
 public sealed record CSharpFormOutput(
     ImmutableArray<CSharpOutputFile> Files,
     ImmutableDictionary<Guid, CSharpSourceLocation> Declarations);
 
-public sealed class CSharpFormGenerator(DesignControlRegistry registry)
+public sealed partial class CSharpFormGenerator(DesignControlRegistry registry)
 {
     private static readonly DesignControlRegistry BuiltIn = DesignControlRegistry.CreateBuiltIn();
     private readonly DesignControlRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -37,7 +42,9 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             string stem = options.FileStem ?? DefaultFileStem(document);
             if (!IsFileStem(stem)) { throw FormatRules.Fail("PD2001", "$.fileStem", "Use a portable Windows-safe file stem."); }
 
-            return new FormEmitter(document, _registry, string.Join('.', namespaceParts.Select(Identifier)), stem).Emit();
+            if (!Enum.IsDefined(options.SourceStyle)) { throw FormatRules.Fail("PD2001", "$.sourceStyle", "Unknown source style."); }
+            return new FormEmitter(document, _registry, string.Join('.', namespaceParts.Select(Identifier)), stem,
+                options.SourceStyle == CSharpFormSourceStyle.Readable).Emit();
         }
         catch (Exception error) when (FormatRules.IsDataError(error))
         {
@@ -67,7 +74,7 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
     internal static CSharpOutputFile TextFile(string path, string text) =>
         new(path, ImmutableArray.CreateRange(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n", StringComparison.Ordinal))));
 
-    private sealed class FormEmitter(DesignDocument document, DesignControlRegistry registry, string ns, string stem)
+    private sealed partial class FormEmitter(DesignDocument document, DesignControlRegistry registry, string ns, string stem, bool readable)
     {
         private readonly BinaryAssets _binary = new();
         private readonly Dictionary<(string Hash, int? Face), string> _assetLocals = [];
@@ -88,7 +95,8 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
         internal CSharpFormOutput Emit()
         {
             if (document.Window.Content is { } content) { Collect(content, DesignValues.WindowSlot); }
-            var values = new ValueCodec(_binary);
+            var values = new ValueCodec(_binary, advanced: FormatRules.RequiresVersion2(document));
+            PrepareLibrary(values);
             var initialization = new SourceWriter();
             var subscriptions = new SourceWriter();
             string className = Identifier(document.Window.Name);
@@ -102,6 +110,7 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
                 declarationLines.Add(element.Id, initialization.NextLine);
                 initialization.Line($"{declaration} = new {ValueCodec.TypeName(item.Descriptor.RuntimeType)}();");
                 EmitProperties(initialization, item, values);
+                if (element.PlotResourceId is Guid plot) { EmitPlot(initialization, target, plot, values); }
                 foreach (var entry in element.EventHandlers.OrderBy(x => x.Key, StringComparer.Ordinal))
                 {
                     if (!item.Descriptor.Events.Any(descriptor => descriptor.Id == entry.Key))
@@ -113,6 +122,10 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             }
             // Complete each subtree before its parent attaches it, as designer realization does.
             Attach(document.Window.Content, initialization, values);
+            if (document.ThemeId is Guid theme)
+            {
+                initialization.Line($"global::PD.Themes.Styling.SetTheme(__root, {LibraryExpression(theme, values)});");
+            }
             initialization.Line(document.Window.Content is { } root
                 ? $"__root.Content = {_byId[root.Id].Variable};" : "__root.Content = null;");
 
@@ -132,6 +145,12 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             _source.Line();
             _source.Line($"namespace {ns};");
             _source.Line();
+            if (readable)
+            {
+                _source.Line("using __PdControlRoot = global::PD.Controls.ControlRoot;");
+                _source.Line("using __PdAssets = global::PD.Rendering.AssetServices;");
+                _source.Line();
+            }
             _source.Line($"internal partial class {className}");
             _source.Line("{");
             _source.Line("    private bool __initialized;");
@@ -144,7 +163,9 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             _locations.Add(document.Window.Id, new(SourcePath, _source.NextLine));
             EmitWindow(values);
             _source.Line();
-            _source.Line("    internal void InitializeComponent(global::PD.Controls.ControlRoot __root, global::PD.Rendering.AssetServices __assets)");
+            _source.Line(readable
+                ? "    internal void InitializeComponent(__PdControlRoot __root, __PdAssets __assets)"
+                : "    internal void InitializeComponent(global::PD.Controls.ControlRoot __root, global::PD.Rendering.AssetServices __assets)");
             _source.Line("    {");
             _source.Line("        global::System.ArgumentNullException.ThrowIfNull(__root);");
             _source.Line("        global::System.ArgumentNullException.ThrowIfNull(__assets);");
@@ -164,6 +185,7 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
                 _source.Line($"            {entry.Value} = {loader};");
             }
             _source.Append(resources, "        ");
+            _source.Append(_advancedResources, "        ");
             if (_resourceLocals.Count != 0 || _assetLocals.Count != 0) { _source.Line(); }
             foreach (var entry in declarationLines)
             {
@@ -194,6 +216,7 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             var output = ImmutableArray.CreateBuilder<CSharpOutputFile>();
             output.Add(TextFile(SourcePath, _source.ToString()));
             if (_assetLocals.Count != 0) { EmitAssets(output); }
+            foreach (var notice in _svgNotices) { output.Add(TextFile($"{AssetDirectory}/{notice.Key}.svg.notice.txt", notice.Value)); }
             return new(output.ToImmutable(), _locations.ToImmutable());
         }
 
@@ -249,13 +272,21 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
             {
                 if (range && (entry.Property == min.Property || entry.Property == max.Property)) { continue; }
                 if (range && entry.Property == RangeControl.ValueProperty &&
-                    DesignValues.Resolve(entry.Value, typeof(double), document.Resources) is double value &&
+                    _library.Resolve(entry.Value, typeof(double)) is double value &&
                     BitConverter.DoubleToInt64Bits(value) == long.MinValue)
                 {
                     Clear(nameof(RangeControl.ValueProperty));
                 }
                 string expression = Assignment(codec, entry.Property.ValueType, entry.Value, path + "." + entry.Key);
-                output.Line($"{target}.SetValue({ValueCodec.TypeName(entry.Property.OwnerType)}.{entry.Property.Name}Property, {expression});");
+                if (readable && (entry.Property == TextBlock.TextProperty || entry.Property == LayoutElement.WidthProperty ||
+                    entry.Property == LayoutElement.HeightProperty))
+                {
+                    output.Line($"{target}.{entry.Property.Name} = {expression};");
+                }
+                else
+                {
+                    output.Line($"{target}.SetValue({ValueCodec.TypeName(entry.Property.OwnerType)}.{entry.Property.Name}Property, {expression});");
+                }
             }
             if (range)
             {
@@ -283,7 +314,9 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
                     {
                         string header = child.Properties.TryGetValue(BuiltInDesignControls.TabHeader, out var value)
                             ? Assignment(codec, typeof(string), value, "$.tab.header") : "\"Tab\"";
-                        output.Line($"    new global::PD.Controls.TabItem(\"{child.Element.Id:N}\", {header}, {_byId[child.Element.Id].Variable}),");
+                        string template = child.Properties.TryGetValue(BuiltInDesignControls.TabHeaderTemplate, out var appearance)
+                            ? $" {{ HeaderTemplate = {Assignment(codec, typeof(ControlTemplate), appearance, "$.tab.headerTemplate")} }}" : "";
+                        output.Line($"    new global::PD.Controls.TabItem(\"{child.Element.Id:N}\", {header}, {_byId[child.Element.Id].Variable}){template},");
                     }
                     output.Line("];");
                     continue;
@@ -317,7 +350,7 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
                     "minimum-client-size" => "MinimumClientSize", "maximum-client-size" => "MaximumClientSize",
                     _ => throw Mapping(window.Id, entry.Key)
                 };
-                var resolved = DesignValues.Resolve(entry.Value, property.ValueType, document.Resources);
+                var resolved = _library.Resolve(entry.Value, property.ValueType);
                 string expression = codec.Source(property.ValueType, resolved, "$.window." + entry.Key, Asset);
                 _source.Line($"        {member} = {expression},");
             }
@@ -326,6 +359,11 @@ public sealed class CSharpFormGenerator(DesignControlRegistry registry)
 
         private string Assignment(ValueCodec codec, Type type, DesignValue value, string path)
         {
+            if (value is DesignResourceIdReference guidReference)
+            {
+                string resource = LibraryExpression(guidReference.Id, codec);
+                return type == typeof(ControlIcon) ? IconExpression(guidReference.Id, resource) : resource;
+            }
             if (value is not DesignResourceReference reference) { return codec.Source(type, value.LiteralValue, path, Asset); }
             if (!_resourceLocals.TryGetValue(reference.Key, out var name))
             {

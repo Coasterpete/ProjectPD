@@ -19,6 +19,7 @@ internal static class BuiltInDesignControls
     internal const string Width = "width";
     internal const string Height = "height";
     internal const string TabHeader = "header";
+    internal const string TabHeaderTemplate = "header-template";
 
     internal static readonly ImmutableArray<DesignPropertyDescriptor> Attached =
     [
@@ -41,7 +42,8 @@ internal static class BuiltInDesignControls
     private static readonly PropertyDefinition[] Appearance =
     [
         Control.BackgroundProperty, Control.ForegroundProperty, Control.BorderBrushProperty,
-        Control.BorderThicknessProperty, Control.TextFormatProperty, Control.AccessibleNameProperty
+        Control.BorderThicknessProperty, Control.TextFormatProperty, Control.AccessibleNameProperty,
+        Control.TemplateProperty, Control.FocusBrushProperty, Control.FocusThicknessProperty
     ];
 
     private static readonly PropertyDefinition[] Range =
@@ -118,7 +120,8 @@ internal static class BuiltInDesignControls
             [GraphEditor.ShowGridProperty, GraphEditor.ShowAxisLabelsProperty,
              GraphEditor.HorizontalUnitProperty, GraphEditor.VerticalUnitProperty]),
         Make<TimelineEditor>("timeline-editor", "TimelineEditor", "Editors", new(280, 180),
-            [TimelineEditor.HorizontalUnitProperty, TimelineEditor.VerticalUnitProperty])
+            [TimelineEditor.HorizontalUnitProperty, TimelineEditor.VerticalUnitProperty,
+             TimelineEditor.ShowGridProperty, TimelineEditor.ShowAxisLabelsProperty])
     ];
 
     internal static bool Applies(string id, DesignLayoutKind layout) => id switch
@@ -137,7 +140,7 @@ internal static class BuiltInDesignControls
         string type = "pd." + id;
         PropertyDefinition[] common = typeof(Control).IsAssignableFrom(typeof(T)) ? [.. LayoutProperties, .. Appearance] : LayoutProperties;
         return new(type, name, category, typeof(T), () => new T(),
-            [.. specific.Concat(common).Select(property =>
+            [.. specific.Concat(common).Append(PD.Themes.Styling.ClassesProperty).Select(property =>
                 new DesignPropertyDescriptor(PropertyId(property.Name), PropertyLabel(property.Name), property))],
             slots.IsDefault ? [] : slots, EventDescriptors<T>(events), InitialCanvasSize: size,
             CreateInitialTemplate: template is not null || initial is not null
@@ -203,11 +206,16 @@ internal static class BuiltInDesignControls
         });
 
     private static DesignSlotDescriptor Tabs() =>
-        new("tabs", DesignLayoutKind.Ordered, null, [new(TabHeader, "Tab header", typeof(string), "Tab")],
+        new("tabs", DesignLayoutKind.Ordered, null, [new(TabHeader, "Tab header", typeof(string), "Tab"),
+                new(TabHeaderTemplate, "Header appearance", typeof(ControlTemplate), null)],
             (parent, children) => ((TabControl)parent).Items = children.Select(child =>
                 new TabItem(child.Child.Element.Id.ToString("N"),
                     child.Child.Properties.TryGetValue(TabHeader, out var header) ? (string)header.LiteralValue! : "Tab",
-                    child.Visual)).ToImmutableArray());
+                    child.Visual)
+                {
+                    HeaderTemplate = child.Child.Properties.TryGetValue(TabHeaderTemplate, out var template)
+                        ? (ControlTemplate?)template.LiteralValue : null
+                }).ToImmutableArray());
 
     private static Func<DesignElement> Label(string text) => () => Empty("") with
     {

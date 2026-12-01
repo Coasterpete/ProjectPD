@@ -36,6 +36,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
     private DesignerSurface _surface = null!;
     private bool _synchronizing, _queued, _filterQueued, _disposed;
     private long _treeRevision = -1;
+    private DesignDocument? _treeDocument;
     private int _previewActivations;
     private Guid? _renameId, _moveId;
     private DesignControlDescriptor? _tool;
@@ -53,6 +54,20 @@ internal sealed partial class DesignerWorkspace : IDisposable
             .Select(item => item.Property.ValueType).Where(type => type.IsEnum)
             .Append(typeof(WindowChromeMode)).Append(typeof(DockSide)).Distinct();
         _inspector.Editors = InspectorEditors.Create(appearance.Text.DefaultFormat, Report, dispatcher, enumTypes);
+        _inspector.Editors.Register(typeof(DrawingBrush), context => ActionButton("Edit brush", new(() =>
+        {
+            var editor = new BrushEditor { Brush = context.Row.Value.EffectiveValue as DrawingBrush };
+            ShowPanel(context.Row.Descriptor.Name, new(495, 480), new ScrollViewer { Content = editor },
+                ("Apply", () => { _ = context.TryCommit(editor.Brush, out var error); if (error is not null) { Report(error); } }),
+                ("Cancel", null));
+        })));
+        _inspector.Editors.Register(typeof(ColorRgba32), context => ActionButton("Edit color", new(() =>
+        {
+            var editor = new ColorEditor { Color = (ColorRgba32)context.Row.Value.EffectiveValue! };
+            ShowPanel(context.Row.Descriptor.Name, new(410, 292), editor,
+                ("Apply", () => { _ = context.TryCommit(editor.Color, out var error); if (error is not null) { Report(error); } }),
+                ("Cancel", null));
+        })));
         _inspector.PropertyEdited += (_, args) => Report("Updated " + args.NewValue.Descriptor.Name);
 
         _undo = new(() => Replay(undo: true), () => Designing && _session.CanUndo);
@@ -74,8 +89,14 @@ internal sealed partial class DesignerWorkspace : IDisposable
                      Menu("Delete", _delete), Menu("Duplicate", _duplicate)] },
                 new() { Header = "View", AccessKey = Key.V, Items =
                     [Menu("Zoom in", () => Zoom(1.25)), Menu("Zoom out", () => Zoom(0.8)),
-                     Menu("Fit to view", Fit), Menu("Grid options", GridOptions)] },
+                     Menu("Fit to view", Fit), Menu("Grid options", GridOptions),
+                     Menu("Toggle rulers", () => _surface.ShowRulers = !_surface.ShowRulers),
+                     Menu("Artboard background…", ChooseArtboardBackground)] },
                 new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] },
+                new() { Header = "Resources", Items =
+                    [Menu("Resource manager…", ShowResourceLibrary), Menu("Import editable SVG…", () => FileCommand(ImportSvg)),
+                     Menu("Import font face…", () => FileCommand(ImportFont)), Menu("Import library or theme…", () => FileCommand(ImportResourceLibrary)),
+                     Menu("Asset licenses…", () => FileCommand(EditAssetLicenses))] },
                 new() { Header = "Application", Items = ApplicationMenu() }
             ]
         });
@@ -329,12 +350,20 @@ internal sealed partial class DesignerWorkspace : IDisposable
             var document = _session.Document;
             if (_treeRevision != _session.DocumentRevision)
             {
-                _hierarchy.Items = !_documentOpen ? [] :
-                [
-                    new(document.Window.Id.ToString("N"), document.Window.Name,
-                        document.Window.Content is { } item ? [Tree(item)] : [], Icon("Layout"))
-                ];
-                if (_documentOpen) { _hierarchy.TrySetExpanded(document.Window.Id.ToString("N"), true); }
+                if (_treeDocument is not { } previous || previous.Window.Id != document.Window.Id ||
+                    previous.Window.Name != document.Window.Name ||
+                    !SameHierarchy(previous.Window.Content, document.Window.Content) ||
+                    !ReferenceEquals(previous.Resources, document.Resources) ||
+                    !ReferenceEquals(previous.ResourceLibrary, document.ResourceLibrary))
+                {
+                    _hierarchy.Items = !_documentOpen ? [] :
+                    [
+                        new(document.Window.Id.ToString("N"), document.Window.Name,
+                            document.Window.Content is { } item ? [Tree(item)] : [], Icon("Layout"))
+                    ];
+                    if (_documentOpen) { _hierarchy.TrySetExpanded(document.Window.Id.ToString("N"), true); }
+                }
+                _treeDocument = document;
                 _treeRevision = _session.DocumentRevision;
             }
             var selection = _session.SelectedIds;
@@ -356,6 +385,24 @@ internal sealed partial class DesignerWorkspace : IDisposable
         finally { _synchronizing = false; }
     }
 
+    private static bool SameHierarchy(DesignElement? a, DesignElement? b)
+    {
+        if (ReferenceEquals(a, b)) { return true; }
+        if (a is null || b is null || a.Id != b.Id || a.Name != b.Name || a.TypeId != b.TypeId ||
+            a.Children.Length != b.Children.Length ||
+            !DesignValues.Equal(a.Properties.GetValueOrDefault("visibility"), b.Properties.GetValueOrDefault("visibility")))
+        {
+            return false;
+        }
+        for (int index = 0; index < a.Children.Length; index++)
+        {
+            var old = a.Children[index];
+            var current = b.Children[index];
+            if (old.SlotId != current.SlotId || !SameHierarchy(old.Element, current.Element)) { return false; }
+        }
+        return true;
+    }
+
     private TreeItem Tree(DesignElement element)
     {
         _registry.TryGet(element.TypeId, out var descriptor);
@@ -365,6 +412,10 @@ internal sealed partial class DesignerWorkspace : IDisposable
             if (value is DesignResourceReference reference)
             {
                 value = _session.Document.Resources.GetValueOrDefault(reference.Key);
+            }
+            else if (value is DesignResourceIdReference resource)
+            {
+                value = _session.Document.ResourceLibrary.GetValueOrDefault(resource.Id)?.Value;
             }
             if (value is DesignLiteral<Visibility> { Value: not Visibility.Visible } visibility) { text += $" [{visibility.Value}]"; }
         }
@@ -488,6 +539,13 @@ internal sealed partial class DesignerWorkspace : IDisposable
             _delete.Execute(null);
             args.Handled = true;
         }
+    }
+
+    private void ChooseArtboardBackground()
+    {
+        var editor = new ColorEditor { Color = _surface.Options.Background };
+        ShowPanel("Artboard background", new(400, 280), editor,
+            ("Apply", () => _surface.Options = _surface.Options with { Background = editor.Color }), ("Cancel", null));
     }
 
     private void GridOptions()

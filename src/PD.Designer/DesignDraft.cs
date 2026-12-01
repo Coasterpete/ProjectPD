@@ -9,6 +9,7 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
 {
     internal DesignDocument Document { get; private set; } = original.Document;
     internal ImmutableArray<Guid> Selection { get; private set; } = original.Selection;
+    private readonly HashSet<string> _removedAssets = new(StringComparer.Ordinal);
 
     internal void Apply(DesignEdit edit)
     {
@@ -45,6 +46,41 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
             case DesignEdit.SetResource resource:
                 Document = Document with { Resources = Set(Document.Resources, resource.Key, resource.Value) };
                 break;
+            case DesignEdit.SetResourceEntry resource:
+                var previous = Document.ResourceLibrary.GetValueOrDefault(resource.Resource.Id);
+                if (previous is not null)
+                {
+                    if (DesignResourceSemantics.Equal(previous, resource.Resource)) { break; }
+                    _removedAssets.UnionWith(DesignResourceSemantics.AssetHashes(previous));
+                }
+                Document = Document with
+                {
+                    ResourceLibrary = Document.ResourceLibrary.Remove(resource.Resource.Id).Add(resource.Resource.Id, resource.Resource)
+                };
+                break;
+            case DesignEdit.RemoveResourceEntry remove:
+                RemoveResource(remove);
+                break;
+            case DesignEdit.DuplicateResourceEntry duplicate:
+                if (Document.ResourceLibrary.ContainsKey(duplicate.NewId))
+                {
+                    throw new DesignRejection("The destination resource identity is already in use.");
+                }
+                Document = Document with
+                {
+                    ResourceLibrary = Document.ResourceLibrary.Add(duplicate.NewId,
+                        DesignResourceEdits.Duplicate(RequireResource(duplicate.Id), duplicate.NewId, duplicate.Name))
+                };
+                break;
+            case DesignEdit.PromoteResource promote:
+                PromoteResource(promote);
+                break;
+            case DesignEdit.SetTheme theme:
+                Document = Document with { ThemeId = theme.ThemeId };
+                break;
+            case DesignEdit.SetPlotResource plot:
+                Update(plot.ElementId, element => element with { PlotResourceId = plot.ResourceId });
+                break;
             case DesignEdit.SetAssetLicense asset:
                 Document = Document with { AssetLicenses = Set(Document.AssetLicenses, asset.Sha256, asset.License) };
                 break;
@@ -65,6 +101,76 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
             default:
                 throw new DesignRejection("The edit is invalid.");
         }
+    }
+
+    private DesignResource RequireResource(Guid id) => Document.ResourceLibrary.GetValueOrDefault(id) ??
+        throw new DesignRejection($"Resource '{id}' does not exist.");
+
+    private void RemoveResource(DesignEdit.RemoveResourceEntry edit)
+    {
+        var original = RequireResource(edit.Id);
+        if (edit.ReplacementId is Guid replacement)
+        {
+            if (replacement == edit.Id || RequireResource(replacement).Kind != original.Kind)
+            {
+                throw new DesignRejection("Use a different replacement with the same resource category.");
+            }
+            Document = DesignResourceEdits.Rewrite(Document, value => value,
+                (id, _) => id == edit.Id ? replacement : id);
+        }
+        // Final candidate validation permits reference removal in the same batch and rejects dangling references.
+        _removedAssets.UnionWith(DesignResourceSemantics.AssetHashes(original));
+        Document = Document with { ResourceLibrary = Document.ResourceLibrary.Remove(edit.Id) };
+    }
+
+    internal void PruneRemovedAssetLicenses()
+    {
+        if (_removedAssets.Count == 0 || Document.AssetLicenses.IsEmpty) { return; }
+        foreach (var resource in Document.ResourceLibrary.Values)
+        {
+            _removedAssets.ExceptWith(DesignResourceSemantics.AssetHashes(resource));
+        }
+        Include(Document.Resources.Values);
+        Include(Document.Window.Properties.Values);
+        if (Document.Window.Content is { } root)
+        {
+            Include(root.Properties.Values);
+            foreach (var element in Descendants(root))
+            {
+                Include(element.Properties.Values);
+                foreach (var child in element.Children) { Include(child.Properties.Values); }
+            }
+            foreach (var child in root.Children) { Include(child.Properties.Values); }
+        }
+        if (_removedAssets.Count > 0)
+        {
+            Document = Document with { AssetLicenses = Document.AssetLicenses.RemoveRange(_removedAssets) };
+        }
+
+        void Include(IEnumerable<DesignValue> values)
+        {
+            foreach (var value in values)
+            {
+                if (DesignResourceSemantics.AssetHash(value) is { } hash) { _removedAssets.Remove(hash); }
+            }
+        }
+    }
+
+    private void PromoteResource(DesignEdit.PromoteResource edit)
+    {
+        if (!Document.Resources.TryGetValue(edit.LegacyKey, out var original) || Document.ResourceLibrary.ContainsKey(edit.Id))
+        {
+            throw new DesignRejection("Choose an existing legacy resource and a fresh identity.");
+        }
+        Document = DesignResourceEdits.Rewrite(Document,
+            value => value is DesignResourceReference legacy && legacy.Key == edit.LegacyKey
+                ? new DesignResourceIdReference(edit.Id) : value, (id, _) => id);
+        Document = Document with
+        {
+            Resources = Document.Resources.Remove(edit.LegacyKey),
+            ResourceLibrary = Document.ResourceLibrary.Add(edit.Id,
+                new DesignResource(edit.Id, edit.Name, DesignResourceEdits.Kind(original), original))
+        };
     }
 
     private void Place(DesignEdit.Place edit)
@@ -407,6 +513,10 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
         SameMap(first.Window.Properties, second.Window.Properties, DesignValues.Equal) &&
         SameMap(first.Window.EventHandlers, second.Window.EventHandlers, (a, b) => a == b) &&
         SameMap(first.Resources, second.Resources, DesignValues.Equal) &&
+        first.ThemeId == second.ThemeId &&
+        (ReferenceEquals(first.ResourceLibrary, second.ResourceLibrary) ||
+            first.ResourceLibrary.Count == second.ResourceLibrary.Count &&
+            first.ResourceLibrary.All(pair => second.ResourceLibrary.TryGetValue(pair.Key, out var value) && DesignResourceSemantics.Equal(pair.Value, value))) &&
         SameMap(first.AssetLicenses, second.AssetLicenses, (a, b) => a == b) &&
         SameElement(first.Window.Content, second.Window.Content);
 
@@ -414,7 +524,8 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     {
         if (ReferenceEquals(first, second)) { return true; }
         if (first is null || second is null || first.Id != second.Id || first.Name != second.Name ||
-            first.TypeId != second.TypeId || first.Children.Length != second.Children.Length ||
+            first.TypeId != second.TypeId || first.PlotResourceId != second.PlotResourceId ||
+            first.Children.Length != second.Children.Length ||
             !SameMap(first.Properties, second.Properties, DesignValues.Equal) ||
             !SameMap(first.EventHandlers, second.EventHandlers, (a, b) => a == b) ||
             !SameMap(first.Metadata, second.Metadata, (a, b) => a == b)) { return false; }

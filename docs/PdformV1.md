@@ -83,3 +83,5 @@ Version 1 accepts embedded local bytes. File paths and URLs cannot serve as asse
 | Typed value objects and collection entries | 100,000, with stricter runtime geometry limits still enforced |
 
 Unknown members, duplicate members, unsupported value types, and unknown versions fail with a diagnostic. A future reader can migrate explicitly supported older versions into the current model. Opening a document leaves the original bytes in place until a save. The format excludes live focus, gestures, runtime user input, platform handles, camera state, and history. Advanced graph series and timeline channels, callback-backed values, and complex tree item payloads are Phase C design work.
+
+Version 2 defines the advanced authoring extension. The automatic writer continues to use this v1 format for v1-representable designs. [Version 2 specification](PdformV2.md)

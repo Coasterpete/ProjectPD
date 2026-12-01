@@ -7,14 +7,15 @@ namespace PD.Designer;
 
 internal sealed record DesignNode(DesignElement Element, Guid ParentId, DesignChild? Edge, DesignSlotDescriptor Slot);
 
-internal sealed class DesignModel
+internal sealed class DesignModel(DesignResources resources)
 {
+    internal DesignResources Resources { get; } = resources;
     internal Dictionary<Guid, DesignNode> Nodes { get; } = [];
     internal HashSet<string> Names { get; } = new(StringComparer.Ordinal);
 
-    internal static DesignModel Read(DesignDocument document, DesignControlRegistry registry)
+    internal static DesignModel Read(DesignDocument document, DesignControlRegistry registry, DesignResources? reusable = null)
     {
-        var model = new DesignModel();
+        var model = new DesignModel(reusable?.Fork(document) ?? new DesignResources(document, registry));
         if (document.Window is not { } window || document.Id == Guid.Empty || window.Id == Guid.Empty ||
             document.Id == window.Id || window.ClientSize.Width <= 0 || window.ClientSize.Height <= 0)
         {
@@ -30,19 +31,21 @@ internal sealed class DesignModel
             }
             _ = DesignValues.ReadLiteral(resource.Value);
         }
-        ValidateWindow(window, document.Resources);
+        model.Resources.Validate();
+        ValidateWindow(window, model.Resources);
 
         var handlers = new HashSet<string>(StringComparer.Ordinal);
         ReadHandlers(window.EventHandlers, registry.WindowEvents);
-        if (window.Content is { } content) { Visit(content, window.Id, null, DesignValues.WindowSlot); }
+        if (window.Content is { } content) { Visit(content, window.Id, null, DesignValues.WindowSlot, 1); }
         if (handlers.Overlaps(model.Names))
         {
             throw new DesignRejection("A handler name conflicts with a window or element name.");
         }
         return model;
 
-        void Visit(DesignElement element, Guid parent, DesignChild? edge, DesignSlotDescriptor slot)
+        void Visit(DesignElement element, Guid parent, DesignChild? edge, DesignSlotDescriptor slot, int depth)
         {
+            if (depth > 64 || model.Nodes.Count >= 10_000) { throw new DesignRejection("The design exceeds its element count or depth limit."); }
             if (element is null || element.Id == Guid.Empty || element.Id == document.Id || element.Id == window.Id ||
                 !model.Nodes.TryAdd(element.Id, new(element, parent, edge, slot)))
             {
@@ -56,6 +59,15 @@ internal sealed class DesignModel
             }
             model.AddName(element.Name);
             var descriptor = registry.Get(element.TypeId);
+            if (element.PlotResourceId is Guid plot)
+            {
+                var value = model.Resources.Get(plot);
+                if (descriptor.RuntimeType == typeof(GraphEditor) ? value is not CompiledGraph :
+                    descriptor.RuntimeType != typeof(TimelineEditor) || value is not CompiledTimeline)
+                {
+                    throw new DesignRejection("The resource does not match the graph or timeline control.");
+                }
+            }
             if (slot.Accepts?.Invoke(element) == false)
             {
                 throw new DesignRejection($"'{descriptor.DisplayName}' is incompatible with slot '{slot.Id}'.");
@@ -68,7 +80,7 @@ internal sealed class DesignModel
                 {
                     throw new DesignRejection($"Property '{property.Key}' does not apply to '{descriptor.DisplayName}' here.");
                 }
-                _ = DesignValues.Resolve(property.Value, definition.Property.ValueType, document.Resources);
+                _ = model.Resources.Resolve(property.Value, definition.Property.ValueType);
             }
             ReadHandlers(element.EventHandlers, descriptor.Events);
 
@@ -91,9 +103,9 @@ internal sealed class DesignModel
                     {
                         throw new DesignRejection($"Property '{assignment.Key}' does not apply to slot '{childSlot.Id}'.");
                     }
-                    _ = DesignValues.Resolve(assignment.Value, definition.ValueType, document.Resources);
+                    _ = model.Resources.Resolve(assignment.Value, definition.ValueType);
                 }
-                Visit(child.Element, element.Id, child, childSlot);
+                Visit(child.Element, element.Id, child, childSlot, depth + 1);
             }
         }
 
@@ -131,14 +143,14 @@ internal sealed class DesignModel
         {
             var element = node.Element;
             var properties = element.Properties;
-            var resources = document.Resources;
+            var resources = Resources;
             var runtimeType = registry.Get(element.TypeId).RuntimeType;
             CheckExtent("min-width", "max-width");
             CheckExtent("min-height", "max-height");
             if (typeof(RangeControl).IsAssignableFrom(runtimeType))
             {
-                double min = DesignValues.Read(properties, "minimum", resources, 0d);
-                double max = DesignValues.Read(properties, "maximum", resources, 100d);
+                double min = Read(properties, "minimum", resources, 0d);
+                double max = Read(properties, "maximum", resources, 100d);
                 if (min > max || !double.IsFinite(max - min))
                 {
                     throw new DesignRejection($"Element {element.Id} has invalid range endpoints.");
@@ -146,8 +158,8 @@ internal sealed class DesignModel
             }
             if (runtimeType == typeof(GridPanel))
             {
-                var rows = DesignValues.Read(properties, "rows", resources, ImmutableArray<GridTrack>.Empty);
-                var columns = DesignValues.Read(properties, "columns", resources, ImmutableArray<GridTrack>.Empty);
+                var rows = Read(properties, "rows", resources, ImmutableArray<GridTrack>.Empty);
+                var columns = Read(properties, "columns", resources, ImmutableArray<GridTrack>.Empty);
                 foreach (var child in element.Children)
                 {
                     CheckTrack(child.Element, BuiltInDesignControls.Row, BuiltInDesignControls.RowSpan, Math.Max(1, rows.Length));
@@ -157,15 +169,15 @@ internal sealed class DesignModel
 
             void CheckExtent(string minId, string maxId)
             {
-                double min = DesignValues.Read(properties, minId, resources, 0d);
-                double? max = DesignValues.Read<double?>(properties, maxId, resources, null);
+                double min = Read(properties, minId, resources, 0d);
+                double? max = Read<double?>(properties, maxId, resources, null);
                 if (min < 0 || max < min) { throw new DesignRejection($"Element {element.Id} has invalid size limits."); }
             }
 
             void CheckTrack(DesignElement child, string positionId, string spanId, int count)
             {
-                int position = DesignValues.Read(child.Properties, positionId, resources, 0);
-                int span = DesignValues.Read(child.Properties, spanId, resources, 1);
+                int position = Read(child.Properties, positionId, resources, 0);
+                int span = Read(child.Properties, spanId, resources, 1);
                 if (position < 0 || position >= count || span < 1 || span > count - position)
                 {
                     throw new DesignRejection($"Grid child {child.Id} has a cell or span outside the authored tracks.");
@@ -183,7 +195,7 @@ internal sealed class DesignModel
             try
             {
                 DesignRealization.ApplyProperties(descriptor!.CreateVisual(), node.Element, descriptor,
-                    node.Slot, document.Resources);
+                    node.Slot, Resources);
             }
             catch (Exception error) when (error is DesignRejection or ArgumentException or InvalidOperationException)
             {
@@ -192,7 +204,7 @@ internal sealed class DesignModel
         }
     }
 
-    private static void ValidateWindow(DesignWindow window, ImmutableDictionary<string, DesignValue> resources)
+    private static void ValidateWindow(DesignWindow window, DesignResources resources)
     {
         foreach (var assignment in window.Properties)
         {
@@ -201,21 +213,24 @@ internal sealed class DesignModel
             {
                 throw new DesignRejection($"Unknown window property '{assignment.Key}'.");
             }
-            object? value = DesignValues.Resolve(assignment.Value, property.ValueType, resources);
+            object? value = resources.Resolve(assignment.Value, property.ValueType);
             if ((assignment.Key == "title" && (value is null || value is string title && title.Contains('\0'))) ||
                 (value is WindowSize size && (size.Width <= 0 || size.Height <= 0)))
             {
                 throw new DesignRejection($"Invalid value for '{property.DisplayName}'.");
             }
         }
-        var minimum = DesignValues.Read<WindowSize?>(window.Properties, "minimum-client-size", resources, null);
-        var maximum = DesignValues.Read<WindowSize?>(window.Properties, "maximum-client-size", resources, null);
+        var minimum = Read<WindowSize?>(window.Properties, "minimum-client-size", resources, null);
+        var maximum = Read<WindowSize?>(window.Properties, "maximum-client-size", resources, null);
         if (minimum is { } min && (window.ClientSize.Width < min.Width || window.ClientSize.Height < min.Height) ||
             maximum is { } max && (window.ClientSize.Width > max.Width || window.ClientSize.Height > max.Height))
         {
             throw new DesignRejection("The client size must lie within the window size limits.");
         }
     }
+
+    private static T Read<T>(ImmutableDictionary<string, DesignValue> entries, string key, DesignResources resources, T fallback) =>
+        entries.TryGetValue(key, out var value) ? resources.Resolve<T>(value) : fallback;
 
     private void AddName(string? name, bool required = false)
     {

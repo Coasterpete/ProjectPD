@@ -20,6 +20,16 @@ internal static class Program
             DesignerBenchmarks.Run(report);
             return;
         }
+        if (args is ["--benchmark-realization", string realizationReport, "full" or "incremental"])
+        {
+            DesignerBenchmarks.Run(realizationReport, editsOnly: true, forceFull: args[2] == "full");
+            return;
+        }
+        if (args is ["--benchmark-recovery", string recoveryReport])
+        {
+            DesignerBenchmarks.Run(recoveryReport, editsOnly: true, recoveryOnly: true);
+            return;
+        }
         if (args is ["--benchmark-authoring", string authoringReport])
         {
             DesignerBenchmarks.Run(authoringReport, authoringOnly: true);
@@ -27,9 +37,12 @@ internal static class Program
         }
         bool smoke = args is ["--smoke"];
         string? probe = args is ["--verify-desktop", string path] ? Path.GetFullPath(path) : null;
-        if (args.Length != 0 && !smoke && probe is null)
+        bool evidence = args is ["--inspect-authoring", _, ..] && args.Length is 2 or 3;
+        if (args.Length != 0 && !smoke && probe is null && !evidence)
         {
-            throw new ArgumentException("Use --smoke, --benchmark <csv>, --benchmark-authoring <csv>, or --verify-desktop <json>.");
+            throw new ArgumentException("Use --smoke, --benchmark <csv>, --benchmark-authoring <csv>, " +
+                "--benchmark-realization <csv> full|incremental, --benchmark-recovery <csv>, --verify-desktop <json>, " +
+                "or --inspect-authoring <form> [resource name].");
         }
 
         using IPlatformBackend backend = WindowsPlatform.CreateBackend();
@@ -54,6 +67,10 @@ internal static class Program
             DesignerAppearance.Background, input);
         window.Closed += (_, _) => dispatcher.RequestStop();
         window.IsVisible = true;
+        if (evidence)
+        {
+            dispatcher.Post(() => workspace.OpenEvidenceForm(Path.GetFullPath(args[1]), args.Length == 3 ? args[2] : null));
+        }
 
         int stage = 0;
         long version = 0;

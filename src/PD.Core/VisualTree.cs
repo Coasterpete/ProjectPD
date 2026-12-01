@@ -219,6 +219,7 @@ public sealed class VisualTree : IDisposable
                 _preparationRevision = _revision;
                 try
                 {
+                    RealizationDiagnostics.Current?.Probe?.Invoke("layout");
                     LayoutState? layout = _root is ILayoutRoot layoutRoot
                         ? layoutRoot.PrepareLayout(viewport, _layout) : null;
                     bool compose = _compositionDirty || _snapshot is null || !ReferenceEquals(layout, _layout);

@@ -101,4 +101,43 @@ The README gives the Windows Debug and Release x64/x86 commands. Regression cove
 
 `--benchmark <csv>` measures dispatcher-side preparation with 100, 1,000, and 5,000 authored elements. `--benchmark-authoring <csv>` measures persistence, generation, reference PNG decoding, file publication, and candidate realization separately at the same sizes. Both report managed allocation. The replay test can record Skia CPU wall times and managed allocation through `PD_DESIGNER_REPLAY_REPORT`. [Phase A completion evidence](../artifacts/m5-designer/CompletionReport.md) · [Phase B completion evidence](../artifacts/m5-phase-b/CompletionReport.md)
 
-The current session reuses stable identity lookup and retains an inspector source while its selected ID and inspection version match. A future incremental realization can prepare isolated invalidated subtrees and propagate dirtiness through layout ancestors, resource consumers, and inherited styling. It must stage compatible placement and input snapshots and publish them together with document and history state. Reparenting, shared resource edits, and inherited or theme changes should initially fall back to full preparation. Compare the staged realization against the existing full candidate path before enabling incremental publication.
+Phase B reused stable identity lookup and retained an inspector source while its selected ID and inspection version matched. Phase C builds on that model with the incremental realization described below.
+
+
+## M5 Phase C advanced authoring
+
+The Resources menu opens the resource library, local file imports, and asset licensing. The vector editor, appearance editor, theme and style editors, and plot authoring windows use ProjectPD controls. The library can preview, duplicate, rename, replace, and export named resources, or apply a compatible resource to the selected elements. Tab header appearances belong to the existing tab slot. Menu items can use a theme selector and the public drawing appearance API.
+
+A vector artwork entry owns stable node IDs, ordered groups, binary64 geometry, transforms, clips, and separate fill and stroke settings. An artwork duplicate receives new node IDs and retains referenced brush IDs. The editor keeps point selection, grid, zoom, pan, and tangent linking in the workspace. Editing a linked resource changes its consumers. Duplicate the resource and bind the duplicate to make a change specific to one consumer.
+
+The editor distinguishes contour closing edges, geometric curve closure, and periodic continuation. Bézier handles, spline control points, Catmull–Rom interpolation points, and sampled evaluation markers have different editing roles. Aligned cubic handles preserve direction subject to a nonzero tangent. Mirrored handles also match handle length. Derivative continuity additionally depends on the parameterization. Interval splitting uses the existing curve slices. Degree, knot, weight, and topology changes use the runtime constructors and can change the shape. Exact knot insertion, degree elevation, general point removal with exact shape preservation, path Booleans, stroke conversion, and bitmap tracing remain deferred.
+
+Color and brush editors can be hosted by any application referencing PD.Controls. They use binary RGBA channel values and preserve straight channel values at zero alpha. The HSV editor remembers the most recent chromatic or explicitly entered hue when the color is achromatic and starts at zero degrees. A gradient stop drag stages one draft and commits on release. The stop strip previews native interpolation. Imported artwork keeps each paint's interpolation mode, and SVG export reports unsupported native color interpolation or a bounded conversion. Group opacity remains an isolated composite.
+
+The resource library resolves one immutable runtime object per ID during realization. Dependencies are validated before publication. A referenced resource can be replaced by a compatible entry, or its references can be explicitly removed in the same batch. Legacy promotion retains authored presence and rewrites references atomically. Original SVG is provenance; export reconstructs the edited vector tree. Binary data is keyed by SHA-256, and retained face identity includes the collection index. Export requires developer-supplied redistribution permission and notices. The runtime renderer owns its native caches.
+
+Drawing appearances use ordered variants matched against the existing state flags. The last matching variant wins. An unmatched variant uses default chrome and focus. Insets remain constant across states. Layer geometry may be fixed, proportional, or stretched, and anchored separately on both axes. Foreground decoration is recorded before behavior-owned content so text, carets, range indicators, and related functional drawing remain above it. Focus decoration is recorded in the focus pass. Decorative geometry leaves the control's hit geometry and input behavior independent. Theme preview applies the draft to a separate sample subtree; Apply stores the validated theme ID on the document. Typed styles continue to honor explicit local values and the existing paint-only restriction for state selectors.
+
+Graph and timeline resources preserve the authored viewport, curve families, scalar functions, region order, and evaluation marker. Temporary camera changes stay in the control instance. Units and axis visibility are normal authored control properties. Supported scalar data includes standard easings, envelopes, scalar splines, segments, piecewise definitions, and keyframes. Graph spline fields and timeline key and region controls edit definitions through the existing mathematical and input APIs. Contiguous regions in a channel update their adjacent boundaries together. Cross-channel partitions and independent per-region functions remain deferred.
+
+### Public declarations
+
+| Area | Source of exact signatures |
+| --- | --- |
+| Color and brush editors | [PD.Controls color and brush editors](../src/PD.Controls/ColorBrushEditors.cs) |
+| Drawing appearances | [Appearance definitions](../src/PD.Controls/DeclarativeAppearance.cs), [ControlTemplate](../src/PD.Controls/Control.cs), and [TabItem](../src/PD.Controls/TabControl.cs) |
+| Plots | [GraphEditor](../src/PD.Controls/GraphEditor.cs), [TimelineEditor](../src/PD.Controls/TimelineEditor.cs), and [axis appearance](../src/PD.Controls/PlotSurface.cs) |
+| Authoring records and transactions | [Advanced authored values](../src/PD.Designer/AdvancedDesignValues.cs), [design document and edit records](../src/PD.Designer/DesignDocument.cs), and [DesignerSession](../src/PD.Designer/DesignerSession.cs) |
+| Versions and C# options | [DesignDocumentCodec](../src/PD.Serialization/DesignDocumentCodec.cs) and [CSharpFormGenerator](../src/PD.Serialization/CSharpFormGenerator.cs) |
+
+### Incremental realization
+
+Design uses stable element and resource identities with a private retained tree. Allowlisted built-in local properties use the existing property writes, layout invalidation, and snapshot preparation. Canvas, StackPanel, and OverlayPanel can stage a direct child addition, deletion, or replacement with no reuse of moved subtree ownership. Unchanged controls, compatible layout entries, drawings, and resolved resource objects can survive localized edits. Custom registries, template callbacks, resource and theme changes, inherited-property changes, and complex topology changes use a complete candidate. Preview continues to build a fresh interactive tree.
+
+Validation precedes mutation. The offscreen tree has no input manager or native presentation attachment. The window sees a candidate only after the session installs its document, index, selection, and prepared snapshot. A failed incremental attempt restores the previous document by rebuilding its private realization. A failed recovery blocks editing until a subsequent recovery succeeds. The presented artboard epoch remains the eligibility boundary for spatial gestures. Changes in unaffiliated controls avoid rebuilding the hierarchy projection. Inspector state is refreshed only through the selected property source.
+
+Run the existing verification matrix and compare Release full and incremental work with
+`PD.Designer.App --benchmark-realization <csv> full` and
+`PD.Designer.App --benchmark-realization <csv> incremental`.
+Use `PD.Designer.App --benchmark-recovery <csv>` to measure an injected pre-publication failure and restoration of the last committed tree.
+The benchmark measures CPU-side preparation, including layout, text, recording, and inspector work. Wide Canvas documents still require a child scan and flat snapshot composition. Plot and appearance definitions use the existing 0.25 physical-pixel conversion policy. [Phase C performance and platform coverage](../artifacts/m5-phase-c/CompletionReport.md)

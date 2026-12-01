@@ -14,6 +14,11 @@ public sealed class TabItem : PropertyObject
         new("", validate: value => value is not null));
     public static readonly Property<bool> IsClosableProperty = Property<bool>.Register<TabItem>(nameof(IsClosable), new(false));
 
+    public static readonly Property<ControlTemplate?> HeaderTemplateProperty =
+        Property<ControlTemplate?>.Register<TabItem>(nameof(HeaderTemplate), new(null));
+
+    public ControlTemplate? HeaderTemplate { get => GetValue(HeaderTemplateProperty); set => SetValue(HeaderTemplateProperty, value); }
+
     public TabItem(string id, string header, LayoutElement content)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -304,7 +309,7 @@ public sealed class TabControl : Control
             Document = new() { Visibility = Visibility.Collapsed };
             Document.ReplaceSingleChild(item.Content);
             _title = new() { Text = item.Header, VerticalAlignment = LayoutAlignment.Center, Padding = new(6, 0, 6, 0) };
-            Header = new() { Content = _title, MinHeight = 25 };
+            Header = new() { Content = _title, MinHeight = 25, Template = item.HeaderTemplate };
             _close = new() { Width = 24, Content = new TextBlock { Text = "×" }, IsTabStop = false,
                 AccessibleName = "Close " + item.Header, Visibility = item.IsClosable ? Visibility.Visible : Visibility.Collapsed };
             _close.AddHandler(ButtonBase.ActivatedEvent, (_, _) => owner.TryClose(item.Id));
@@ -348,6 +353,7 @@ public sealed class TabControl : Control
 
         private void Refresh(PropertyObject _, PropertyChange change)
         {
+            Header.Template = _item.HeaderTemplate;
             _title.Text = _item.Header;
             _close.AccessibleName = "Close " + _item.Header;
             _close.Visibility = _item.IsClosable ? Visibility.Visible : Visibility.Collapsed;
