@@ -418,6 +418,66 @@ public sealed class ControlTests
     }
 
     [TestMethod]
+    public void UntouchedNumericEditorPreservesEveryStoredBitAcrossFormattingAndFocus()
+    {
+        foreach (double original in new[] { 12.5, BitConverter.Int64BitsToDouble(long.MinValue), double.Epsilon, double.MaxValue, double.MinValue })
+        {
+            var numeric = new NumericUpDown { SnapToStep = true };
+            numeric.SetRange(Math.Min(0, original), original < 0 ? 0 : double.MaxValue);
+            // Use a fresh local assignment for signed zero, since +0 equals -0 as a range value.
+            numeric.ClearLocalValue(RangeControl.ValueProperty);
+            numeric.Value = original;
+            int changes = 0;
+            numeric.ValueChanged += (_, _) => changes++;
+            using var scene = new ControlScene(numeric);
+            Assert.IsTrue(numeric.TryFocus());
+            foreach (string format in new[] { "F0", "e2", "G3", "R" })
+            {
+                numeric.DisplayFormat = format;
+                Assert.IsTrue(numeric.CommitEdit());
+            }
+            Assert.IsTrue(scene.Input.TryFocus(null));
+            Assert.AreEqual(BitConverter.DoubleToInt64Bits(original), BitConverter.DoubleToInt64Bits(numeric.Value));
+            Assert.AreEqual(0, changes);
+        }
+    }
+
+    [TestMethod]
+    public void NumericDraftUsesLocaleAndFineAdjustmentRespectsInspectorScrolling()
+    {
+        var numeric = new NumericUpDown { CultureName = "de-DE", DisplayFormat = "E2", Value = 12.5,
+            SnapToStep = true, FineStep = 0.125, Height = 25, IsWheelAdjustmentEnabled = true };
+        var form = new StackPanel();
+        form.AddChild(numeric);
+        form.AddChild(new Border { Height = 210 });
+        var scroll = new ScrollViewer { Content = form, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        using var scene = new ControlScene(scroll);
+        scene.Wheel(15, 10, -1);
+        scene.Publish();
+        Assert.IsGreaterThan(0d, scroll.Metrics.Offset.Y);
+        Assert.AreEqual(12.5, numeric.Value);
+        Assert.IsTrue(scroll.ScrollTo(0, 0));
+        scene.Publish();
+        Assert.IsTrue(numeric.TryFocus());
+        scene.Key(Key.Up, modifiers: KeyModifiers.Shift);
+        Assert.AreEqual(12.625, numeric.Value);
+        scene.Wheel(15, 10, 1);
+        Assert.AreEqual(14d, numeric.Value);
+        scene.Key(Key.A, modifiers: KeyModifiers.Control);
+        scene.Text("1,75e1");
+        Assert.AreEqual(NumericInputStatus.Valid, numeric.InputStatus);
+        Assert.IsTrue(numeric.CommitEdit());
+        Assert.AreEqual(18d, numeric.Value);
+        scene.Key(Key.A, modifiers: KeyModifiers.Control);
+        scene.Text("falsch");
+        Assert.IsFalse(numeric.CommitEdit());
+        Assert.AreEqual(NumericInputStatus.Invalid, numeric.InputStatus);
+        Assert.AreEqual(18d, numeric.Value);
+        Assert.IsTrue(scene.Input.TryFocus(null));
+        Assert.AreEqual(NumericInputStatus.Valid, numeric.InputStatus);
+    }
+
+    [TestMethod]
     public void ScrollViewerClampsOffsetsAndPublishesMetricsWithBars()
     {
         var target = new TextBlock { Width = 290, Height = 190 };

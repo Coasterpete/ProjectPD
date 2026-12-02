@@ -27,6 +27,8 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     private readonly HashSet<Guid> _active = [];
     private readonly HashSet<string> _validatedSvg = new(StringComparer.Ordinal);
     private int _work;
+    private Dictionary<Type, bool>? _compatibleResources;
+    private Dictionary<string, Guid>? _resourceIds;
 
     internal Dictionary<Guid, ImmutableArray<DesignResourceUse>> Uses { get; } = [];
     internal Dictionary<ControlTemplate, ControlAppearanceDefinition> Appearances { get; } = new(ReferenceEqualityComparer.Instance);
@@ -39,7 +41,28 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         foreach (var entry in _icons) { next._icons.Add(entry.Key, entry.Value); }
         foreach (var entry in Appearances) { next.Appearances.Add(entry.Key, entry.Value); }
         next._validatedSvg.UnionWith(_validatedSvg);
+        next._compatibleResources = _compatibleResources;
+        next._resourceIds = _resourceIds;
         return next;
+    }
+
+    internal bool HasCompatibleResource(Type type)
+    {
+        var compatible = _compatibleResources ??= [];
+        if (compatible.TryGetValue(type, out bool exists)) { return exists; }
+        Type raw = Nullable.GetUnderlyingType(type) ?? type;
+        exists = document.Resources.Values.Any(value => value.LiteralType is { } stored &&
+            raw.IsAssignableFrom(Nullable.GetUnderlyingType(stored) ?? stored)) ||
+            _values.Values.Any(value => DesignValues.Accepts(type, value));
+        compatible[type] = exists;
+        return exists;
+    }
+
+    internal Guid? FindResourceId(string name)
+    {
+        var ids = _resourceIds ??= document.ResourceLibrary.Values.ToDictionary(resource => resource.Name,
+            resource => resource.Id, StringComparer.Ordinal);
+        return ids.TryGetValue(name, out Guid id) ? id : null;
     }
 
     internal void Validate()

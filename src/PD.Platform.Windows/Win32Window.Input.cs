@@ -18,7 +18,7 @@ internal sealed partial class Win32Window
         catch (Exception exception) { Win32CallbackErrors.Capture(exception, _backend); }
     }
 
-    internal InputAttachment AttachInput(InputManager manager)
+    internal InputAttachment AttachInput(InputManager manager, bool enableAccessibility = false)
     {
         nint hwnd = Handle;
         if (_input is not null) { throw new InvalidOperationException("The window already has an input attachment."); }
@@ -26,7 +26,16 @@ internal sealed partial class Win32Window
         var attachment = new InputAttachment(this, hwnd, manager);
         manager.Bind(attachment);
         _input = attachment;
-        return attachment;
+        try
+        {
+            if (enableAccessibility) { attachment.EnableAccessibility(); }
+            return attachment;
+        }
+        catch
+        {
+            attachment.Close(PointerChangeReason.AttachmentDisposed);
+            throw;
+        }
     }
 
     internal sealed class InputAttachment(Win32Window owner, nint hwnd, InputManager input) : IPlatformInputPeer
@@ -36,6 +45,8 @@ internal sealed partial class Win32Window
             EnterSizeMove = 0x0231, ExitSizeMove = 0x0232;
         private const uint TrackLeave = 2, CancelTracking = 0x80000000;
         private readonly Win32TextTranslation _text = new();
+        private Win32Ime? _ime;
+        private Win32Accessibility? _accessibility;
         private readonly int[] _pressCounts = new int[6];
         private Point _lastPoint;
         private Point _lastClickPoint;
@@ -53,11 +64,14 @@ internal sealed partial class Win32Window
 
         internal bool IsEnabled => _enabled;
         internal VisualSnapshot? PresentedSnapshot => _enabled && _viewport is not null ? input.PresentedSnapshot : null;
+        internal void EnableAccessibility() => _accessibility = new(hwnd, input);
 
         internal void ObserveViewport(RenderViewport? viewport)
         {
             if (!_enabled) { return; }
+            if (_viewport != viewport) { ResetText(); }
             _viewport = viewport;
+            _accessibility?.Present(null, 0);
             input.InvalidatePresentation(this, viewportChanged: true);
             try { ResetMouse(); }
             finally
@@ -68,12 +82,24 @@ internal sealed partial class Win32Window
 
         internal void Presented(VisualSnapshot snapshot)
         {
-            if (_enabled) { input.SetPresented(this, snapshot); }
+            if (_enabled)
+            {
+                input.SetPresented(this, snapshot);
+                if (_viewport is { } viewport)
+                {
+                    _ime?.Position(snapshot, viewport);
+                    _accessibility?.Present(snapshot, viewport.ScaleFactor);
+                }
+            }
         }
 
         internal void PresentationFailed()
         {
-            if (_enabled) { input.InvalidatePresentation(this, viewportChanged: false); }
+            if (_enabled)
+            {
+                input.InvalidatePresentation(this, viewportChanged: false);
+                _accessibility?.Present(null, 0);
+            }
         }
 
         internal void Close(PointerChangeReason reason)
@@ -86,6 +112,12 @@ internal sealed partial class Win32Window
             result = 0;
             switch (message)
             {
+                case 0x003D when _accessibility is { } accessibility && unchecked((int)detail) == -25:
+                    result = accessibility.GetObject(parameter, detail);
+                    return true;
+                case 0x0003 or 0x000A:
+                    _accessibility?.NativeStateChanged();
+                    return false;
                 case Activate:
                     if ((parameter & 0xFFFF) == 0) { Deactivate(); }
                     else if (NativeMethods.GetFocus() == hwnd) { ActivateKeyboard(); }
@@ -128,13 +160,22 @@ internal sealed partial class Win32Window
 
             RenderViewport? viewport = _loopDepth == 0 && owner.IsGeometryStable ? _viewport : null;
             bool admitsInput = viewport is not null;
+            if (Win32Ime.IsImeMessage(message))
+            {
+                if (admitsInput && input.IsKeyboardActive)
+                {
+                    _ime ??= new(hwnd, input, this);
+                    return _ime.Handle(message, parameter, detail, viewport!.Value, out result);
+                }
+                return _ime?.SuppressCharacter(message) == true;
+            }
             switch (message)
             {
                 case KeyDown:
                 case KeyUp:
                 case SystemKeyDown:
                 case SystemKeyUp:
-                    if (admitsInput)
+                    if (admitsInput && _ime?.IsComposing != true)
                     {
                         bool pressed = message is KeyDown or SystemKeyDown;
                         input.ReceiveKey(this, Keyboard(unchecked((uint)parameter), detail, pressed, ReadModifiers()), pressed,
@@ -143,7 +184,7 @@ internal sealed partial class Win32Window
                     // DefWindowProc owns system keys, including the F10 and Alt menu behavior.
                     return false;
                 case Character:
-                    if (admitsInput && input.IsKeyboardActive)
+                    if (admitsInput && input.IsKeyboardActive && _ime?.IsComposing != true)
                     {
                         DeliverText(_text.Character(parameter, RepeatCount(detail)));
                     }
@@ -232,7 +273,11 @@ internal sealed partial class Win32Window
             if (_enabled && (_inside || HasCapture(Mouse))) { ApplyCursor(); }
         }
 
-        public void ResetText() => _text.Reset();
+        public void ResetText()
+        {
+            _text.Reset();
+            _ime?.Cancel();
+        }
 
         public void Detach()
         {
@@ -244,6 +289,8 @@ internal sealed partial class Win32Window
             {
                 ResetMouse();
                 ResetText();
+                _accessibility?.Dispose();
+                _accessibility = null;
                 _cursorHandle = 0;
             }
         }

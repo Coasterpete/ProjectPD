@@ -175,15 +175,26 @@ public sealed class GraphEditor : Control
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
         _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
+        if (!frame.TryTransform(out var transform))
+        {
+            if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
+            return;
+        }
         context.PushClip(frame.Bounds);
-        context.PushTransform(frame.Transform);
+        context.PushTransform(transform);
         foreach (GraphSeries series in _series)
         {
-            if (series is ScalarGraphSeries scalar) { frame.DrawScalar(context, scalar.Function, scalar.Appearance, scalar.ErrorBound); }
+            var appearance = series.Appearance;
+            var stroke = appearance.Stroke;
+            if (_surface.Presentation is not null && _selectedSeries == series.Id && stroke.Width <= double.MaxValue / 1.5)
+            {
+                appearance = appearance with { Stroke = new(stroke.Width * 1.5, stroke.Cap, stroke.Join, stroke.MiterLimit) };
+            }
+            if (series is ScalarGraphSeries scalar) { frame.DrawScalar(context, scalar.Function, appearance, scalar.ErrorBound); }
             else if (series is ParametricGraphSeries curve)
             {
                 Path2D path = _paths.GetValue(curve.Curve, CurvePath);
-                context.StrokePath(path, curve.Appearance.Brush, curve.Appearance.Stroke);
+                context.StrokePath(path, appearance.Brush, appearance.Stroke);
             }
         }
         context.Pop();
@@ -202,6 +213,21 @@ public sealed class GraphEditor : Control
             context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), indicator, new(1.5));
         }
         context.Pop();
+    }
+
+    internal void SetPlotPresentation(PlotPresentation presentation)
+    {
+        _surface.Presentation = presentation;
+        InvalidateRender();
+    }
+
+    internal void ZoomPlot(double factor) { _surface.Cancel(); _surface.ZoomBy(factor); }
+    internal bool ReadPlotPoint(Point2D local, out Point2D point)
+    {
+        point = default;
+        if (!_surface.TryGetPresented(out var frame) || !frame.Contains(local)) { return false; }
+        point = frame.ToGraph(local);
+        return true;
     }
 
     private void SetViewport(PlotViewport value)

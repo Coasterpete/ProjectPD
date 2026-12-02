@@ -7,6 +7,7 @@ using PD.Layout;
 using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Vector;
+using PD.Rendering.Text;
 using PD.Themes;
 
 namespace PD.Controls;
@@ -22,6 +23,14 @@ public interface IPropertyInspectionSource
     bool TrySetLocalValue(string id, object? value, out string? validationError);
     bool TryClearLocalValue(string id, out string? validationError);
 }
+
+internal interface IDocumentPropertyInspection : IPropertyInspectionSource
+{
+    bool TryEdit(string id, PropertyValueLayer value, out bool changed, out string? error);
+    string? Describe(string id);
+}
+
+internal sealed record PropertyValueTransform(Func<object?, object?> Apply);
 
 public sealed class PropertyObjectInspectionSource : IPropertyInspectionSource
 {
@@ -96,6 +105,8 @@ public sealed class PropertyEditorContext
     public PropertyRow Row { get; }
     public bool TryCommit(object? value, out string? validationError) => Apply(new(true, value), out validationError);
     public bool TryClear(out string? validationError) => Apply(default, out validationError);
+    internal bool TryTransform(Func<object?, object?> transform, out string? error) =>
+        Apply(new(true, new PropertyValueTransform(transform)), out error);
 
     private bool Apply(PropertyValueLayer layer, out string? validationError)
     {
@@ -129,15 +140,24 @@ public sealed class PropertyEditorRegistry
 public sealed class PropertyGrid : Control
 {
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly StackPanel _list = new() { Spacing = 3 };
+    private readonly Dictionary<PropertyRowDescriptor, RowView> _views = [];
+    private readonly Dictionary<string, ToggleButton> _headings = new(StringComparer.Ordinal);
     private IPropertyInspectionSource? _source;
     private PropertyEditorRegistry? _editors;
     private PropertyRow[] _rows = [];
     private ulong _generation;
     private bool _queued;
+    private bool _forceRefresh;
+
+    internal Func<PropertyRowDescriptor, string?>? Category { get; set; }
+    internal Func<PropertyEditorContext, LayoutElement?>? SpecializedEditor { get; set; }
+    internal void ResetEditors() => Rebuild(force: true);
 
     public PropertyGrid()
     {
         ProtectChildren = true;
+        _scroll.Content = _list;
         AddFrameworkChild(_scroll);
     }
 
@@ -190,7 +210,7 @@ public sealed class PropertyGrid : Control
     protected override void OnDetachedFromTree(VisualTree tree)
     {
         if (_source is not null) { _source.Changed -= SourceChanged; }
-        _generation++;
+        _views.Clear();
         base.OnDetachedFromTree(tree);
     }
 
@@ -198,11 +218,27 @@ public sealed class PropertyGrid : Control
     {
         VerifyAccess();
         error = null;
-        if (generation != _generation || _source is not { } source ||
-            source.GetProperties().FirstOrDefault(row => row.Descriptor == descriptor) is not { } before ||
+        if (_source is not { } source || !_views.TryGetValue(descriptor, out var view) || view.Generation != generation ||
             descriptor.IsReadOnly)
         {
             error = "The property editor is no longer active.";
+            return false;
+        }
+        if (source is IDocumentPropertyInspection document)
+        {
+            bool accepted = document.TryEdit(descriptor.Id, next, out bool changed, out error);
+            view.SetError(error);
+            if (changed)
+            {
+                QueueRefresh();
+                var after = source.GetProperties().FirstOrDefault(row => row.Descriptor == descriptor);
+                if (after is not null) { WorkspaceEditing.Notify(PropertyEdited, this, view.Row, after); }
+            }
+            return accepted;
+        }
+        if (source.GetProperties().FirstOrDefault(row => row.Descriptor == descriptor) is not { } before)
+        {
+            error = "The property is no longer available.";
             return false;
         }
         if (next.HasValue)
@@ -237,6 +273,7 @@ public sealed class PropertyGrid : Control
             if (edit.Commit()) { WorkspaceEditing.Notify(PropertyEdited, this, before, Read()); }
         });
         error = rejection;
+        view.SetError(error);
         return rejection is null;
     }
 
@@ -244,97 +281,146 @@ public sealed class PropertyGrid : Control
 
     private void QueueRefresh(bool force = false)
     {
+        _forceRefresh |= force;
         if (_queued) { return; }
         _queued = true;
         InteractionDispatch.Current.Enqueue(() =>
         {
             _queued = false;
-            if (Tree is not null) { Rebuild(force); }
+            bool rebuild = _forceRefresh;
+            _forceRefresh = false;
+            if (Tree is not null) { Rebuild(rebuild); }
         });
     }
 
     private void Rebuild(bool force)
     {
         PropertyRow[] rows = _source?.GetProperties().ToArray() ?? [];
-        if (!force && _rows.SequenceEqual(rows)) { return; }
-        if (RealizationDiagnostics.Current is { } work) { work.InspectorRebuilds++; }
-        ulong generation = _generation + 1;
-        var list = new StackPanel { Spacing = 2 };
-        foreach (PropertyRow row in rows) { list.AddChild(BuildRow(new(this, row, generation))); }
-        _generation = generation;
+        if (force) { _views.Clear(); }
+        var visible = new List<Visual>(rows.Length);
+        var present = new HashSet<PropertyRowDescriptor>();
+        bool rebuilt = false;
+        string? previousCategory = null;
+        foreach (PropertyRow row in rows)
+        {
+            string? category = Category?.Invoke(row.Descriptor);
+            if (category is not null && previousCategory != category) { visible.Add(Heading(category)); }
+            previousCategory = category;
+            present.Add(row.Descriptor);
+            string? detail = (_source as IDocumentPropertyInspection)?.Describe(row.Descriptor.Id);
+            if (!_views.TryGetValue(row.Descriptor, out var view) || view.Row != row || view.Detail != detail)
+            {
+                ulong generation = ++_generation;
+                view = BuildRow(new(this, row, generation), generation, detail);
+                _views[row.Descriptor] = view;
+                rebuilt = true;
+            }
+            view.Element.Visibility = category is null || Heading(category).IsChecked ? Visibility.Visible : Visibility.Collapsed;
+            visible.Add(view.Element);
+        }
+        foreach (var descriptor in _views.Keys.Where(descriptor => !present.Contains(descriptor)).ToArray())
+        {
+            _views.Remove(descriptor);
+        }
+        if (rebuilt && RealizationDiagnostics.Current is { } work) { work.InspectorRebuilds++; }
         _rows = rows;
-        _scroll.Content = list;
+        if (_list.Children.SequenceEqual(visible)) { return; }
+        var retained = visible.ToHashSet();
+        foreach (Visual old in _list.Children.Where(child => !retained.Contains(child)).ToArray()) { _list.RemoveChild(old); }
+        for (int index = 0; index < visible.Count; index++)
+        {
+            Visual child = visible[index];
+            if (child.Parent == _list) { child.Reparent(_list, index); }
+            else { _list.InsertChild(index, child); }
+        }
     }
 
-    private LayoutElement BuildRow(PropertyEditorContext context)
+    private ToggleButton Heading(string name)
+    {
+        if (_headings.TryGetValue(name, out var heading)) { return heading; }
+        heading = new() { IsChecked = true, AccessibleName = name + " property category", Content = new TextBlock { Text = name } };
+        heading.CheckedChanged += (_, _) => QueueRefresh();
+        _headings.Add(name, heading);
+        return heading;
+    }
+
+    private RowView BuildRow(PropertyEditorContext context, ulong generation, string? detail)
     {
         PropertyRow row = context.Row;
-        var line = new DockPanel();
-        var title = new TextBlock { Text = row.Descriptor.Name, Width = 115, VerticalAlignment = LayoutAlignment.Center };
+        var line = new StackPanel { Spacing = 2 };
+        var header = new DockPanel();
+        var title = new TextBlock { Text = row.Descriptor.Name, Wrap = TextWrap.WordOrGrapheme, VerticalAlignment = LayoutAlignment.Center };
         ToolTipService.SetText(title, Provenance(row.Value));
-        DockPanel.SetDock(title, DockSide.Left);
-        line.AddChild(title);
-
-        var source = new TextBlock { Text = row.Value.EffectiveSource.ToString(), Width = 60, VerticalAlignment = LayoutAlignment.Center };
+        var source = new TextBlock { Text = detail ?? row.Value.EffectiveSource.ToString(), VerticalAlignment = LayoutAlignment.Center };
         ToolTipService.SetText(source, Provenance(row.Value));
+        var error = new TextBlock { Wrap = TextWrap.WordOrGrapheme, Visibility = Visibility.Collapsed };
+        var view = new RowView(row, generation, detail, line, error);
+        if (!row.Descriptor.IsReadOnly)
+        {
+            var clear = new Button { Content = new TextBlock { Text = "Reset" }, AccessibleName = "Reset " + row.Descriptor.Name,
+                IsEnabled = row.Value.Local.HasValue };
+            clear.AddHandler(ButtonBase.ActivatedEvent, (_, _) => context.TryClear(out _));
+            DockPanel.SetDock(clear, DockSide.Right);
+            header.AddChild(clear);
+        }
         DockPanel.SetDock(source, DockSide.Right);
-        line.AddChild(source);
+        header.AddChild(source);
+        header.AddChild(title);
+        line.AddChild(header);
+        line.AddChild(row.Descriptor.IsReadOnly
+            ? new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue), Wrap = TextWrap.WordOrGrapheme }
+            : BuildEditor());
+        line.AddChild(error);
+        return view;
 
-        if (row.Descriptor.IsReadOnly)
+        LayoutElement BuildEditor()
         {
-            line.AddChild(new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue) });
-            return line;
-        }
-        var clear = new Button { Width = 38, Content = new TextBlock { Text = "Clear" }, AccessibleName = "Clear " + row.Descriptor.Name,
-            IsEnabled = row.Value.Local.HasValue };
-        clear.AddHandler(ButtonBase.ActivatedEvent, (_, _) => context.TryClear(out _));
-        DockPanel.SetDock(clear, DockSide.Right);
-        line.AddChild(clear);
-        if (_editors?.Resolve(row.Descriptor) is { } factory)
-        {
-            line.AddChild(factory(context) ?? throw new InvalidOperationException("An editor factory must return new content."));
-            return line;
-        }
+            if (SpecializedEditor?.Invoke(context) is { } custom) { return custom; }
+            if (_editors?.Resolve(row.Descriptor) is { } factory)
+            {
+                return factory(context) ?? throw new InvalidOperationException("An editor factory must return new content.");
+            }
 
-        Type type = Nullable.GetUnderlyingType(row.Descriptor.ValueType) ?? row.Descriptor.ValueType;
-        if (type == typeof(bool) && row.Descriptor.ValueType == type)
-        {
-            var check = new CheckBox { IsChecked = row.Value.EffectiveValue is true, AccessibleName = row.Descriptor.Name };
-            check.CheckedChanged += (sender, e) => context.TryCommit(e.NewValue, out _);
-            line.AddChild(check);
-        }
-        else if (type.IsEnum && row.Descriptor.ValueType == type)
-        {
-            var values = Enum.GetValues(type).Cast<object>().ToArray();
-            var choices = new ComboBox { Items = values.Select(value => new SelectionItem(value.ToString()!)).ToImmutableArray(),
-                SelectedIndex = Array.IndexOf(values, row.Value.EffectiveValue), AccessibleName = row.Descriptor.Name };
-            choices.SelectionChanged += (sender, e) =>
+            Type type = Nullable.GetUnderlyingType(row.Descriptor.ValueType) ?? row.Descriptor.ValueType;
+            if (type == typeof(bool) && row.Descriptor.ValueType == type)
             {
-                if (e.NewValue >= 0) { context.TryCommit(values[e.NewValue], out _); }
-            };
-            line.AddChild(choices);
-        }
-        else if (PropertyValueText.IsEditable(type, row.Value.EffectiveValue))
-        {
-            var editor = new TextBox { Text = PropertyValueText.Format(row.Value.EffectiveValue), AccessibleName = row.Descriptor.Name };
-            editor.AddHandler(InputEvents.KeyPressed, (_, e) =>
+                var check = new CheckBox { IsChecked = row.Value.EffectiveValue is true, AccessibleName = row.Descriptor.Name };
+                check.CheckedChanged += (sender, e) => context.TryCommit(e.NewValue, out _);
+                return check;
+            }
+            else if (type.IsEnum && row.Descriptor.ValueType == type)
             {
-                if (e.Input.LogicalKey is not (Key.Enter or Key.NumpadEnter) || e.Input.IsRepeat) { return; }
-                string? error;
-                if (PropertyValueText.TryParse(row.Descriptor.ValueType, editor.Text, out var value))
+                var values = Enum.GetValues(type).Cast<object>().ToArray();
+                var choices = new ComboBox { Items = values.Select(value => new SelectionItem(value.ToString()!)).ToImmutableArray(),
+                    SelectedIndex = Array.IndexOf(values, row.Value.EffectiveValue), AccessibleName = row.Descriptor.Name };
+                choices.SelectionChanged += (sender, e) =>
                 {
-                    if (context.TryCommit(value, out error)) { error = null; }
-                }
-                else { error = "Enter a valid " + type.Name + " value."; }
-                ToolTipService.SetText(editor, error);
-                editor.AccessibleName = error is null ? row.Descriptor.Name : row.Descriptor.Name + ". " + error;
-                if (error is not null) { editor.SelectAll(); }
-                e.Handled = true;
-            }, RoutingPhase.Tunnel);
-            line.AddChild(editor);
+                    if (e.NewValue >= 0) { context.TryCommit(values[e.NewValue], out _); }
+                };
+                return choices;
+            }
+            else if (PropertyValueText.IsEditable(type, row.Value.EffectiveValue))
+            {
+                string initial = PropertyValueText.Format(row.Value.EffectiveValue);
+                var editor = new TextBox { Text = initial, AccessibleName = row.Descriptor.Name };
+                editor.AddHandler(InputEvents.KeyPressed, (_, e) =>
+                {
+                    if (e.Input.LogicalKey is not (Key.Enter or Key.NumpadEnter) || e.Input.IsRepeat) { return; }
+                    e.Handled = true;
+                    if (type != typeof(string) && editor.Text == initial) { return; }
+                    string? error;
+                    if (PropertyValueText.TryParse(row.Descriptor.ValueType, editor.Text, out var value))
+                    {
+                        if (context.TryCommit(value, out error)) { error = null; }
+                    }
+                    else { error = "Enter a valid " + type.Name + " value."; }
+                    view.SetError(error);
+                    if (error is not null) { editor.SelectAll(); }
+                }, RoutingPhase.Tunnel);
+                return editor;
+            }
+            return new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue), Wrap = TextWrap.WordOrGrapheme };
         }
-        else { line.AddChild(new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue) }); }
-        return line;
     }
 
     private static string Provenance(PropertyValueInspection value) =>
@@ -342,6 +428,14 @@ public sealed class PropertyGrid : Control
         $"Inherited {Layer(value.Inherited)} · Default {PropertyValueText.Format(value.RegisteredDefault)}";
 
     private static string Layer(PropertyValueLayer layer) => layer.HasValue ? PropertyValueText.Format(layer.Value) : "absent";
+    private sealed record RowView(PropertyRow Row, ulong Generation, string? Detail, LayoutElement Element, TextBlock Error)
+    {
+        internal void SetError(string? error)
+        {
+            Error.Text = error ?? "";
+            Error.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
     private sealed class RejectedEdit(string message) : Exception(message);
 }
 

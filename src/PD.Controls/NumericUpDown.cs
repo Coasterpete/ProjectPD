@@ -13,6 +13,12 @@ public sealed class NumericUpDown : RangeControl
 {
     public static readonly Property<string?> CultureNameProperty = Property<string?>.Register<NumericUpDown>(
         nameof(CultureName), new(null, validate: IsCultureName));
+    public static readonly Property<string?> DisplayFormatProperty = Property<string?>.Register<NumericUpDown>(
+        nameof(DisplayFormat), new(null, validate: IsDisplayFormat));
+    public static readonly Property<bool> IsWheelAdjustmentEnabledProperty = Property<bool>.Register<NumericUpDown>(
+        nameof(IsWheelAdjustmentEnabled), new(false));
+    public static readonly Property<double?> FineStepProperty = Property<double?>.Register<NumericUpDown>(
+        nameof(FineStep), new(null, validate: value => value is null || value > 0 && double.IsFinite(value.Value)));
     private static readonly PropertyKey<NumericInputStatus> StatusKey = Property<NumericInputStatus>
         .RegisterReadOnly<NumericUpDown>(nameof(InputStatus), new(NumericInputStatus.Valid, PropertyEffects.Render));
     public static readonly Property<NumericInputStatus> InputStatusProperty = StatusKey.Property;
@@ -20,6 +26,7 @@ public sealed class NumericUpDown : RangeControl
     private readonly TextBox _editor;
     private readonly Button _up;
     private readonly Button _down;
+    private string _displayedText = "0";
     private bool _synchronizing;
 
     public NumericUpDown()
@@ -38,18 +45,28 @@ public sealed class NumericUpDown : RangeControl
             SetFocused(false);
             if (!CommitEdit()) { CancelEdit(); }
         }, handledEventsToo: true);
-        _up.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(Step));
-        _down.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(-Step));
+        _up.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(1));
+        _down.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(-1));
         AddHandler(InputEvents.KeyPressed, KeyPressed);
+        AddHandler(InputEvents.PointerWheel, Wheel);
     }
 
     public string? CultureName { get => GetValue(CultureNameProperty); set => SetValue(CultureNameProperty, value); }
+    public string? DisplayFormat { get => GetValue(DisplayFormatProperty); set => SetValue(DisplayFormatProperty, value); }
+    public bool IsWheelAdjustmentEnabled
+    {
+        get => GetValue(IsWheelAdjustmentEnabledProperty);
+        set => SetValue(IsWheelAdjustmentEnabledProperty, value);
+    }
+    public double? FineStep { get => GetValue(FineStepProperty); set => SetValue(FineStepProperty, value); }
     public NumericInputStatus InputStatus => GetValue(InputStatusProperty);
     public override bool TryFocus() => _editor.TryFocus();
 
     public bool CommitEdit()
     {
+        VerifyAccess();
         if (!CanAdjust) { return false; }
+        if (_editor.Text == _displayedText) { return true; }
         NumericInputStatus status = Parse(out double value);
         if (status != NumericInputStatus.Valid)
         {
@@ -95,34 +112,45 @@ public sealed class NumericUpDown : RangeControl
             _up.IsEnabled = _down.IsEnabled = !IsReadOnly;
             if (IsReadOnly) { ResetEditor(); }
         }
-        else if (change.Property == CultureNameProperty) { ResetEditor(); }
+        else if (change.Property == CultureNameProperty ||
+            change.Property == DisplayFormatProperty && _editor.Text == _displayedText) { ResetEditor(); }
         else if (change.Property == MinimumProperty || change.Property == MaximumProperty) { UpdateStatus(); }
         else if (change.Property == AccessibleNameProperty) { _editor.AccessibleName = AccessibleName ?? "Numeric value"; }
     }
 
     private void KeyPressed(object? sender, KeyEventArgs e)
     {
-        if (e.OriginalSource != _editor ||
-            (e.Input.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0) { return; }
+        if (e.OriginalSource != _editor || HasCommandModifier(e.Input.Modifiers)) { return; }
         switch (e.Input.LogicalKey)
         {
             case Key.Enter: case Key.NumpadEnter: _ = CommitEdit(); break;
             case Key.Escape: CancelEdit(); break;
-            case Key.Up: StepValue(Step); break;
-            case Key.Down: StepValue(-Step); break;
+            case Key.Up: StepValue(1, e.Input.Modifiers); break;
+            case Key.Down: StepValue(-1, e.Input.Modifiers); break;
             default: return;
         }
         e.Handled = true;
     }
 
-    private void StepValue(double delta)
+    private void Wheel(object? sender, PointerEventArgs e)
     {
-        if (CanAdjust)
-        {
-            _ = Adjust(delta);
-            ResetEditor();
-        }
+        if (IsWheelAdjustmentEnabled && Input?.FocusedVisual == _editor && e.WheelDeltaY != 0 &&
+            !HasCommandModifier(e.Sample.Modifiers) &&
+            StepValue(e.WheelDeltaY, e.Sample.Modifiers, resetDraftAtLimit: false)) { e.Handled = true; }
     }
+
+    private bool StepValue(double steps, KeyModifiers modifiers = KeyModifiers.None, bool resetDraftAtLimit = true)
+    {
+        if (!CanAdjust || !double.IsFinite(steps)) { return false; }
+        double? fine = (modifiers & KeyModifiers.Shift) != 0 ? FineStep : null;
+        double next = Math.Clamp(Value + steps * (fine ?? Step), Minimum, Maximum);
+        bool changed = next != Value && SetGestureValue(next, snap: fine is null);
+        if (!changed && resetDraftAtLimit) { ResetEditor(); }
+        return changed;
+    }
+
+    private static bool HasCommandModifier(KeyModifiers modifiers) =>
+        (modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0;
 
     private void ResetEditor()
     {
@@ -131,7 +159,8 @@ public sealed class NumericUpDown : RangeControl
         _synchronizing = true;
         try
         {
-            string text = Value.ToString("R", Culture);
+            string text = Value.ToString(DisplayFormat ?? "R", Culture);
+            _displayedText = text;
             if (_editor.Text != text)
             {
                 _editor.Text = text;
@@ -147,7 +176,8 @@ public sealed class NumericUpDown : RangeControl
         if (InputStatus != status) { SetValue(StatusKey, status); }
     }
 
-    private void UpdateStatus() => SetStatus(Parse(out _));
+    private void UpdateStatus() => SetStatus(_editor.Text == _displayedText
+        ? NumericInputStatus.Valid : Parse(out _));
 
     private NumericInputStatus Parse(out double value)
     {
@@ -178,11 +208,22 @@ public sealed class NumericUpDown : RangeControl
     private CultureInfo Culture => CultureName is { Length: > 0 } name
         ? CultureInfo.GetCultureInfo(name) : CultureInfo.InvariantCulture;
 
-    private static bool IsCultureName(string? name)
+    internal static bool IsCultureName(string? name)
     {
         if (name is null) { return true; }
         try { _ = CultureInfo.GetCultureInfo(name); return true; }
         catch (CultureNotFoundException) { return false; }
+    }
+
+    internal static bool IsDisplayFormat(string? format)
+    {
+        if (format is null) { return true; }
+        if (format.Length is < 1 or > 3) { return false; }
+        char kind = char.ToUpperInvariant(format[0]);
+        if (kind == 'R') { return format.Length == 1; }
+        return kind is 'G' or 'F' or 'E' &&
+            (format.Length == 1 || int.TryParse(format.AsSpan(1), NumberStyles.None,
+                CultureInfo.InvariantCulture, out int precision) && precision <= 17);
     }
 
     private static Button MakeStepButton(string text, string name) =>

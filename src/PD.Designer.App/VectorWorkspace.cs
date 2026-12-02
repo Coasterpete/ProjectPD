@@ -19,13 +19,14 @@ internal sealed partial class DesignerWorkspace
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Height = 33 };
         var tree = new TreeView { Height = 172, AccessibleName = "Artwork hierarchy" };
         var status = new TextBlock { Wrap = TextWrap.WordOrGrapheme };
-        var pane = new StackPanel { Spacing = 5, Width = 280, Padding = new(5) };
+        var pane = new StackPanel { Spacing = 5, Padding = new(5) };
         var inspector = new Border();
         var surface = new VectorWorkspaceSurface(artwork, Compile);
         bool syncing = false;
         Dock(page, DockSide.Top, toolbar);
         Dock(page, DockSide.Bottom, status);
-        Dock(page, DockSide.Right, new ScrollViewer { Content = pane, Width = 290 });
+        Dock(page, DockSide.Right, new ScrollViewer { Content = pane, Width = 300,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
         var tools = Enum.GetValues<VectorTool>();
         var tool = new ListBox { Items = [.. tools.Select(item => new SelectionItem(ToolName(item)))], SelectedIndex = 0,
@@ -52,6 +53,19 @@ internal sealed partial class DesignerWorkspace
 
         pane.AddChild(Label("Layers"));
         pane.AddChild(tree);
+        pane.AddChild(Commands(("Show or hide", () => LayerFlag(true)), ("Lock or unlock", () => LayerFlag(false))));
+        pane.AddChild(Commands(("Move earlier", () => MoveLayer(-1)), ("Move later", () => MoveLayer(1))));
+        var pointX = Editor("Selected point X", "", pane);
+        var pointY = Editor("Selected point Y", "", pane);
+        surface.PointSelectionChanged += ReadPoint;
+        surface.SelectionChanged += ReadPoint;
+        pane.AddChild(ActionButton("Apply point coordinates", new(() => RunAuthoring(() =>
+        {
+            if (!surface.TryEditSelectedPoint(new(ReadNumber(pointX.Text), ReadNumber(pointY.Text))))
+            {
+                status.Text = "Select one editable control or interpolation point.";
+            }
+        }, status))));
         pane.AddChild(inspector);
         RefreshTree();
         status.Text = "Drag to create. Select a shape to edit its points. Ctrl selects multiple, and middle drag pans.";
@@ -119,12 +133,15 @@ internal sealed partial class DesignerWorkspace
             finally { syncing = false; }
             RefreshInspector();
 
-            static TreeItem Item(DesignVectorNode node) => node switch
+            TreeItem Item(DesignVectorNode node) => node switch
             {
-                DesignVectorGroup group => new(group.Id.ToString("D"), "Group", [.. group.Children.Select(Item)]),
-                DesignVectorShape shape => new(shape.Id.ToString("D"), NameOf(shape)),
+                DesignVectorGroup group => new(group.Id.ToString("D"), State(group.Id, "Group"), [.. group.Children.Select(Item)]),
+                DesignVectorShape shape => new(shape.Id.ToString("D"), State(shape.Id, NameOf(shape))),
                 _ => throw new DesignRejection("Unknown vector node.")
             };
+
+            string State(Guid id, string name) => name + (surface.IsHidden(id) ? " · hidden" : "") +
+                (surface.IsLocked(id) ? " · locked" : "");
         }
 
         void SynchronizeSelection()
@@ -141,6 +158,7 @@ internal sealed partial class DesignerWorkspace
             inspector.Child = fields;
             if (surface.Selected.IsEmpty) { fields.AddChild(Label("Select a shape or group.")); return; }
             Guid id = surface.Selected[^1];
+            if (!surface.CanEditLayer(id)) { fields.AddChild(Label("This layer is hidden or locked.")); return; }
             var selected = VectorWorkspaceSurface.Nodes(artwork.Root).First(item => item.Node.Id == id).Node;
             var opacity = Editor("Opacity", Number(selected.Opacity), fields);
             var transform = Editor("Affine m11, m12, m21, m22, x, y",
@@ -155,8 +173,8 @@ internal sealed partial class DesignerWorkspace
             Func<DesignVectorShape, DesignVectorShape> applyShape = shape => shape;
             if (selected is DesignVectorShape authored)
             {
-                var fill = new BrushEditor { Brush = ResolvePaint(authored.Fill) };
-                var stroke = new BrushEditor { Brush = ResolvePaint(authored.Stroke) };
+                var fill = new BrushEditor { Brush = ResolvePaint(authored.Fill), ShowPickers = true };
+                var stroke = new BrushEditor { Brush = ResolvePaint(authored.Stroke), ShowPickers = true };
                 var fillResource = ResourceChoices(resource => resource.Kind == DesignResourceKind.Brush);
                 var strokeResource = ResourceChoices(resource => resource.Kind == DesignResourceKind.Brush);
                 DrawingBrush? fillBrush = fill.Brush, strokeBrush = stroke.Brush;
@@ -235,10 +253,41 @@ internal sealed partial class DesignerWorkspace
             Commit(artwork with { Root = root });
         }
 
+        void ReadPoint()
+        {
+            var point = surface.ActivePoint;
+            pointX.Text = point is { } at ? Number(at.Position.X) : "";
+            pointY.Text = point is { } current ? Number(current.Position.Y) : "";
+        }
+
+        void LayerFlag(bool visibility)
+        {
+            surface.ToggleLayer(surface.Selected.LastOrDefault(), visibility);
+            RefreshTree();
+        }
+
+        void MoveLayer(int delta)
+        {
+            Guid id = surface.Selected.LastOrDefault();
+            if (!surface.CanEditLayer(id)) { return; }
+            var parent = ParentOf(id);
+            if (parent is null) { return; }
+            int index = parent.Children.IndexOf(parent.Children.First(child => child.Id == id));
+            int next = index + delta;
+            if ((uint)next >= (uint)parent.Children.Length) { return; }
+            var child = parent.Children[index];
+            Replace(parent.Id, _ => parent with { Children = parent.Children.RemoveAt(index).Insert(next, child) });
+        }
+
+        DesignVectorGroup? ParentOf(Guid id) =>
+            VectorWorkspaceSurface.Nodes(artwork.Root).Select(entry => entry.Node).OfType<DesignVectorGroup>()
+                .FirstOrDefault(group => group.Children.Any(child => child.Id == id));
+
         void Group()
         {
             if (surface.Selected.Length < 2) { status.Text = "Ctrl-select contiguous artwork siblings to group."; return; }
             var ids = surface.Selected;
+            if (!ids.All(surface.CanEditLayer)) { return; }
             var parent = VectorWorkspaceSurface.Nodes(artwork.Root).Select(item => item.Node).OfType<DesignVectorGroup>()
                 .FirstOrDefault(group => ids.All(id => group.Children.Any(child => child.Id == id)));
             if (parent is null) { status.Text = "Select siblings in the same group."; return; }
@@ -258,8 +307,8 @@ internal sealed partial class DesignerWorkspace
         void Duplicate()
         {
             var current = surface.Selected.LastOrDefault();
-            var parent = VectorWorkspaceSurface.Nodes(artwork.Root).Select(item => item.Node).OfType<DesignVectorGroup>()
-                .FirstOrDefault(group => group.Children.Any(child => child.Id == current));
+            if (!surface.CanEditLayer(current)) { return; }
+            var parent = ParentOf(current);
             if (parent is null) { return; }
             int index = parent.Children.IndexOf(parent.Children.First(child => child.Id == current));
             var copy = VectorWorkspaceSurface.Transform(Clone(parent.Children[index]), Affine2D.CreateTranslation(10, 10));
@@ -270,7 +319,7 @@ internal sealed partial class DesignerWorkspace
         void Delete()
         {
             var ids = surface.Selected;
-            if (ids.IsEmpty || ids.Contains(artwork.Root.Id)) { return; }
+            if (ids.IsEmpty || ids.Contains(artwork.Root.Id) || !ids.All(surface.CanEditLayer)) { return; }
             var root = (DesignVectorGroup)VectorWorkspaceSurface.Rewrite(artwork.Root, node => node is DesignVectorGroup group
                 ? group with { Children = [.. group.Children.Where(child => !ids.Contains(child.Id))] } : node);
             if (Commit(artwork with { Root = root })) { surface.Select([]); }

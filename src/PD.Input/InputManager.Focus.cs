@@ -29,6 +29,11 @@ public sealed partial class InputManager
         _dispatch.Enqueue(() =>
         {
             if (binding != _bindingVersion || !_keyboardActive) { return; }
+            if (_compositionTarget is { } composition)
+            {
+                if (pressed && input.LogicalKey == Key.Escape) { CancelTextComposition(composition); }
+                return;
+            }
 
             Visual? target = KeyboardTarget();
             ulong focusRequest = _focusRequest;
@@ -96,6 +101,7 @@ public sealed partial class InputManager
         Visual? previous = _focused;
         if (ReferenceEquals(previous, current)) { return; }
 
+        EndTextComposition(null);
         _focused = current;
         ulong version = ++_focusVersion;
         if (_peer is { } peer) { AttemptNative(peer.ResetText); }

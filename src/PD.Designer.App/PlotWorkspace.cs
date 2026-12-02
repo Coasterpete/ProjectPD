@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using PD.Controls;
 using PD.Geometry;
+using PD.Input;
 using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Text;
@@ -18,7 +19,7 @@ internal sealed partial class DesignerWorkspace
         DesignPlotView view = graph?.View ?? timeline!.View;
         var page = new DockPanel();
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = 36 };
-        var fields = new StackPanel { Spacing = 4, Width = 320, Padding = new(7) };
+        var fields = new StackPanel { Spacing = 4, Padding = new(7) };
         var status = new TextBlock { Wrap = TextWrap.WordOrGrapheme };
         var selector = new ComboBox { AccessibleName = "Series or channel" };
         var kind = new ComboBox { AccessibleName = "Series definition", SelectedIndex = -1 };
@@ -37,18 +38,34 @@ internal sealed partial class DesignerWorkspace
         GraphEditor? graphEditor = graph is null ? null : new GraphEditor { AccessibleName = "Graph authoring plot", Height = null };
         TimelineEditor? timelineEditor = timeline is null ? null : new TimelineEditor { AccessibleName = "Timeline authoring plot", Height = null };
         var plot = (Control?)graphEditor ?? timelineEditor!;
+        var readout = new TextBlock { Wrap = TextWrap.WordOrGrapheme };
+        var legend = new StackPanel { Spacing = 3 };
+        var axesFormat = new ComboBox
+        {
+            Items = [new("G6"), new("G12"), new("F2"), new("E4"), new("R")], SelectedIndex = 0,
+            AccessibleName = "Axis number format"
+        };
+        var minorGrid = new ToggleButton { IsChecked = true, Content = Label("Minor grid") };
+        var xTitle = Field("Horizontal axis title");
+        var yTitle = Field("Vertical axis title");
+        var presentation = new PlotPresentation();
 
         Dock(page, DockSide.Top, toolbar);
         Dock(page, DockSide.Bottom, status);
-        Dock(page, DockSide.Right, new ScrollViewer { Content = fields, Width = 330 });
+        Dock(page, DockSide.Bottom, readout);
+        Dock(page, DockSide.Right, new ScrollViewer { Content = fields, Width = 330,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         page.AddChild(plot);
 
         toolbar.AddChild(ActionButton("Undo", new(() => ReplayPlot(true))));
         toolbar.AddChild(ActionButton("Redo", new(() => ReplayPlot(false))));
         toolbar.AddChild(ActionButton("Restore authored viewport", new(() => Refresh(false))));
+        toolbar.AddChild(ActionButton("Zoom in", new(() => Zoom(.8))));
+        toolbar.AddChild(ActionButton("Zoom out", new(() => Zoom(1.25))));
         toolbar.AddChild(ActionButton("Remove series or channel", new(Remove)));
 
         fields.AddChild(Label(graph is null ? "Channel" : "Series")); fields.AddChild(selector);
+        fields.AddChild(legend);
         if (graph is not null)
         {
             kind.Items = [new("Cubic Bézier"), new("B-spline"), new("NURBS"), new("Catmull–Rom"),
@@ -66,6 +83,11 @@ internal sealed partial class DesignerWorkspace
         AddField("Evaluation position (blank clears)", position);
         AddField("Horizontal units", horizontal);
         AddField("Vertical units", vertical);
+        AddField("Horizontal axis title", xTitle);
+        AddField("Vertical axis title", yTitle);
+        AddField("Tick format", axesFormat);
+        fields.AddChild(minorGrid);
+        fields.AddChild(ActionButton("Apply display options", new(UpdatePresentation)));
         AddField("Grid brush", grid.Control); AddField("Axis label brush", label.Control); AddField("Grid width", gridStroke);
         AddField("Series or channel brush", stroke.Control); AddField("Stroke width", strokeWidth);
         fields.AddChild(ActionButton("Apply plot settings", new(ApplyView)));
@@ -194,6 +216,19 @@ internal sealed partial class DesignerWorkspace
             }
             ShowCurveStyle();
         };
+        plot.AddHandler(InputEvents.PointerMoved, (_, args) =>
+        {
+            if (!args.TryGetPosition(plot, out var local)) { return; }
+            Point2D point;
+            bool available = graphEditor is not null ? graphEditor.ReadPlotPoint(local, out point)
+                : timelineEditor!.ReadPlotPoint(local, out point);
+            if (available)
+            {
+                readout.Text = $"X {point.X.ToString(presentation.Format, CultureInfo.InvariantCulture)}   " +
+                    $"Y {point.Y.ToString(presentation.Format, CultureInfo.InvariantCulture)}";
+            }
+        });
+        UpdatePresentation();
         Refresh(false);
         status.Text = "Drag a point, keyframe, or region boundary. Wheel and middle drag adjust the editor viewport.";
         ShowPanel((graph is null ? "Timeline" : "Graph") + " — " + entry.Name, new(1000, 660), page,
@@ -211,6 +246,19 @@ internal sealed partial class DesignerWorkspace
                 ? spline : throw new InvalidOperationException("Select a B-spline or NURBS series.");
 
         void AddField(string title, LayoutElement field) { fields.AddChild(Label(title)); fields.AddChild(field); }
+
+        void Zoom(double factor)
+        {
+            graphEditor?.ZoomPlot(factor);
+            timelineEditor?.ZoomPlot(factor);
+        }
+
+        void UpdatePresentation()
+        {
+            presentation = new(axesFormat.SelectedItem?.Text ?? "G6", minorGrid.IsChecked, xTitle.Text, yTitle.Text);
+            graphEditor?.SetPlotPresentation(presentation);
+            timelineEditor?.SetPlotPresentation(presentation);
+        }
 
         void Add() => RunAuthoring(() =>
         {
@@ -362,7 +410,30 @@ internal sealed partial class DesignerWorkspace
                 selector.Items = [.. timeline.Channels.Select(channel => new SelectionItem(channel.Name))];
             }
             selector.SelectedIndex = selector.Items.IsEmpty ? -1 : Math.Clamp(index, 0, selector.Items.Length - 1);
+            foreach (var child in legend.Children.ToArray()) { legend.RemoveChild(child); }
+            if (graphEditor is not null)
+            {
+                for (int at = 0; at < graphEditor.Series.Length; at++)
+                {
+                    AddLegend(selector.Items[at].Text, graphEditor.Series[at].Appearance.Brush, at);
+                }
+            }
+            else if (timelineEditor is not null)
+            {
+                for (int at = 0; at < timelineEditor.Channels.Length; at++)
+                {
+                    AddLegend(timelineEditor.Channels[at].Name, timelineEditor.Channels[at].Appearance.Brush, at);
+                }
+            }
             ShowCurveStyle();
+        }
+
+        void AddLegend(string name, DrawingBrush brush, int index)
+        {
+            var row = new DockPanel();
+            Dock(row, DockSide.Left, new Border { Background = brush, Width = 16, Height = 8, VerticalAlignment = LayoutAlignment.Center });
+            row.AddChild(ActionButton(name, new(() => selector.SelectedIndex = index)));
+            legend.AddChild(row);
         }
 
         void ShowCurveStyle()

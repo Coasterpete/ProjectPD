@@ -195,6 +195,15 @@ public sealed class ListBox : ItemsControl
 
     public double VerticalOffset => GetValue(VerticalOffsetProperty);
 
+    internal Rect2D? AccessibilityItemBounds(int index)
+    {
+        if (Input?.PresentedSnapshot is not { } snapshot || !snapshot.TryGetPlacement(_viewport, out var placement) ||
+            !snapshot.TryConvertPoint(_viewport, this, default, out var origin)) { return null; }
+        double top = index * ItemHeight - VerticalOffset;
+        double first = Math.Max(0, top), last = Math.Min(placement.LocalBounds.Height, top + ItemHeight);
+        return last > first ? new(origin.X, origin.Y + first, placement.LocalBounds.Width, last - first) : null;
+    }
+
     public void ScrollIntoView(int index)
     {
         VerifyMutationAllowed();

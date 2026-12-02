@@ -141,3 +141,5 @@ Run the existing verification matrix and compare Release full and incremental wo
 `PD.Designer.App --benchmark-realization <csv> incremental`.
 Use `PD.Designer.App --benchmark-recovery <csv>` to measure an injected pre-publication failure and restoration of the last committed tree.
 The benchmark measures CPU-side preparation, including layout, text, recording, and inspector work. Wide Canvas documents still require a child scan and flat snapshot composition. Plot and appearance definitions use the existing 0.25 physical-pixel conversion policy. [Phase C performance and platform coverage](../artifacts/m5-phase-c/CompletionReport.md)
+
+M6 Phase A layers the workspace preferences, inspector projections and edit transactions, and local presentation options on these boundaries. [M6 Phase A architecture](M6PhaseA.md)

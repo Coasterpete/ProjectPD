@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Immutable;
 using PD.Core;
 using PD.Geometry;
 using PD.Input;
@@ -14,6 +15,9 @@ public readonly record struct PlotAppearance(DrawingBrush Brush, StrokeStyle Str
 public sealed record PlotAxisAppearance(
     DrawingBrush? GridBrush = null, DrawingBrush? LabelBrush = null, StrokeStyle? GridStroke = null);
 
+internal sealed record PlotPresentation(string Format = "G6", bool MinorGrid = true, string HorizontalTitle = "",
+    string VerticalTitle = "");
+
 internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView, Action<PlotViewport> setView,
     Func<T> read, Action<T> write, Func<IEditSink?> sink, Func<Point2D, bool> choose,
     Func<T, Point2D, T> move, Action<T, T> committed, string editDescription)
@@ -23,6 +27,7 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
     private ControlTextServices? _labelServices;
     private TextFormat? _labelFormat;
     internal PlotFrame? Recording { get; private set; }
+    internal PlotPresentation? Presentation { get; set; }
 
     internal void Connect()
     {
@@ -39,7 +44,15 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
 
     internal PlotFrame Record(Rect2D bounds)
     {
-        Recording = new(PlotFrame.PlotBounds(bounds), readView(), read(), bounds);
+        Rect2D area = PlotFrame.PlotBounds(bounds);
+        if (Presentation is { } settings)
+        {
+            double left = Math.Min(34, area.Width / 6);
+            double top = settings.VerticalTitle.Length == 0 ? 0 : Math.Min(18, area.Height / 4);
+            double bottom = settings.HorizontalTitle.Length == 0 ? 0 : Math.Min(18, area.Height / 4);
+            area = new(area.X + left, area.Y + top, area.Width - left, area.Height - top - bottom);
+        }
+        Recording = new(area, readView(), read(), bounds);
         return Recording.Value;
     }
 
@@ -51,7 +64,31 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
             _labels.Clear();
             (_labelServices, _labelFormat) = (owner.TextServices, owner.TextFormat);
         }
-        frame.Axes(owner, context, grid, labels, horizontal, vertical, Label, appearance);
+        if (Presentation is { } presentation)
+        {
+            frame.AdaptiveAxes(owner, context, grid, labels, horizontal, vertical, Label, appearance, presentation);
+        }
+        else { frame.Axes(owner, context, grid, labels, horizontal, vertical, Label, appearance); }
+    }
+
+    internal void LabelIn(DrawingContext graphics, string text, Rect2D bounds, DrawingBrush brush)
+    {
+        if (Presentation is null || Label(text) is not { } layout) { return; }
+        var ink = layout.Measurement.InkBounds;
+        if (ink.Width <= bounds.Width && ink.Height <= bounds.Height)
+        {
+            graphics.DrawText(layout, new(bounds.X - ink.X, bounds.Y - ink.Y), brush);
+        }
+    }
+
+    internal void ZoomBy(double factor)
+    {
+        PlotViewport current = readView();
+        if (Zoom(current.Horizontal, double.Lerp(current.Horizontal.Minimum, current.Horizontal.Maximum, .5), factor, out var x) &&
+            Zoom(current.Vertical, double.Lerp(current.Vertical.Minimum, current.Vertical.Maximum, .5), factor, out var y))
+        {
+            setView(new(x, y));
+        }
     }
 
     private TextLayout? Label(string text)
@@ -189,10 +226,81 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
         }
     }
 
+    internal bool TryTransform(out Affine2D transform)
+    {
+        try { transform = Transform; return true; }
+        catch (ArgumentOutOfRangeException) { transform = default; return false; }
+    }
+
     internal static void Validate(PlotViewport view)
     {
         view.Horizontal.RequirePositive(nameof(view));
         view.Vertical.RequirePositive(nameof(view));
+    }
+
+    internal void AdaptiveAxes(Control owner, DrawingContext context, bool showGrid, bool showLabels,
+        string horizontal, string vertical, Func<string, TextLayout?> layout, PlotAxisAppearance? appearance,
+        PlotPresentation presentation)
+    {
+        var bounds = Bounds;
+        var content = Content;
+        var foreground = appearance?.LabelBrush ?? owner.Foreground;
+        var grid = appearance?.GridBrush ?? owner.BorderBrush ?? foreground;
+        var stroke = appearance?.GridStroke ?? new StrokeStyle(.5);
+        DrawAxis(View.Horizontal, bounds.Width, horizontal, true);
+        DrawAxis(View.Vertical, bounds.Height, vertical, false);
+        if (!showLabels || foreground is null) { return; }
+        DrawText(presentation.HorizontalTitle, (bounds.X + bounds.Right) / 2, content.Bottom - 16, true);
+        DrawText(presentation.VerticalTitle, bounds.X + 2, content.Y + 2, false);
+
+        void DrawAxis(ParameterInterval axis, double extent, string unit, bool isHorizontal)
+        {
+            var ticks = PlotTicks.Create(axis, extent);
+            if (showGrid && grid is not null && presentation.MinorGrid)
+            {
+                foreach (double value in ticks.Minor) { Line(value, new StrokeStyle(Math.Max(double.Epsilon, stroke.Width * .45))); }
+            }
+            double occupied = double.NegativeInfinity;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (double value in isHorizontal ? ticks.Major : ticks.Major.Reverse())
+            {
+                double pos = Position(value);
+                if (showGrid && grid is not null) { Line(value, stroke); }
+                if (!showLabels || foreground is null) { continue; }
+                string label = value.ToString(presentation.Format, CultureInfo.InvariantCulture) + (unit.Length == 0 ? "" : " " + unit);
+                if (!seen.Add(label) || layout(label) is not { } shaped) { continue; }
+                Rect2D ink = shaped.Measurement.InkBounds;
+                double x = isHorizontal ?
+                    Math.Clamp(pos - ink.Width * .5, content.X, Math.Max(content.X, content.Right - ink.Width)) : bounds.X - ink.Width - 5;
+                double y = isHorizontal ? bounds.Bottom + 2 : Math.Max(bounds.Y, pos - ink.Height * .5);
+                if ((isHorizontal ? x : y) < occupied || x < content.X || x + ink.Width > content.Right ||
+                    y + ink.Height > content.Bottom) { continue; }
+                context.DrawText(shaped, new(x - ink.X, y - ink.Y), foreground);
+                occupied = isHorizontal ? x + ink.Width + 3 : y + ink.Height + 2;
+            }
+
+            double Position(double value)
+            {
+                double fraction = (value - axis.Minimum) / axis.Width;
+                return isHorizontal ? double.Lerp(bounds.X, bounds.Right, fraction) : double.Lerp(bounds.Bottom, bounds.Y, fraction);
+            }
+
+            void Line(double value, StrokeStyle pen)
+            {
+                double at = Position(value);
+                context.DrawLine(isHorizontal ? new(new(at, bounds.Y), new(at, bounds.Bottom)) :
+                    new(new(bounds.X, at), new(bounds.Right, at)), grid!, pen);
+            }
+        }
+
+        void DrawText(string value, double x, double y, bool center)
+        {
+            if (value.Length == 0 || layout(value) is not { } text) { return; }
+            Rect2D ink = text.Measurement.InkBounds;
+            if (center) { x -= ink.Width * .5; }
+            if (x < content.X || x + ink.Width > content.Right || y + ink.Height > content.Bottom) { return; }
+            context.DrawText(text, new(x - ink.X, y - ink.Y), foreground);
+        }
     }
 
     internal void Axes(Control owner, DrawingContext context, bool showGrid, bool showLabels, string horizontal, string vertical,
@@ -273,6 +381,39 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
     {
         double radius = selected ? 4.5 : 3;
         context.FillEllipse(new(new(point.X - radius, point.Y - radius, radius * 2, radius * 2)), brush);
+    }
+}
+
+internal static class PlotTicks
+{
+    internal static (ImmutableArray<double> Major, ImmutableArray<double> Minor) Create(ParameterInterval axis, double pixels)
+    {
+        double divisions = Math.Clamp(Math.Floor(pixels / 85), 2, 12);
+        double raw = axis.Width / divisions;
+        if (raw <= 0 || !double.IsFinite(raw)) { return ([axis.Minimum, axis.Maximum], []); }
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        double normalized = raw / magnitude;
+        double step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+        if (!(step > 0 && double.IsFinite(step))) { step = raw; }
+        var major = AtSpacing(step);
+        var minor = AtSpacing(step / 5).Where(value => !major.Contains(value)).ToImmutableArray();
+        return (major.Length > 1 ? major : [axis.Minimum, axis.Maximum], minor);
+
+        ImmutableArray<double> AtSpacing(double spacing)
+        {
+            if (spacing <= 0) { return []; }
+            double remainder = axis.Minimum % spacing;
+            double shift = remainder < 0 ? -remainder : remainder > 0 ? spacing - remainder : 0;
+            double start = axis.Minimum + shift;
+            var ticks = ImmutableArray.CreateBuilder<double>();
+            for (int index = 0; index < 72; index++)
+            {
+                double tick = Math.FusedMultiplyAdd(index, spacing, start);
+                if (!double.IsFinite(tick) || tick > axis.Maximum) { break; }
+                if (tick >= axis.Minimum && (ticks.Count == 0 || tick > ticks[^1])) { ticks.Add(tick == 0 ? 0 : tick); }
+            }
+            return ticks.ToImmutable();
+        }
     }
 }
 

@@ -8,13 +8,14 @@ using PD.Platform;
 
 namespace PD.Controls;
 
-public sealed class ColorEditor : Control
+public sealed partial class ColorEditor : Control
 {
     private readonly TextBox _hex = EditorField.Create("Hexadecimal RGBA");
     private readonly TextBox _rgba = EditorField.Create("Red, green, blue, alpha (0–255)");
     private readonly TextBox _hsva = EditorField.Create("Hue (degrees), saturation, value, opacity (0–1)");
     private readonly Border _swatch = new() { Height = 20 };
     private readonly TextBlock _status = new();
+    private readonly ColorPicker _picker;
     private ColorRgba32 _color = new(0, 0, 0);
     private double _hue;
 
@@ -22,6 +23,8 @@ public sealed class ColorEditor : Control
     {
         var panel = new StackPanel { Spacing = 3 };
         panel.AddChild(_swatch);
+        _picker = new(this) { Visibility = Visibility.Collapsed };
+        panel.AddChild(_picker);
         Add("Hexadecimal", _hex, ReadHex);
         Add("RGBA", _rgba, ReadChannels);
         Add("HSVA", _hsva, ReadHsv);
@@ -65,6 +68,13 @@ public sealed class ColorEditor : Control
 
     public IEditSink? EditSink { get; set; }
     public event EventHandler<ValueChangedEventArgs<ColorRgba32>>? EditCommitted;
+    internal bool ShowPicker
+    {
+        get => _picker.Visibility == Visibility.Visible;
+        set => _picker.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void ChooseColor(ColorRgba32 color) => Commit(color);
 
     private void Commit(ColorRgba32 value)
     {
@@ -78,6 +88,7 @@ public sealed class ColorEditor : Control
         _rgba.Text = Channels(_color);
         _hsva.Text = HsvText();
         _swatch.Background = new SolidBrush(_color);
+        _picker.InvalidateRender();
         _status.Text = "";
     }
 
@@ -118,10 +129,15 @@ public sealed class ColorEditor : Control
             throw new FormatException("Hue must be in [0, 360]. Saturation, value, and alpha must be in [0, 1].");
         }
         _hue = values[0] == 360 ? 0 : values[0];
-        double hue = _hue / 60;
-        double chroma = values[1] * values[2];
+        return FromHsv(_hue, values[1], values[2], Channel(values[3]));
+    }
+
+    private static ColorRgba32 FromHsv(double degrees, double saturation, double value, byte alpha)
+    {
+        double hue = degrees / 60;
+        double chroma = saturation * value;
         double second = chroma * (1 - Math.Abs(hue % 2 - 1));
-        double floor = values[2] - chroma;
+        double floor = value - chroma;
         var (r, g, b) = (int)hue switch
         {
             0 => (chroma, second, 0d),
@@ -131,9 +147,10 @@ public sealed class ColorEditor : Control
             4 => (second, 0d, chroma),
             _ => (chroma, 0d, second)
         };
-        return new(Channel(r + floor), Channel(g + floor), Channel(b + floor), Channel(values[3]));
-        static byte Channel(double value) => (byte)Math.Round(Math.Clamp(value, 0, 1) * 255, MidpointRounding.AwayFromZero);
+        return new(Channel(r + floor), Channel(g + floor), Channel(b + floor), alpha);
     }
+
+    private static byte Channel(double value) => (byte)Math.Round(Math.Clamp(value, 0, 1) * 255, MidpointRounding.AwayFromZero);
 
     private static (double Hue, double Saturation, double Value) ToHsv(ColorRgba32 color)
     {
@@ -146,7 +163,7 @@ public sealed class ColorEditor : Control
     }
 }
 
-public sealed class BrushEditor : Control
+public sealed partial class BrushEditor : Control
 {
     private readonly ComboBox _kind = new() { Items = [new("None"), new("Solid"), new("Linear"), new("Radial")] };
     private readonly ComboBox _stops = new() { AccessibleName = "Gradient stop" };
@@ -154,6 +171,7 @@ public sealed class BrushEditor : Control
     private readonly TextBox _geometry = EditorField.Create("Linear x1, y1, x2, y2 or radial cx, cy, radius");
     private readonly ColorEditor _color = new();
     private readonly BrushPreview _sample;
+    private readonly GradientGeometryPicker _geometryPicker;
     private readonly TextBlock _status = new();
     private DrawingBrush? _brush;
     private bool _refreshing;
@@ -161,11 +179,13 @@ public sealed class BrushEditor : Control
     public BrushEditor()
     {
         _sample = new(this);
+        _geometryPicker = new(this);
         var panel = new StackPanel { Spacing = 3 };
         panel.AddChild(_kind);
         panel.AddChild(_sample);
         panel.AddChild(new TextBlock { Text = "Gradient geometry" });
         panel.AddChild(_geometry);
+        panel.AddChild(_geometryPicker);
         panel.AddChild(_stops);
         panel.AddChild(new TextBlock { Text = "Stop offset" });
         panel.AddChild(_offset);
@@ -235,6 +255,18 @@ public sealed class BrushEditor : Control
 
     public IEditSink? EditSink { get; set; }
     public event EventHandler<ValueChangedEventArgs<DrawingBrush?>>? EditCommitted;
+    internal bool ShowPickers
+    {
+        get => _color.ShowPicker;
+        set
+        {
+            _color.ShowPicker = value;
+            _geometryPicker.Visibility = value && Stops(_brush).Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    internal int SelectedStop => _stops.SelectedIndex;
+    internal void ChooseColor(ColorRgba32 color) => _color.ChooseColor(color);
 
     private void SetKind(int kind) => TryCommit(() =>
     {
@@ -311,6 +343,8 @@ public sealed class BrushEditor : Control
             };
             _sample.Brush = _brush;
             _sample.InvalidateRender();
+            _geometryPicker.Visibility = ShowPickers && stops.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+            _geometryPicker.InvalidateRender();
             _status.Text = "";
         }
         finally { _refreshing = false; }
@@ -381,6 +415,7 @@ public sealed class BrushEditor : Control
             {
                 // The strip displays stop interpolation. The geometry fields retain the authored coordinates.
                 var strip = stops.Length == 0 ? brush : new LinearGradientBrush(new(6, 0), new(width + 6, 0), stops);
+                if (_owner.ShowPickers) { ColorEditor.Checkerboard(context, new(6, 0, width, bounds.Height - 9)); }
                 context.FillRectangle(new(6, 0, width, bounds.Height - 9), strip);
             }
             for (int index = 0; index < stops.Length; index++)

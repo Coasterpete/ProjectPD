@@ -33,6 +33,44 @@ public sealed class VisualSnapshot
     public DrawingCommandList Commands { get; }
 
     internal int NodeCount => _nodes.Length;
+    internal ReadOnlySpan<SnapshotNode> Nodes => _nodes;
+
+    internal Rect2D GetClippedBounds(Visual visual, Rect2D local)
+    {
+        if (Find(visual) is not { } node) { return default; }
+        Rect2D result = Intersect(Map(local, node.Placement.LocalToViewport),
+            new Rect2D(0, 0, ViewportSize.Width, ViewportSize.Height));
+        for (SnapshotNode? current = node; current is not null && result.Width > 0 && result.Height > 0;
+            current = current.Parent >= 0 ? _nodes[current.Parent] : null)
+        {
+            var transform = current.Placement.LocalToViewport;
+            if (current.ClipToBounds) { result = Intersect(result, Map(current.Placement.LocalBounds, transform)); }
+            if (current.Clip is { } clip)
+            {
+                result = Intersect(result, GeometryQueries2D.GetConservativeBounds(clip, transform));
+            }
+        }
+        return result;
+
+        static Rect2D Map(Rect2D rect, Affine2D transform)
+        {
+            var a = SnapshotTransform.Map(transform, new(rect.X, rect.Y));
+            var b = SnapshotTransform.Map(transform, new(rect.Right, rect.Y));
+            var c = SnapshotTransform.Map(transform, new(rect.X, rect.Bottom));
+            var d = SnapshotTransform.Map(transform, new(rect.Right, rect.Bottom));
+            double left = Math.Min(Math.Min(a.X, b.X), Math.Min(c.X, d.X));
+            double top = Math.Min(Math.Min(a.Y, b.Y), Math.Min(c.Y, d.Y));
+            return new(left, top, Math.Max(Math.Max(a.X, b.X), Math.Max(c.X, d.X)) - left,
+                Math.Max(Math.Max(a.Y, b.Y), Math.Max(c.Y, d.Y)) - top);
+        }
+
+        static Rect2D Intersect(Rect2D a, Rect2D b)
+        {
+            double x = Math.Max(a.X, b.X), y = Math.Max(a.Y, b.Y);
+            double width = Math.Min(a.Right, b.Right) - x, height = Math.Min(a.Bottom, b.Bottom) - y;
+            return width > 0 && height > 0 ? new(x, y, width, height) : default;
+        }
+    }
 
     public bool TryGetPlacement(Visual visual, out VisualPlacement placement)
     {
@@ -114,6 +152,10 @@ public sealed class VisualSnapshot
         for (SnapshotNode? node = Find(hit.Visual); node is not null; node = node.Parent < 0 ? null : _nodes[node.Parent])
         {
             if (WindowChrome.GetHitRole(node.Visual) != node.ChromeRole) { return WindowChromeHitRole.Client; }
+            if (node.ChromeRole == WindowChromeHitRole.MaximizeButton && !node.Visual.IsEffectivelyEnabled)
+            {
+                return WindowChromeHitRole.Client;
+            }
             if (node.ChromeRole != WindowChromeHitRole.Default) { return node.ChromeRole; }
         }
         return WindowChromeHitRole.Default;

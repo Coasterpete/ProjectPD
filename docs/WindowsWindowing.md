@@ -1,5 +1,7 @@
 # Windows windowing
 
+M6 Phase A adds opt-in native maximize-button hit testing, a retained UI Automation attach option, and a bounded text composition path within the Windows backend. [M6 Phase A Windows pilots](M6PhaseA.md#windows-pilots)
+
 M1.2 implements internal Win32 windowing primitives in `PD.Platform.Windows`. M1.3 uses those primitives to implement the platform window contract. The project uses direct C# interop and depends on `PD.Platform` for `WindowOptions` and its logical dimensions. Native registration requires Windows desktop APIs. It throws `PlatformNotSupportedException` on other operating systems. Windows handles and interop structures are internal to the Windows library and accessible to its friend test assembly.
 
 ## Interop and creation

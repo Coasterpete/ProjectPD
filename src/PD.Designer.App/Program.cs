@@ -55,7 +55,8 @@ internal static class Program
             MinimumClientSize = new(900, 560)
         });
 
-        using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance());
+        using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance(),
+            args.Length == 0 ? WorkspacePreferences.UserPath : null);
         workspace.Root.Clipboard = WindowsPlatform.GetClipboard(window);
         workspace.AttachFileCommands(backend, window, WindowsPlatform.GetFileDialogService(), confirmOnClose: !smoke);
         if (probe is not null) { workspace.EnableDesktopProbe(); }
@@ -64,7 +65,7 @@ internal static class Program
         using var tree = new VisualTree(dispatcher) { Root = workspace.Root };
         using var input = new InputManager(tree);
         using var attachment = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(),
-            DesignerAppearance.Background, input);
+            DesignerAppearance.Background, input, enableAccessibility: !smoke);
         window.Closed += (_, _) => dispatcher.RequestStop();
         window.IsVisible = true;
         if (evidence)

@@ -206,20 +206,49 @@ internal sealed partial class DesignerWorkspace
         switch (_session.Realization.Model.Resources.Get(entry.Id))
         {
             case ColorRgba32 color:
-                var picker = new ColorEditor { Color = color };
-                picker.EditCommitted += (_, e) => pending = new DesignLiteral<ColorRgba32>(e.NewValue);
+                var picker = new ColorEditor { Color = color, ShowPicker = true };
+                picker.EditCommitted += (_, e) =>
+                {
+                    pending = new DesignLiteral<ColorRgba32>(e.NewValue);
+                    RememberColor(e.NewValue);
+                };
+                panel.AddChild(ColorChoices(picker.ChooseColor));
                 panel.AddChild(picker);
                 break;
             case DrawingBrush brush:
-                var editor = new BrushEditor { Brush = brush };
+                var editor = new BrushEditor { Brush = brush, ShowPickers = true };
                 editor.EditCommitted += (_, e) => pending = e.NewValue is { } next
                     ? WithEditedBrush(pending ?? entry.Value, e.OldValue, next) : null;
+                panel.AddChild(ColorChoices(editor.ChooseColor));
                 panel.AddChild(editor);
                 var colors = ResourceChoices(resource => resource.Kind == DesignResourceKind.Color);
-                panel.AddChild(Label("Use a named color for a solid brush"));
+                panel.AddChild(Label("Link the solid brush or selected gradient stop to a palette color"));
                 panel.AddChild(colors.Control);
-                colors.Control.SelectionChanged += (_, _) => pending = colors.Selected() is Guid id
-                    ? new DesignLiteral<DesignSolidBrush>(new(new DesignResourceIdReference(id))) : null;
+                colors.Control.SelectionChanged += (_, _) =>
+                {
+                    if (colors.Selected() is not Guid palette) { return; }
+                    var chosen = (ColorRgba32)_session.Realization.Model.Resources.Get(palette);
+                    editor.ChooseColor(chosen);
+                    var reference = new DesignResourceIdReference(palette);
+                    var value = (pending ?? entry.Value).LiteralValue;
+                    int index = editor.SelectedStop;
+                    if (editor.Brush is LinearGradientBrush linear && index >= 0)
+                    {
+                        var stops = value is DesignLinearBrush authored ? authored.Stops : LiteralStops(linear.Stops);
+                        pending = new DesignLiteral<DesignLinearBrush>(new(linear.Start, linear.End,
+                            stops.SetItem(index, stops[index] with { Color = reference })));
+                    }
+                    else if (editor.Brush is RadialGradientBrush radial && index >= 0)
+                    {
+                        var stops = value is DesignRadialBrush authored ? authored.Stops : LiteralStops(radial.Stops);
+                        pending = new DesignLiteral<DesignRadialBrush>(new(radial.Center, radial.Radius,
+                            stops.SetItem(index, stops[index] with { Color = reference })));
+                    }
+                    else { pending = new DesignLiteral<DesignSolidBrush>(new(reference)); }
+
+                    static ImmutableArray<DesignGradientStop> LiteralStops(IReadOnlyList<GradientStop> stops) =>
+                        [.. stops.Select(stop => new DesignGradientStop(stop.Offset, new DesignLiteral<ColorRgba32>(stop.Color)))];
+                };
                 break;
             case TextFormat format:
                 var family = Field("Font family", format.Font.Family);
@@ -245,7 +274,7 @@ internal sealed partial class DesignerWorkspace
                 fonts.Control.SelectionChanged += (_, _) => RunAuthoring(Read);
                 break;
         }
-        ShowPanel(entry.Name, new(570, 550), new ScrollViewer { Content = panel },
+        ShowPanel(entry.Name, new(570, 620), new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
             ("Apply", () => { if (pending is not null) { Apply(new DesignEdit.SetResourceEntry(entry with { Value = pending })); } }),
             ("Cancel", null));
     }
@@ -314,7 +343,15 @@ internal sealed partial class DesignerWorkspace
     private void ApplyResource(Guid id)
     {
         var entry = _session.Document.ResourceLibrary[id];
-        if (entry.Kind == DesignResourceKind.Theme) { Apply(new DesignEdit.SetTheme(id)); return; }
+        var edits = ResourceAssignmentEdits(entry);
+        if (edits.IsEmpty) { Report("Select a compatible control on the artboard first."); return; }
+        Apply(new DesignEdit.Batch("Apply library resource", edits));
+    }
+
+    private ImmutableArray<DesignEdit> ResourceAssignmentEdits(DesignResource entry)
+    {
+        Guid id = entry.Id;
+        if (entry.Kind == DesignResourceKind.Theme) { return [new DesignEdit.SetTheme(id)]; }
         var edits = ImmutableArray.CreateBuilder<DesignEdit>();
         foreach (Guid element in _session.SelectedIds)
         {
@@ -344,8 +381,7 @@ internal sealed partial class DesignerWorkspace
                     break;
             }
         }
-        if (edits.Count == 0) { Report("Select a compatible control on the artboard first."); return; }
-        Apply(new DesignEdit.Batch("Apply library resource", edits.ToImmutable()));
+        return edits.ToImmutable();
     }
 
     private void ImportSvg()

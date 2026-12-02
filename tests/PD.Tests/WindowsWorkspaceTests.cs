@@ -1,7 +1,13 @@
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PD.Controls;
+using PD.Core;
+using PD.Geometry;
+using PD.Input;
+using PD.Layout;
 using PD.Platform;
 using PD.Platform.Windows;
+using PD.Rendering.Skia;
 using static PD.Tests.Win32WindowIntegrationTests;
 using static PD.Tests.WindowsBackendIntegrationTests;
 
@@ -96,6 +102,106 @@ public sealed class WindowsWorkspaceTests
             nonmodal.Closed += (_, _) => closed = true;
             owner.Close();
             Assert.IsTrue(closed);
+        });
+    }
+
+    [TestMethod]
+    public void SnapPilotUsesThePresentedEligibleMaximizeRoleAndNativeClickOnly()
+    {
+        OnUiThread(() =>
+        {
+            using var backend = CreateBackend();
+            using var window = (Win32PlatformWindow)backend.CreateWindow(new()
+            {
+                Chrome = WindowChromeMode.Custom, InitialClientSize = new(420, 320)
+            });
+            var canvas = new Canvas();
+            var button = new Button { Width = 80, Height = 40 };
+            Canvas.SetLeft(button, 50);
+            Canvas.SetTop(button, 35);
+            canvas.AddChild(button);
+            WindowChrome.SetHitRole(button, WindowChromeHitRole.MaximizeButton);
+            int retained = 0;
+            button.AddHandler(ButtonBase.ActivatedEvent, (_, _) => retained++);
+            using var tree = new VisualTree(backend.Dispatcher) { Root = new ControlRoot { Content = canvas } };
+            using var input = new InputManager(tree);
+            using var attachment = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(), new(250, 250, 250), input);
+            window.IsVisible = true;
+            _ = NativeMethods.UpdateWindow(window.Handle);
+            Assert.IsNotNull(input.PresentedSnapshot);
+            nint point = Screen(60, 42);
+            nint expected = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? 9 : 1;
+            Assert.AreEqual(expected, SendMessageW(window.Handle, 0x0084, 0, point));
+            Assert.AreEqual((nint)13, SendMessageW(window.Handle, 0x0084, 0, Screen(0, 0)));
+            button.IsEnabled = false;
+            Assert.AreEqual((nint)1, SendMessageW(window.Handle, 0x0084, 0, point));
+            button.IsEnabled = true;
+            _ = NativeMethods.UpdateWindow(window.Handle);
+            WindowChrome.SetHitRole(button, WindowChromeHitRole.Client);
+            Assert.AreEqual((nint)1, SendMessageW(window.Handle, 0x0084, 0, point));
+            WindowChrome.SetHitRole(button, WindowChromeHitRole.MaximizeButton);
+            _ = NativeMethods.UpdateWindow(window.Handle);
+            if (expected == 9)
+            {
+                SendMessageW(window.Handle, 0x00A1, 9, point);
+                SendMessageW(window.Handle, 0x00A2, 9, point);
+                Assert.AreEqual(WindowState.Maximized, window.State);
+                _ = NativeMethods.UpdateWindow(window.Handle);
+                point = Screen(60, 42);
+                SendMessageW(window.Handle, 0x00A1, 9, point);
+                SendMessageW(window.Handle, 0x00A2, 9, point);
+                Assert.AreEqual(WindowState.Normal, window.State);
+            }
+            Assert.AreEqual(0, retained);
+
+            nint Screen(int x, int y)
+            {
+                var origin = new NativeTypes.Point { X = (int)(x * window.ScaleFactor), Y = (int)(y * window.ScaleFactor) };
+                Assert.AreNotEqual(0, NativeMethods.ClientToScreen(window.Handle, ref origin));
+                return WindowsInputTranslationTests.Pack(origin.X, origin.Y);
+            }
+        });
+    }
+
+    [TestMethod]
+    public void AccessibilitySnapshotMapsClippedBoundsAndValidatedActions()
+    {
+        OnUiThread(() =>
+        {
+            using var backend = CreateBackend();
+            using var window = (Win32PlatformWindow)backend.CreateWindow(new() { InitialClientSize = new(280, 180) });
+            var canvas = new Canvas { Width = 100, Height = 80, ClipToBounds = true,
+                HorizontalAlignment = LayoutAlignment.Start, VerticalAlignment = LayoutAlignment.Start };
+            var button = new ToggleButton { Width = 80, Height = 30, AccessibleName = "Review filter",
+                LocalTransform = Affine2D.CreateTranslation(25, 0) };
+            Canvas.SetLeft(button, 50);
+            canvas.AddChild(button);
+            using var tree = new VisualTree(backend.Dispatcher) { Root = new ControlRoot { Content = canvas } };
+            using var input = new InputManager(tree);
+            using var attachment = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(),
+                new(250, 250, 250), input, enableAccessibility: true);
+            window.IsVisible = true;
+            _ = NativeMethods.UpdateWindow(window.Handle);
+            using var provider = new Win32Accessibility(window.Handle, input);
+            provider.Activate();
+            provider.Present(input.PresentedSnapshot, window.ScaleFactor);
+            var row = provider.Read.Nodes.Single(entry => entry.Value.Data.Name == "Review filter");
+            Assert.AreEqual(25 * window.ScaleFactor, row.Value.Bounds.Width, .01);
+            var accessible = provider.Provider(row.Key);
+            Assert.AreEqual(0, accessible.Pattern(10015, out nint toggle));
+            Assert.AreNotEqual(0, toggle);
+            UiaProvider.Release(toggle);
+            Assert.AreEqual(0, accessible.Toggle());
+            Assert.IsTrue(button.IsChecked);
+            using var modal = (Win32PlatformWindow)backend.CreateWindow(new() { Owner = window });
+            _ = modal.ShowDialogAsync();
+            Assert.AreEqual(Win32Accessibility.Disabled, accessible.Toggle());
+            Assert.IsTrue(button.IsChecked);
+            modal.Close();
+            canvas.RemoveChild(button);
+            Assert.AreEqual(Win32Accessibility.Unavailable, accessible.Toggle());
+            provider.Dispose();
+            Assert.AreEqual(Win32Accessibility.Unavailable, accessible.Bounds(out _));
         });
     }
 }

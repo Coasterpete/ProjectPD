@@ -1,0 +1,104 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using PD.Controls;
+using PD.Geometry;
+using PD.Layout;
+using PD.Rendering;
+
+namespace PD.Designer.App;
+
+internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreferences.Pane? Layout = null,
+    string[]? Hidden = null, string[]? Toolbar = null, bool Dark = false, bool Rulers = false,
+    bool Grid = true, bool Snap = true, bool Guides = true, double GridSpacing = 8,
+    int MajorGridInterval = 5, bool MinorGrid = true, string? NumberFormat = null, uint[]? RecentColors = null,
+    string? NumberCulture = null)
+{
+    private const int MaximumBytes = 64 * 1024;
+    private static readonly JsonSerializerOptions Json = new() { MaxDepth = 24, WriteIndented = true };
+
+    internal static string UserPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "ProjectPD", "Designer", "workspace.json");
+
+    internal static WorkspacePreferences Read(string? path, out string? error)
+    {
+        error = null;
+        if (path is null) { return new(); }
+        try
+        {
+            using var source = File.OpenRead(path);
+            if (source.Length > MaximumBytes) { throw new FormatException("The workspace preference file is too large."); }
+            var result = JsonSerializer.Deserialize<WorkspacePreferences>(source, Json);
+            if (result is null || result.Version != 1 || result.GridSpacing is < 1 or > 256 ||
+                result.MajorGridInterval is < 2 or > 20 || !NumericUpDown.IsDisplayFormat(result.NumberFormat) ||
+                result.RecentColors is { Length: > 12 } || !NumericUpDown.IsCultureName(result.NumberCulture))
+            {
+                throw new FormatException("The workspace preference values are invalid.");
+            }
+            return result;
+        }
+        catch (FileNotFoundException) { return new(); }
+        catch (DirectoryNotFoundException) { return new(); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException or FormatException)
+        {
+            error = "Workspace preferences were reset. " + failure.Message;
+            return new();
+        }
+    }
+
+    internal void Write(string path)
+    {
+        string directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
+        string temp = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            {
+                JsonSerializer.Serialize(stream, this, Json);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    internal WorkspaceLayout RestoreLayout()
+    {
+        if (Layout is null) { throw new FormatException("Workspace layout data is missing."); }
+        string[] hidden = Hidden ?? [];
+        if (hidden.Any(id => id is not ("toolbox" or "hierarchy" or "inspector")))
+        {
+            throw new FormatException("The artboard must remain visible.");
+        }
+        return new(Layout.Restore(0), [.. hidden]);
+    }
+
+    internal sealed record Track(GridUnit Unit, double Value, double Min, double? Max)
+    {
+        internal static Track From(GridTrack track) => new(track.Unit, track.Value, track.Min, track.Max);
+        internal GridTrack Restore() => new(Unit, Value, Min, Max);
+    }
+
+    internal sealed record Pane(string Id, DockRole Role, string[]? Items, string? Selected,
+        Orientation Orientation, Track? FirstTrack, Track? SecondTrack, Pane? First, Pane? Second)
+    {
+        internal static Pane From(DockNode node) => node switch
+        {
+            DockGroup group => new(group.Id, group.Role, group.PaneIds.ToArray(), group.SelectedPaneId, default,
+                null, null, null, null),
+            DockSplit split => new(split.Id, default, null, null, split.Definition.Orientation,
+                Track.From(split.Definition.FirstTrack), Track.From(split.Definition.SecondTrack), From(split.First), From(split.Second)),
+            _ => throw new ArgumentException("Unknown workspace pane.", nameof(node))
+        };
+
+        internal DockNode Restore(int depth)
+        {
+            if (depth > 8) { throw new FormatException("The workspace layout is too deeply nested."); }
+            if (Items is not null && First is null && Second is null) { return new DockGroup(Id, Role, [.. Items], Selected); }
+            if (First is null || Second is null || FirstTrack is null || SecondTrack is null || Items is not null ||
+                !Enum.IsDefined(Orientation)) { throw new FormatException("A workspace splitter is invalid."); }
+            return new DockSplit(Id, new(Orientation, FirstTrack.Restore(), SecondTrack.Restore()),
+                First.Restore(depth + 1), Second.Restore(depth + 1));
+        }
+    }
+}

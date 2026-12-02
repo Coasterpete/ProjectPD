@@ -64,8 +64,33 @@ public abstract class ControlAppearance
     public virtual void DrawForeground(DrawingContext context, Control owner, Rect2D bounds, Rect2D contentBounds) { }
 }
 
-public abstract class Control : LayoutElement
+public abstract partial class Control : LayoutElement, IAccessibleVisual
 {
+    private StyleStates? _previewAppearanceState;
+    private bool _showAppearanceBounds;
+
+    internal void SetAppearancePreview(StyleStates? states, bool showBounds)
+    {
+        if (_previewAppearanceState == states && _showAppearanceBounds == showBounds) { return; }
+        _previewAppearanceState = states;
+        _showAppearanceBounds = showBounds;
+        InvalidateRender();
+    }
+
+    internal int MatchedAppearanceVariant
+    {
+        get
+        {
+            if (_appearance is not DeclarativeAppearance appearance ||
+                appearance.Select(_previewAppearanceState ?? Styling.GetStates(this)) is not { } variant) { return -1; }
+            for (int index = appearance.Definition.Variants.Length - 1; index >= 0; index--)
+            {
+                if (ReferenceEquals(appearance.Definition.Variants[index], variant)) { return index; }
+            }
+            return -1;
+        }
+    }
+
     private const PropertyEffects ChromeLayout = PropertyEffects.Measure | PropertyEffects.Render;
     public static readonly Property<DrawingBrush?> BackgroundProperty = Appearance<Control, DrawingBrush?>(nameof(Background), null);
     public static readonly Property<DrawingBrush?> ForegroundProperty = Appearance<Control, DrawingBrush?>(nameof(Foreground),
@@ -208,16 +233,18 @@ public abstract class Control : LayoutElement
         Rect2D content = GetContentBounds(localBounds);
         if (_appearance is DeclarativeAppearance authored)
         {
-            var variant = authored.Select(Styling.GetStates(this));
+            StyleStates states = _previewAppearanceState ?? Styling.GetStates(this);
+            var variant = authored.Select(states);
             if (variant is null || !authored.Definition.ReplaceDefaultBackground) { DrawChrome(context, localBounds); }
             DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Background, localBounds, content);
             DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Foreground, localBounds, content);
             OnRenderContent(context, content);
-            if (IsFocused)
+            if ((states & StyleStates.Focused) != 0)
             {
                 if (variant is null || !authored.Definition.ReplaceDefaultFocus) { DrawDefaultFocus(context, localBounds); }
                 DeclarativeAppearance.Draw(context, variant, AppearanceSlot.Focus, localBounds, content);
             }
+            if (_showAppearanceBounds) { DrawAppearanceBounds(context, localBounds, content, variant); }
             return;
         }
         if (_appearance is { } appearance) { appearance.DrawBackground(context, this, localBounds, content); }
@@ -225,6 +252,19 @@ public abstract class Control : LayoutElement
         OnRenderContent(context, content);
         if (_appearance is { } foreground) { foreground.DrawForeground(context, this, localBounds, content); }
         else if (IsFocused) { DrawDefaultFocus(context, localBounds); }
+    }
+
+    private static void DrawAppearanceBounds(DrawingContext context, Rect2D interactive, Rect2D content, AppearanceVariant? variant)
+    {
+        context.StrokeRectangle(interactive, new SolidBrush(new(19, 98, 185)), new(1));
+        context.StrokeRectangle(content, new SolidBrush(new(17, 120, 71)), new(1));
+        if (variant is null) { return; }
+        foreach (var layer in variant.Layers)
+        {
+            var (target, viewport) = DeclarativeAppearance.GetPlacement(layer, interactive, content);
+            context.StrokeRectangle(target, new SolidBrush(new(148, 75, 25)), new(1));
+            context.StrokeRectangle(viewport, new SolidBrush(new(118, 50, 150)), new(1));
+        }
     }
 
     private void DrawDefaultFocus(DrawingContext context, Rect2D bounds)

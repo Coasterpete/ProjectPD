@@ -198,7 +198,7 @@ internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend
         GetOpenWindow().AttachRendering(renderer, frame);
 
     internal IDisposable AttachRetained(VisualTree tree, ICpuRenderer renderer, ColorRgba32 clearColor,
-        InputManager? input = null)
+        InputManager? input = null, bool enableAccessibility = false)
     {
         Win32Window window = GetOpenWindow();
         if (!ReferenceEquals(tree.Dispatcher, backend.Dispatcher))
@@ -206,7 +206,7 @@ internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend
             throw new ArgumentException("The window and tree must belong to the same dispatcher.", nameof(tree));
         }
 
-        var source = new RetainedFrameSource(tree, clearColor, input);
+        var source = new RetainedFrameSource(tree, clearColor, input, enableAccessibility);
         source.Attach(window, renderer);
         return source;
     }

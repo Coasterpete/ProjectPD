@@ -55,8 +55,8 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             };
             rows.Add(new(new(property.Id, property.DisplayName, property.Property.ValueType, false, property.Property), inspection));
 
-            if (CanReference(property.Property.ValueType, document.Resources) ||
-                session.Realization.Model.Resources.Values.Values.Any(value => DesignValues.Accepts(property.Property.ValueType, value)))
+            if (CanReference(property.Property.ValueType) ||
+                session.Realization.Model.Resources.HasCompatibleResource(property.Property.ValueType))
             {
                 string? key = authored switch
                 {
@@ -84,14 +84,26 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             error = "The inspector is no longer current.";
             return false;
         }
-        if (GetProperties().FirstOrDefault(row => row.Descriptor.Id == rowId) is not { } row ||
-            !clear && !DesignValues.Accepts(row.Descriptor.ValueType, value))
+        if (GetProperties().FirstOrDefault(row => row.Descriptor.Id == rowId) is not { } row)
         {
             error = "The property or value is unavailable.";
             return false;
         }
+        return TryPrepare(row.Descriptor, value, clear, out var edit, out error) && session.TryApply(edit!, out error);
+    }
 
-        DesignEdit edit;
+    internal bool TryPrepare(PropertyRowDescriptor descriptor, object? value, bool clear,
+        out DesignEdit? edit, out string? error)
+    {
+        edit = null;
+        error = null;
+        if (session.InspectionVersion != version || descriptor.IsReadOnly ||
+            !clear && !DesignValues.Accepts(descriptor.ValueType, value))
+        {
+            error = "The property or value is unavailable.";
+            return false;
+        }
+        string rowId = descriptor.Id;
         if (rowId == Name)
         {
             edit = new DesignEdit.Rename(id, string.IsNullOrWhiteSpace((string?)value) ? null : (string?)value);
@@ -110,28 +122,26 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             DesignValue? authored = null;
             if (value is string key && !string.IsNullOrWhiteSpace(key))
             {
-                var resource = session.Document.ResourceLibrary.Values.FirstOrDefault(entry => entry.Name == key);
-                authored = resource is null ? new DesignResourceReference(key) : new DesignResourceIdReference(resource.Id);
+                authored = session.Realization.Model.Resources.FindResourceId(key) is Guid resource
+                    ? new DesignResourceIdReference(resource) : new DesignResourceReference(key);
             }
             edit = new DesignEdit.SetProperty(id, rowId[Resource.Length..], authored);
         }
         else
         {
-            DesignValue? authored = clear ? null : DesignValues.Box(row.Descriptor.ValueType, value);
+            DesignValue? authored = clear ? null : DesignValues.Box(descriptor.ValueType, value);
             edit = rowId.StartsWith(Slot, StringComparison.Ordinal)
                 ? new DesignEdit.SetSlotProperty(id, rowId[Slot.Length..], authored)
                 : new DesignEdit.SetProperty(id, rowId, authored);
         }
-        return session.TryApply(edit, out error);
+        return true;
     }
 
-    private static bool CanReference(Type type, ImmutableDictionary<string, DesignValue> resources)
+    private static bool CanReference(Type type)
     {
         Type raw = Nullable.GetUnderlyingType(type) ?? type;
         return raw == typeof(RasterImage) || raw == typeof(VectorAsset) || raw == typeof(DrawingBrush) ||
-            raw == typeof(TextFormat) || raw == typeof(ControlTemplate) || raw == typeof(ControlIcon) ||
-            resources.Values.Any(value => value.LiteralType is { } stored &&
-                raw.IsAssignableFrom(Nullable.GetUnderlyingType(stored) ?? stored));
+            raw == typeof(TextFormat) || raw == typeof(ControlTemplate) || raw == typeof(ControlIcon);
     }
 
     private static IEnumerable<PropertyRow> ReadSettings(ImmutableDictionary<string, DesignValue> values,

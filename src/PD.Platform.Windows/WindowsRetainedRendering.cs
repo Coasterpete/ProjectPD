@@ -19,8 +19,15 @@ public static class WindowsRetainedRendering
         return AttachCore(window, tree, renderer, clearColor, input);
     }
 
+    public static IDisposable Attach(IPlatformWindow window, VisualTree tree,
+        CpuRenderer renderer, ColorRgba32 clearColor, InputManager input, bool enableAccessibility)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return AttachCore(window, tree, renderer, clearColor, input, enableAccessibility);
+    }
+
     private static IDisposable AttachCore(IPlatformWindow window, VisualTree tree,
-        CpuRenderer renderer, ColorRgba32 clearColor, InputManager? input)
+        CpuRenderer renderer, ColorRgba32 clearColor, InputManager? input, bool enableAccessibility = false)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(tree);
@@ -39,11 +46,12 @@ public static class WindowsRetainedRendering
             throw new ArgumentException("The input manager must belong to the attached visual tree.", nameof(input));
         }
 
-        return windowsWindow.AttachRetained(tree, renderer.Implementation, clearColor, input);
+        return windowsWindow.AttachRetained(tree, renderer.Implementation, clearColor, input, enableAccessibility);
     }
 }
 
-internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColor, InputManager? input = null) : IDisposable
+internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColor, InputManager? input = null,
+    bool enableAccessibility = false) : IDisposable
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private VisualTree? _tree = tree;
@@ -59,7 +67,7 @@ internal sealed class RetainedFrameSource(VisualTree tree, ColorRgba32 clearColo
         visualTree.Bind(this, Invalidate);
         try
         {
-            if (input is not null) { Input = window.AttachInput(input); }
+            if (input is not null) { Input = window.AttachInput(input, enableAccessibility); }
             _attachment = window.AttachRendering(renderer, new(new DrawingCommandList(), clearColor), retained: this);
         }
         catch (Exception failure)

@@ -131,6 +131,9 @@ public sealed class TabControl : Control
             item.Id == _selected ? StyleStates.Selected : StyleStates.None, true), bounds, null);
     }).ToImmutableArray();
 
+    internal bool FocusHeader(string id) =>
+        _items.FirstOrDefault(item => item.Id == id) is { } tab && _views[tab].Header.TryFocus();
+
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.TabList;
 
     internal void Replace(ImmutableArray<TabItem> items, string? selection, bool preserveSelection,

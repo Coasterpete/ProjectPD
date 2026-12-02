@@ -23,7 +23,7 @@ public readonly record struct TextSelection(int AnchorIndex, TextCaret Caret)
     }
 }
 
-public sealed class TextBox : Control
+public sealed partial class TextBox : Control, ITextCompositionTarget
 {
     private const int TextLimit = 65_536;
     private const int LineLimit = 4_096;
@@ -246,6 +246,10 @@ public sealed class TextBox : Control
     protected override void OnPropertyChanged(PropertyChange change)
     {
         base.OnPropertyChanged(change);
+        if (_composition is { } composition && composition.EditVersion != _editVersion)
+        {
+            Input?.CancelTextComposition(this);
+        }
         if (change.Property == TextProperty)
         {
             ControlEvents.Notify(TextChanged, this, (string)change.OldValue!, (string)change.NewValue!);
@@ -265,17 +269,25 @@ public sealed class TextBox : Control
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
-        TextLayout? layout = LayoutText(Text);
+        var composition = _composition;
+        string display = composition is { Update: { } update }
+            ? string.Concat(Text.AsSpan(0, composition.Replacement.Start), update.Text,
+                Text.AsSpan(composition.Replacement.Start + composition.Replacement.Length))
+            : Text;
+        TextLayout? layout = LayoutText(display);
         TextCaretMap? map = Map(layout);
         Size2D extent = layout is null ? default : new(layout.Measurement.AdvanceWidth + 1, TextSize(layout).Height);
         Vector2D offset = ClampOffset(_requestedOffset, bounds, extent);
-        Rect2D caret = map?.GetCaretBounds(Selection.Caret) ?? default;
+        TextCaret caretPosition = composition?.Update is { } preedit
+            ? new(PreviousBoundary(GetBoundaries(display), composition.Replacement.Start + preedit.Caret)) : Selection.Caret;
+        Rect2D caret = map?.GetCaretBounds(caretPosition) ?? default;
         if (_revealCaret && map is not null)
         {
             offset = ClampOffset(new(Reveal(offset.X, bounds.Width, caret.X, caret.X + 1),
                 Reveal(offset.Y, bounds.Height, caret.Y, caret.Bottom)), bounds, extent);
         }
-        EditorFrame frame = new(_documentVersion, map, bounds, extent, offset);
+        var localCaret = new Rect2D(bounds.X - offset.X + caret.X, bounds.Y - offset.Y + caret.Y, 1, caret.Height);
+        EditorFrame frame = new(_documentVersion, map, bounds, extent, offset, localCaret);
         _recordedFrame = frame;
         if (Tree is { } tree)
         {
@@ -290,7 +302,11 @@ public sealed class TextBox : Control
         if (layout is null || map is null || bounds.Width <= 0 || bounds.Height <= 0) { return; }
         Point2D origin = new(bounds.X - offset.X, bounds.Y - offset.Y);
         context.PushClip(bounds);
-        if (SelectionBrush is { } selectionBrush)
+        if (composition?.Update is { } active)
+        {
+            DrawCompositionClauses(context, map, origin, composition.Replacement.Start, active);
+        }
+        else if (SelectionBrush is { } selectionBrush)
         {
             foreach (Rect2D rect in map.GetSelectionBounds(Selection.Range))
             {
@@ -300,7 +316,7 @@ public sealed class TextBox : Control
         if (Foreground is { } foreground) { context.DrawText(layout, origin, foreground); }
         if (IsFocused && CaretBrush is { } caretBrush)
         {
-            context.FillRectangle(new(origin.X + caret.X, origin.Y + caret.Y, 1, caret.Height), caretBrush);
+            context.FillRectangle(localCaret, caretBrush);
         }
         context.Pop();
     }
@@ -309,6 +325,7 @@ public sealed class TextBox : Control
 
     protected override void OnDetachedFromTree(VisualTree tree)
     {
+        _composition = null;
         _selectionPointer = null;
         _preparedFrame = null;
         base.OnDetachedFromTree(tree);
@@ -327,6 +344,9 @@ public sealed class TextBox : Control
         TextRange range = Selection.Range;
         return Replace(range.Start, range.Length, replacement);
     }
+
+    internal bool ReplaceFromAccessibility(string value) =>
+        CanEdit && IsValid(value, IsMultiline, MaxLength) && (value == Text || Replace(0, Text.Length, value));
 
     private bool Replace(int start, int length, string replacement)
     {
@@ -386,6 +406,7 @@ public sealed class TextBox : Control
     {
         if (!ReferenceEquals(e.OriginalSource, this) || IsReadOnly) { return; }
         e.Handled = true;
+        if (_composition is not null) { return; }
         string text = NormalizeInput(e.Text);
         if (text.Length == 0 || e.RepeatCount > MaxLength / text.Length) { return; }
         _ = ReplaceSelection(e.RepeatCount == 1 ? text : string.Concat(Enumerable.Repeat(text, e.RepeatCount)));
@@ -393,6 +414,7 @@ public sealed class TextBox : Control
 
     private void EditKey(object? sender, KeyEventArgs e)
     {
+        if (_composition is not null) { e.Handled = true; return; }
         if (!ReferenceEquals(e.OriginalSource, this) ||
             (e.Input.Modifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0) { return; }
         bool control = (e.Input.Modifiers & KeyModifiers.Control) != 0;
@@ -475,6 +497,12 @@ public sealed class TextBox : Control
 
     private void PointerPressed(object? sender, PointerEventArgs e)
     {
+        if (_composition is not null && e.ChangedButton == PointerButton.Primary)
+        {
+            Input?.CancelTextComposition(this);
+            e.Handled = true;
+            return;
+        }
         if (e.ChangedButton != PointerButton.Primary || _selectionPointer is not null ||
             !TryPointer(e, out EditorFrame? frame, out Point2D point)) { return; }
         _ = TryFocus();
@@ -606,5 +634,6 @@ public sealed class TextBox : Control
         internal int Units => Before.Length + After.Length;
     }
 
-    private sealed record EditorFrame(ulong Version, TextCaretMap? Map, Rect2D Viewport, Size2D Extent, Vector2D Offset);
+    private sealed record EditorFrame(ulong Version, TextCaretMap? Map, Rect2D Viewport, Size2D Extent,
+        Vector2D Offset, Rect2D Caret);
 }

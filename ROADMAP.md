@@ -134,13 +134,29 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Use version 2 for advanced resources and keep canonical version 1 output for compatible designs. Prepare supported localized designer edits incrementally.
 - Defer robust path Booleans, exact spline refinement beyond interval splitting, bitmap tracing, cross-channel shared partitions, independent region functions, and general visual-tree templates. [Phase C architecture](docs/M5DesignerArchitecture.md#m5-phase-c-advanced-authoring)
 
-## M6 additional platform integration
+## M6 Phase A Windows framework refinement and designer usability
 
-- Implement and qualify additional native backends after owner review, including portable windowing, input, clipboard, display, DPI, cursor, and system integration.
+- Improve practical Windows authoring across the designer workspace, property editors, artboard, and vector, appearance, graph, and timeline tools. Refine control behavior, diagnostics, and responsiveness using the existing ProjectPD architecture.
+- Qualify native Windows behavior and exercise the opt-in Snap Layout, UI Automation, and IMM32 pilots under the available desktop conditions. Exercise the neutral Curve Review form through independent generation, compilation, and execution. [Approved proposal](docs/M6PhaseAProposal.md) · [Architecture and verification](docs/M6PhaseA.md)
 
-## M7 application integration and refinement
+## M6 Phase B data binding, animation, multi-window projects, and application development infrastructure
 
-- Validate ProjectPD in applications such as QUANTUM DYNAMIX and SOUNDWAVE# after approval.
-- Qualify native accessibility, international input and IME, and additional pointer devices. Continue measured performance work.
+- Establish the application development contracts and authoring needed for binding, animation, and projects with multiple windows.
+
+## M6 Phase C advanced mathematical and vector authoring
+
+- Extend mathematical and vector authoring, including exact spline refinement and the advanced shared-region graph and timeline model.
+
+## M7 SDK distribution, application integration, and qualification
+
+- Qualify SDK packaging and integration in independent applications after owner review.
+
+## M8 Linux platform integration
+
+- Implement and qualify a Linux backend when a suitable development and verification environment is available.
+
+## M9 macOS platform integration
+
+- Implement and qualify a macOS backend when a suitable development and verification environment is available.
 
 Each future phase or milestone begins after owner approval.

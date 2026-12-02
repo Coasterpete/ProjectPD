@@ -91,6 +91,10 @@ Save a versioned `.pdform` design, reopen it, and inspect generated C#. Export t
 
 Phase C adds mathematical artwork editing, named resources, appearance and theme authoring, and declarative graph and timeline definitions. The designer uses incremental realization for supported local edits and retains the complete realization as a correctness reference. [Phase C architecture](docs/M5DesignerArchitecture.md#m5-phase-c-advanced-authoring) · [Version 2 format](docs/PdformV2.md) · [Authoring tutorial](docs/M5DesignerTutorial.md#author-resources-and-apply-them)
 
+### M6 Phase A Windows authoring
+
+The Designer saves workspace layout, toolbar groups, grid settings, numeric formatting, and a replaceable light or dark shell appearance as per-user preferences. The inspector supports categorized and alphabetical views, common-property edits across a selection, and component editors. The existing authoring workspaces add graphical color and gradient handles, appearance-state previews, vector layer controls, and adaptive plot axes. The neutral Curve Review sample combines a Designer-authored form with a handwritten runtime shell. [Phase A architecture and API](docs/M6PhaseA.md) · [Designer workflow](docs/M5DesignerTutorial.md#customize-the-designer-and-edit-properties) · [Curve Review sample](samples/PD.Samples.CurveReview/README.md)
+
 ## Build and test
 
 Install the .NET 10 SDK and make the owner-built

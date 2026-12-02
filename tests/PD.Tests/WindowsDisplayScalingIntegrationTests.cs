@@ -141,6 +141,29 @@ public sealed class WindowsDisplayScalingIntegrationTests
     }
 
     [TestMethod]
+    public void SyntheticDpiSequencePublishesAtAllFourRequestedScales()
+    {
+        OnDesktop(() =>
+        {
+            using var backend = CreateBackend();
+            var logical = new WindowSize(384, 288);
+            using var window = (Win32PlatformWindow)backend.CreateWindow(new WindowOptions { InitialClientSize = logical });
+            nint handle = window.Handle;
+            uint monitorDpi = NativeMethods.GetDpiForWindow(handle);
+            using var errors = new Win32CallbackErrors.Scope();
+            foreach (uint dpi in new uint[] { 120, 144, 192, 96 })
+            {
+                var pixels = new PixelSize(4 * (int)dpi, 3 * (int)dpi);
+                SendSyntheticDpiChange(handle, dpi, BoundsForClientPixels(handle, pixels));
+                Win32Window.ThrowPendingCallbackFailure();
+                AssertPublishedGeometry(window, dpi, pixels);
+                Assert.AreEqual(logical, window.ClientSize);
+                Assert.AreEqual(monitorDpi, NativeMethods.GetDpiForWindow(handle));
+            }
+        });
+    }
+
+    [TestMethod]
     public void SyntheticDpiNotificationsStayCoherentAcrossReentrantGeometryChanges()
     {
         OnDesktop(() =>

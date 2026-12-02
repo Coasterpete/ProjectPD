@@ -12,9 +12,13 @@ internal sealed partial class Win32Window
     private const uint NcRightButtonUp = 0x00A5, SystemCharacter = 0x0106, SystemCommand = 0x0112;
     private const int Client = 1, Caption = 2, LeftEdge = 10, RightEdge = 11, TopEdge = 12, TopLeft = 13,
         TopRight = 14, BottomEdge = 15, BottomLeft = 16, BottomRight = 17;
+    private const int MaximizeButton = 9;
+    private const uint NcMouseMove = 0x00A0, NcLeftButtonDown = 0x00A1, NcLeftButtonUp = 0x00A2, NcMouseLeave = 0x02A2;
     private const uint NearestMonitor = 2;
     private WindowOptions? _chromeOptions;
     private uint _chromeStyle;
+    private bool _snapHover;
+    private bool _snapPressed;
 
     private static WindowSize ConstrainInitialSize(WindowOptions options) => new(
         Math.Clamp(options.InitialClientSize.Width, options.MinimumClientSize?.Width ?? 0,
@@ -47,6 +51,27 @@ internal sealed partial class Win32Window
             case NcHitTest when custom:
                 result = HitChrome(hwnd, lParam, options.IsResizable);
                 return true;
+            case NcMouseMove when custom && wParam == MaximizeButton:
+                _snapHover = true;
+                return NativeMethods.DwmDefWindowProc(hwnd, message, wParam, lParam, out result) != 0;
+            case NcMouseLeave when custom && _snapHover:
+                _snapHover = _snapPressed = false;
+                return NativeMethods.DwmDefWindowProc(hwnd, message, wParam, lParam, out result) != 0;
+            case NcLeftButtonDown when custom && wParam == MaximizeButton:
+                _snapPressed = HitChrome(hwnd, lParam, options.IsResizable) == MaximizeButton;
+                return true;
+            case NcLeftButtonUp when custom && wParam == MaximizeButton:
+                bool activate = _snapPressed && HitChrome(hwnd, lParam, options.IsResizable) == MaximizeButton;
+                _snapPressed = false;
+                if (activate)
+                {
+                    uint command = NativeMethods.IsZoomed(hwnd) != 0 ? 0xF120u : 0xF030u;
+                    NativeMethods.DefWindowProcW(hwnd, SystemCommand, command, 0);
+                }
+                return true;
+            case 0x0006 or 0x001F or 0x0202 or 0x0215 or NcLeftButtonUp when custom:
+                _snapPressed = false;
+                return false;
             case SystemCharacter when custom && wParam == 0x20:
                 if (NativeMethods.GetWindowRect(hwnd, out var windowBounds) != 0)
                 {
@@ -107,10 +132,12 @@ internal sealed partial class Win32Window
         }
 
         VisualSnapshot? snapshot = _input?.PresentedSnapshot ?? _rendering?.PresentedChromeSnapshot;
-        if (_dpi != 0 && snapshot?.ChromeHitRole(new Point2D(point.X / ScaleFactor, point.Y / ScaleFactor)) ==
-            WindowChromeHitRole.Drag)
+        var role = _dpi == 0 ? null : snapshot?.ChromeHitRole(new Point2D(point.X / ScaleFactor, point.Y / ScaleFactor));
+        if (role == WindowChromeHitRole.Drag) { return Caption; }
+        if (role == WindowChromeHitRole.MaximizeButton && resizable && NativeMethods.IsWindowEnabled(hwnd) != 0 &&
+            NativeMethods.GetCapture() == 0 && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
-            return Caption;
+            return MaximizeButton;
         }
         return Client;
     }
@@ -155,6 +182,8 @@ internal sealed partial class Win32Window
 
 internal static partial class NativeMethods
 {
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmDefWindowProc(nint hwnd, uint message, nuint wParam, nint lParam, out nint result);
     [LibraryImport("user32.dll")]
     internal static partial int GetWindowRect(nint hwnd, out Rect rect);
 

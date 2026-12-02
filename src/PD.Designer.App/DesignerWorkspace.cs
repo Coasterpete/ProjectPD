@@ -15,6 +15,12 @@ internal sealed partial class DesignerWorkspace : IDisposable
 {
     private readonly IPlatformDispatcher _dispatcher;
     private readonly DesignerAppearance _appearance;
+    private readonly string? _preferencesPath;
+    private WorkspacePreferences _preferences;
+    private readonly WorkspaceHost _workspace = new();
+    private readonly ToolBar _toolbar = new() { Height = 38 };
+    private readonly Dictionary<string, LayoutElement> _toolbarGroups = new(StringComparer.Ordinal);
+    private readonly Queue<string> _output = new();
     private readonly DesignControlRegistry _registry = DesignControlRegistry.CreateBuiltIn();
     private readonly StackPanel _toolbox = new() { Spacing = 2, Padding = new(5, 0, 5, 5) };
     private readonly ScrollViewer _toolScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -42,30 +48,45 @@ internal sealed partial class DesignerWorkspace : IDisposable
     private DesignControlDescriptor? _tool;
     private double _scale = 1;
 
-    internal DesignerWorkspace(IPlatformDispatcher dispatcher, DesignerAppearance appearance)
+    internal DesignerWorkspace(IPlatformDispatcher dispatcher, DesignerAppearance appearance, string? preferencesPath = null)
     {
         _dispatcher = dispatcher;
         _appearance = appearance;
+        _preferencesPath = preferencesPath;
+        _preferences = WorkspacePreferences.Read(preferencesPath, out var preferenceError);
         _files = new(new(_registry, appearance.Assets));
         _exporter = new(_registry, _files);
         Root = new() { TextServices = appearance.Text, AccessibleName = "ProjectPD visual designer" };
-        Styling.SetTheme(Root, appearance.Theme);
+        ApplyShellTheme(Root);
         var enumTypes = _registry.Search().SelectMany(item => item.Properties)
             .Select(item => item.Property.ValueType).Where(type => type.IsEnum)
             .Append(typeof(WindowChromeMode)).Append(typeof(DockSide)).Distinct();
-        _inspector.Editors = InspectorEditors.Create(appearance.Text.DefaultFormat, Report, dispatcher, enumTypes);
+        _inspector.Editors = InspectorEditors.Create(appearance.Text.DefaultFormat, Report, dispatcher, enumTypes,
+            () => (_preferences.NumberFormat, _preferences.NumberCulture));
+        _inspector.SpecializedEditor = ResourcePropertyEditor;
         _inspector.Editors.Register(typeof(DrawingBrush), context => ActionButton("Edit brush", new(() =>
         {
-            var editor = new BrushEditor { Brush = context.Row.Value.EffectiveValue as DrawingBrush };
-            ShowPanel(context.Row.Descriptor.Name, new(495, 480), new ScrollViewer { Content = editor },
+            var editor = new BrushEditor { Brush = context.Row.Value.EffectiveValue as DrawingBrush, ShowPickers = true };
+            var panel = new StackPanel();
+            panel.AddChild(ColorChoices(editor.ChooseColor));
+            panel.AddChild(editor);
+            ShowPanel(context.Row.Descriptor.Name, new(540, 650), new ScrollViewer
+                { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
                 ("Apply", () => { _ = context.TryCommit(editor.Brush, out var error); if (error is not null) { Report(error); } }),
                 ("Cancel", null));
         })));
         _inspector.Editors.Register(typeof(ColorRgba32), context => ActionButton("Edit color", new(() =>
         {
-            var editor = new ColorEditor { Color = (ColorRgba32)context.Row.Value.EffectiveValue! };
-            ShowPanel(context.Row.Descriptor.Name, new(410, 292), editor,
-                ("Apply", () => { _ = context.TryCommit(editor.Color, out var error); if (error is not null) { Report(error); } }),
+            var editor = new ColorEditor { Color = (ColorRgba32)context.Row.Value.EffectiveValue!, ShowPicker = true };
+            var panel = new StackPanel();
+            panel.AddChild(ColorChoices(editor.ChooseColor));
+            panel.AddChild(editor);
+            ShowPanel(context.Row.Descriptor.Name, new(440, 456), panel,
+                ("Apply", () =>
+                {
+                    if (context.TryCommit(editor.Color, out var error)) { RememberColor(editor.Color); }
+                    else if (error is not null) { Report(error); }
+                }),
                 ("Cancel", null));
         })));
         _inspector.PropertyEdited += (_, args) => Report("Updated " + args.NewValue.Descriptor.Name);
@@ -91,7 +112,13 @@ internal sealed partial class DesignerWorkspace : IDisposable
                     [Menu("Zoom in", () => Zoom(1.25)), Menu("Zoom out", () => Zoom(0.8)),
                      Menu("Fit to view", Fit), Menu("Grid options", GridOptions),
                      Menu("Toggle rulers", () => _surface.ShowRulers = !_surface.ShowRulers),
-                     Menu("Artboard background…", ChooseArtboardBackground)] },
+                     Menu("Toggle layout overlays", () => _surface.ShowLayoutGuides = !_surface.ShowLayoutGuides),
+                     Menu("Numeric display…", NumericDisplay),
+                     Menu("Artboard background…", ChooseArtboardBackground),
+                     Menu("Toolbox", () => TogglePane("toolbox")), Menu("Hierarchy", () => TogglePane("hierarchy")),
+                     Menu("Inspector", () => TogglePane("inspector")), Menu("Customize toolbar…", CustomizeToolbar),
+                     Menu("Switch light or dark appearance", ToggleShellTheme), Menu("Reset workspace", ResetWorkspace),
+                     Menu("Designer output…", ShowDesignerOutput)] },
                 new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] },
                 new() { Header = "Resources", Items =
                     [Menu("Resource manager…", ShowResourceLibrary), Menu("Import editable SVG…", () => FileCommand(ImportSvg)),
@@ -102,27 +129,18 @@ internal sealed partial class DesignerWorkspace : IDisposable
         });
 
         _modeButton = ActionButton("Preview", new(SwitchMode));
-        _grid = Toggle("Grid", true, state => _surface.Options = _surface.Options with { ShowGrid = state });
-        _snap = Toggle("Snap", true, state => _surface.Options = _surface.Options with { SnapToGrid = state });
-        _guides = Toggle("Align", true, state => _surface.Options = _surface.Options with { SnapToAlignment = state });
-        var toolbar = new ToolBar
-        {
-            Height = 38,
-            Items =
-            [
-                AddCommand("new", ActionButton("New", new(NewDesign))),
-                AddCommand("undo", ActionButton("Undo", _undo)), AddCommand("redo", ActionButton("Redo", _redo)),
-                AddCommand("delete", ActionButton("Delete", _delete)), AddCommand("duplicate", ActionButton("Duplicate", _duplicate)),
-                new Separator { Orientation = Orientation.Vertical, Width = 8 },
-                AddCommand("zoom-out", ActionButton("-", new(() => Zoom(0.8)), 32)),
-                AddCommand("zoom-in", ActionButton("+", new(() => Zoom(1.25)), 32)),
-                AddCommand("fit", ActionButton("Fit", new(Fit))),
-                AddCommand("grid", _grid), AddCommand("snap", _snap), AddCommand("align", _guides),
-                new Separator { Orientation = Orientation.Vertical, Width = 8 },
-                AddCommand("mode", _modeButton)
-            ]
-        };
-        Dock(layout, DockSide.Top, toolbar);
+        _grid = Toggle("Grid", _preferences.Grid, state => _surface.Options = _surface.Options with { ShowGrid = state });
+        _snap = Toggle("Snap", _preferences.Snap, state => _surface.Options = _surface.Options with { SnapToGrid = state });
+        _guides = Toggle("Align", _preferences.Guides, state => _surface.Options = _surface.Options with { SnapToAlignment = state });
+        AddToolbarGroup("Edit", AddCommand("new", ActionButton("New", new(NewDesign))),
+            AddCommand("undo", ActionButton("Undo", _undo)), AddCommand("redo", ActionButton("Redo", _redo)),
+            AddCommand("delete", ActionButton("Delete", _delete)), AddCommand("duplicate", ActionButton("Duplicate", _duplicate)));
+        AddToolbarGroup("Zoom", AddCommand("zoom-out", ActionButton("-", new(() => Zoom(0.8)), 32)),
+            AddCommand("zoom-in", ActionButton("+", new(() => Zoom(1.25)), 32)), AddCommand("fit", ActionButton("Fit", new(Fit))));
+        AddToolbarGroup("Guides", AddCommand("grid", _grid), AddCommand("snap", _snap), AddCommand("align", _guides));
+        AddToolbarGroup("Preview", AddCommand("mode", _modeButton));
+        InstallToolbar(_preferences.Toolbar);
+        Dock(layout, DockSide.Top, _toolbar);
         Dock(layout, DockSide.Bottom, new StatusBar { Height = 27, Items = [_status] });
 
         var palette = new DockPanel();
@@ -166,16 +184,19 @@ internal sealed partial class DesignerWorkspace : IDisposable
             }
         }, RoutingPhase.Tunnel);
 
-        var workspace = new WorkspaceHost();
-        workspace.SetWorkspace(
+        _workspace.SetWorkspace(
             [Pane("toolbox", "Toolbox", palette), Pane("hierarchy", "Hierarchy", documentTree),
              Pane("inspector", "Inspector", CreateInspector()), Pane("design", "Artboard", _surfaceHost, DockRole.Document)],
-            new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 154), Star(1, 600)),
-                new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
-                    Group("tools", "toolbox"), Group("objects", "hierarchy")),
-                new DockSplit("right", Split(Orientation.Horizontal, Star(1, 230), Fixed(330, 250)),
-                    Group("document", "design", DockRole.Document), Group("properties", "inspector"))), []));
-        layout.AddChild(workspace);
+            DefaultWorkspace());
+        if (_preferences.Layout is not null)
+        {
+            try { _workspace.SetWorkspace(_workspace.Panes, _preferences.RestoreLayout()); }
+            catch (Exception error) when (error is FormatException or ArgumentException)
+            {
+                preferenceError = "Workspace arrangement was reset. " + error.Message;
+            }
+        }
+        layout.AddChild(_workspace);
 
         Root.CommandBindings =
         [
@@ -189,6 +210,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         ];
         BuildToolbox();
         InstallNewDesign(open: true);
+        if (preferenceError is not null) { Report(preferenceError); }
     }
 
     internal ControlRoot Root { get; }
@@ -224,8 +246,12 @@ internal sealed partial class DesignerWorkspace : IDisposable
         var surface = new DesignerSurface(candidate) { DisplayScale = _scale };
         surface.Options = surface.Options with
         {
-            ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked
+            ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked,
+            GridSpacing = _surface?.Options.GridSpacing ?? _preferences.GridSpacing
         };
+        surface.ShowRulers = _surface?.ShowRulers ?? _preferences.Rulers;
+        surface.ShowLayoutGuides = _surface?.ShowLayoutGuides ?? true;
+        surface.ConfigureGrid(_preferences.MinorGrid, _preferences.MajorGridInterval);
         var previous = _session;
         if (_surface is not null)
         {
@@ -543,23 +569,35 @@ internal sealed partial class DesignerWorkspace : IDisposable
 
     private void ChooseArtboardBackground()
     {
-        var editor = new ColorEditor { Color = _surface.Options.Background };
-        ShowPanel("Artboard background", new(400, 280), editor,
-            ("Apply", () => _surface.Options = _surface.Options with { Background = editor.Color }), ("Cancel", null));
+        var editor = new ColorEditor { Color = _surface.Options.Background, ShowPicker = true };
+        var panel = new StackPanel();
+        panel.AddChild(ColorChoices(editor.ChooseColor));
+        panel.AddChild(editor);
+        ShowPanel("Artboard background", new(420, 446), panel,
+            ("Apply", () => { _surface.Options = _surface.Options with { Background = editor.Color }; RememberColor(editor.Color); }),
+            ("Cancel", null));
     }
 
     private void GridOptions()
     {
-        var menu = new ContextMenu();
-        menu.Items = [Menu("Use 4 logical units", () => SetSpacing(4)), Menu("Use 8 logical units", () => SetSpacing(8)),
-            Menu("Use 16 logical units", () => SetSpacing(16)), Menu("Use 32 logical units", () => SetSpacing(32))];
-        menu.TryOpen(_grid);
-    }
-
-    private void SetSpacing(double size)
-    {
-        _surface.Options = _surface.Options with { GridSpacing = size };
-        Report(FormattableString.Invariant($"Grid spacing {size} logical units"));
+        var fields = new StackPanel { Spacing = 5 };
+        var spacing = Editor("Grid spacing in logical units", Number(_surface.Options.GridSpacing), fields);
+        var interval = Editor("Minor divisions per major line", _preferences.MajorGridInterval.ToString(CultureInfo.InvariantCulture), fields);
+        var minor = Toggle("Show minor lines", _preferences.MinorGrid, _ => { });
+        fields.AddChild(minor);
+        ShowPanel("Grid options", new(420, 215), fields, ("Apply", () => RunAuthoring(() =>
+        {
+            double distance = ReadNumber(spacing.Text);
+            int every = int.Parse(interval.Text, CultureInfo.InvariantCulture);
+            if (distance is < 1 or > 256 || every is < 2 or > 20)
+            {
+                throw new FormatException("Use grid spacing from 1 to 256 and 2 to 20 divisions per major line.");
+            }
+            _surface.Options = _surface.Options with { GridSpacing = distance };
+            _surface.ConfigureGrid(minor.IsChecked, every);
+            _preferences = _preferences with { MinorGrid = minor.IsChecked, MajorGridInterval = every };
+            Report(FormattableString.Invariant($"Grid spacing {distance} logical units"));
+        })), ("Cancel", null));
     }
 
     private void SwitchMode()
@@ -601,7 +639,12 @@ internal sealed partial class DesignerWorkspace : IDisposable
         if (_surface.FitToView()) { Report(FormattableString.Invariant($"Fit to view · {_surface.View.Zoom:P0}")); }
     }
 
-    private void Report(string text) => _status.Text = text;
+    private void Report(string text)
+    {
+        _status.Text = text;
+        if (_output.Count == 120) { _output.Dequeue(); }
+        _output.Enqueue(text.Length <= 4096 ? text : text[..4096]);
+    }
 
     internal void EnableDesktopProbe()
     {
@@ -741,6 +784,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
     public void Dispose()
     {
         if (_disposed) { return; }
+        SavePreferences();
         _surface.TrySetMode(DesignerMode.Design, out _);
         _disposed = true;
         _buildCancellation?.Cancel();

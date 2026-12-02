@@ -161,6 +161,21 @@ public sealed class TimelineEditor : Control
             InvalidateRender();
         }
     }
+    internal void SetPlotPresentation(PlotPresentation presentation)
+    {
+        _surface.Presentation = presentation;
+        InvalidateRender();
+    }
+
+    internal void ZoomPlot(double factor) { _surface.Cancel(); _surface.ZoomBy(factor); }
+    internal bool ReadPlotPoint(Point2D local, out Point2D point)
+    {
+        point = default;
+        if (!_surface.TryGetPresented(out var frame) || !frame.Contains(local)) { return false; }
+        point = frame.ToGraph(local);
+        return true;
+    }
+
     public double? SnapInterval
     {
         get { VerifyAccess(); return _snapInterval; }
@@ -209,6 +224,11 @@ public sealed class TimelineEditor : Control
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
         _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
+        if (!frame.TryTransform(out var transform))
+        {
+            if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
+            return;
+        }
         context.PushClip(frame.Bounds);
         foreach (var channel in _channels)
         {
@@ -220,6 +240,7 @@ public sealed class TimelineEditor : Control
                 double x = frame.ToLocal(new(l, _view.Vertical.Minimum)).X;
                 double right = frame.ToLocal(new(r, _view.Vertical.Minimum)).X;
                 DrawingBrush brush = IndicatorBrush ?? channel.Appearance.Brush;
+                _surface.LabelIn(context, region.Name, new(x + 4, frame.Bounds.Y + 4, Math.Max(0, right - x - 8), 16), brush);
                 if (_selection is { } selected && selected.ItemId == region.Id && selected.ChannelId == channel.Id &&
                     selected.Kind != TimelineSelectionKind.Keyframe)
                 {
@@ -232,7 +253,7 @@ public sealed class TimelineEditor : Control
                 }
             }
         }
-        context.PushTransform(frame.Transform);
+        context.PushTransform(transform);
         foreach (var channel in _channels) { frame.DrawScalar(context, Function(channel), channel.Appearance); }
         context.Pop();
 

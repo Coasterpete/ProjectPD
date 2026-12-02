@@ -71,20 +71,25 @@ internal sealed class DeclarativeAppearance(ControlAppearanceDefinition definiti
         foreach (var layer in variant.Layers)
         {
             if (layer.Slot != slot) { continue; }
-            Rect2D target = layer.Target == AppearanceTarget.ControlBounds ? bounds : content;
+            var (target, destination) = GetPlacement(layer, bounds, content);
             if (target.Width == 0 || target.Height == 0) { continue; }
-            Rect2D viewport = layer.Artwork.Viewport;
-            double scale = layer.Scale == AppearanceScale.Proportional
-                ? Math.Min(target.Width / viewport.Width, target.Height / viewport.Height) : 1;
-            double width = layer.Scale == AppearanceScale.Stretch ? target.Width : viewport.Width * scale;
-            double height = layer.Scale == AppearanceScale.Stretch ? target.Height : viewport.Height * scale;
-            var destination = new Rect2D(
-                target.X + Anchor(target.Width - width, layer.HorizontalAnchor),
-                target.Y + Anchor(target.Height - height, layer.VerticalAnchor), width, height);
             if (layer.ClipToTarget) { context.PushClip(target); }
             context.DrawVectorAsset(layer.Artwork, destination, VectorFit.Stretch);
             if (layer.ClipToTarget) { context.Pop(); }
         }
+    }
+
+    internal static (Rect2D Target, Rect2D Destination) GetPlacement(AppearanceLayer layer, Rect2D bounds, Rect2D content)
+    {
+        Rect2D target = layer.Target == AppearanceTarget.ControlBounds ? bounds : content;
+        if (target.Width == 0 || target.Height == 0) { return (target, target); }
+        Rect2D viewport = layer.Artwork.Viewport;
+        double scale = layer.Scale == AppearanceScale.Proportional
+            ? Math.Min(target.Width / viewport.Width, target.Height / viewport.Height) : 1;
+        double width = layer.Scale == AppearanceScale.Stretch ? target.Width : viewport.Width * scale;
+        double height = layer.Scale == AppearanceScale.Stretch ? target.Height : viewport.Height * scale;
+        return (target, new(target.X + Anchor(target.Width - width, layer.HorizontalAnchor),
+            target.Y + Anchor(target.Height - height, layer.VerticalAnchor), width, height));
     }
 
     private static bool IsAnchor(LayoutAlignment alignment) =>

@@ -75,3 +75,22 @@ Use **Resources → Resource manager** to create artwork, colors, brushes, appea
 - **Plots.** Create a Graph or Timeline resource, then add a series or channel. Drag a graph control point, timeline keyframe, or region boundary. Undo and Redo in the plot workspace. Set domain bounds, grid appearance, and the evaluation marker separately from temporary zoom. Select a compatible GraphEditor or TimelineEditor and connect the resource. Save, close, and reopen the form to check the original definitions.
 
 The designer selects v2 automatically for advanced resources. **File → Readable generated source** shows the optional C# style, and the application export dialog lets you choose it. Both styles use the same authored values and preserve developer-owned files during regeneration. [Version 2 format](PdformV2.md)
+
+## Customize the Designer and edit properties
+
+Use the **View** menu to show or hide the Toolbox, Hierarchy, and Inspector, customize toolbar groups, and change the shell between the reference light and dark appearances. Drag splitter edges to allocate space among panes and drag tabs to reorder or dock them. **Reset workspace** restores the pane and toolbar arrangement. Workspace preferences are stored for the current Windows user outside the form and generated project.
+
+The Inspector can group properties by category or sort them alphabetically. Use **Modified only** to find entries authored locally, including an explicit null or a value equal to a default. Hover over the name or source label to inspect value provenance. **Reset** removes a local assignment. Ctrl-select controls on the artboard to edit shared properties. A mixed selection shows **Mixed** and applies a valid change to the selection in one Undo operation.
+
+Use the component fields for sizes, insets, points, and transforms. They preserve the existing value of untouched components. **View → Numeric display** selects the display precision and input culture. Choose a round-trip format to see all stored digits or use a shorter format for inspection. Display changes neither commit nor round the authored data. The grid track editor lets you choose Auto, Fixed, or Star independently and update, reorder, add, or remove tracks before applying the list.
+
+Use **View → Grid options** to set minor spacing and the number of minor divisions between major lines. Show rulers or layout overlays from the same menu. Select a GridPanel or its content to see track boundaries and spacing in logical units. Dragging to a StackPanel, GridPanel, or DockPanel previews the layout placement before committing it.
+
+## Refine artwork and review plots
+
+- Drag in the graphical color picker to set saturation and value, hue, or alpha. The checkered alpha strip shows transparency. Hexadecimal and byte fields remain available for exact channel entry. In the resource editor, link a brush or selected gradient stop to a named palette entry. Adjust gradient stops on the strip or use the geometry handles to change the linear endpoints or the radial center and radius.
+- In the appearance editor, select the authored variant and layer before replacing it. Choose an explicit state or **Interactive** and change the sample size. **Show bounds** draws the interactive and content bounds, the selected variant's targets, and the fitted artwork viewports. **Save and apply** updates the appearance and attaches it to the selected control in one edit.
+- In the vector workspace, show, hide, or lock a layer while editing. The earlier and later actions change the authored paint order and can be undone. Select one editable point to enter exact coordinates. Control polygons, interpolation points, and evaluation markers retain their separate editing roles.
+- In graph and timeline workspaces, use the legend or list to choose a series or channel. Change the axis titles, numerical tick format, or minor grid under **Apply display options**. These options affect the authoring view. The authored units, plot elements, regions, and underlying values keep their existing persistence behavior.
+
+Open the Curve Review sample for a worked example of managed controls, reusable mathematical artwork, and independent C# export. [Curve Review workflow](../samples/PD.Samples.CurveReview/README.md)

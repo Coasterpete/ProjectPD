@@ -31,11 +31,29 @@ public sealed partial class DesignerSurface : LayoutElement
     private double _displayScale = 1;
     private Size2D _surfaceSize;
     private bool _showRulers;
+    private bool _showLayoutGuides;
+    private bool _minorGrid = true;
+    private int _majorGridInterval = 5;
+
+    internal void ConfigureGrid(bool minor, int majorInterval)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(majorInterval, 2);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(majorInterval, 20);
+        _minorGrid = minor;
+        _majorGridInterval = majorInterval;
+        _layer.InvalidateRender();
+    }
 
     internal bool ShowRulers
     {
         get => _showRulers;
         set { if (_showRulers != value) { _showRulers = value; _layer.InvalidateRender(); } }
+    }
+
+    internal bool ShowLayoutGuides
+    {
+        get => _showLayoutGuides;
+        set { if (_showLayoutGuides != value) { _showLayoutGuides = value; _adornments.InvalidateRender(); } }
     }
 
     public DesignerSurface(DesignerSession session)
@@ -246,7 +264,7 @@ public sealed partial class DesignerSurface : LayoutElement
         _draft = null;
         if (_preview is { } preview)
         {
-            tree.Dispatcher.Post(() =>
+            InteractionDispatch.Current.Enqueue(() =>
             {
                 if (Tree is null && ReferenceEquals(_preview, preview))
                 {
@@ -343,23 +361,24 @@ public sealed partial class DesignerSurface : LayoutElement
             context.FillRectangle(bounds, new SolidBrush(owner.Options.Background));
             if (owner.Options.ShowGrid)
             {
-                double spacing = owner.Options.GridSpacing;
                 double density = Math.Max(4 / owner.View.Zoom, Math.Max(bounds.Width, bounds.Height) / 512);
-                spacing = Math.Max(1, Math.Ceiling(density / spacing)) * spacing;
-                if (double.IsFinite(spacing))
+                var stroke = new StrokeStyle(0.5 / owner.View.Zoom);
+                if (owner._minorGrid) { DrawGrid(owner.Options.GridSpacing, new SolidBrush(new(224, 226, 231))); }
+                DrawGrid(owner.Options.GridSpacing * owner._majorGridInterval, new SolidBrush(new(183, 194, 206)));
+
+                void DrawGrid(double spacing, SolidBrush brush)
                 {
-                    var brush = new SolidBrush(new(224, 226, 231));
-                    var major = new SolidBrush(new(183, 194, 206));
-                    var stroke = new StrokeStyle(0.5 / owner.View.Zoom);
+                    spacing = Math.Max(1, Math.Ceiling(density / spacing)) * spacing;
+                    if (!double.IsFinite(spacing)) { return; }
                     for (int i = 1; i <= 512 && i * spacing < bounds.Width; i++)
                     {
                         double x = i * spacing;
-                        context.DrawLine(new(new(x, 0), new(x, bounds.Height)), i % 5 == 0 ? major : brush, stroke);
+                        context.DrawLine(new(new(x, 0), new(x, bounds.Height)), brush, stroke);
                     }
                     for (int i = 1; i <= 512 && i * spacing < bounds.Height; i++)
                     {
                         double y = i * spacing;
-                        context.DrawLine(new(new(0, y), new(bounds.Width, y)), i % 5 == 0 ? major : brush, stroke);
+                        context.DrawLine(new(new(0, y), new(bounds.Width, y)), brush, stroke);
                     }
                 }
             }
@@ -369,7 +388,8 @@ public sealed partial class DesignerSurface : LayoutElement
                 var ruler = new SolidBrush(new(221, 228, 234));
                 var tick = new SolidBrush(new(57, 74, 91));
                 double thickness = 13 / owner.View.Zoom;
-                double interval = Math.Max(20, 40 / owner.View.Zoom);
+                var tickSpacing = Math.Pow(10, Math.Floor(Math.Log10(48 / owner.View.Zoom)));
+                double interval = tickSpacing * (tickSpacing * owner.View.Zoom < 24 ? 5 : 2);
                 var pen = new StrokeStyle(1 / owner.View.Zoom);
                 context.FillRectangle(new(0, 0, bounds.Width, Math.Min(bounds.Height, thickness)), ruler);
                 context.FillRectangle(new(0, 0, Math.Min(bounds.Width, thickness), bounds.Height), ruler);

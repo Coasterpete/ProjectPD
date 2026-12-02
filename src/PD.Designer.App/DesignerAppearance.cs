@@ -22,11 +22,39 @@ internal sealed class DesignerAppearance
     private readonly FormAppearance _form;
     internal AssetServices Assets { get; } = SkiaAssetServices.Create();
 
-    internal DesignerAppearance() => _form = new(Assets);
+    internal DesignerAppearance()
+    {
+        _form = new(Assets);
+        var ink = new SolidBrush(new(231, 234, 240));
+        var face = new SolidBrush(new(45, 49, 57));
+        var muted = new SolidBrush(new(154, 164, 177));
+        var border = new SolidBrush(new(110, 119, 133));
+        var selected = new SolidBrush(new(56, 82, 116));
+        var accent = new SolidBrush(new(140, 192, 252));
+        DarkTheme = new(_form.Theme.Resources, new StyleSheet([.. _form.Theme.Styles.Styles,
+            Paint<Control>(Set(Control.ForegroundProperty, ink), Set(Control.IndicatorBrushProperty, accent)),
+            Paint<TabControl>(Set(Control.BackgroundProperty, face)),
+            Paint<ButtonBase>(Set(Control.BackgroundProperty, face), Set(Control.BorderBrushProperty, border),
+                Set(Control.FocusBrushProperty, accent)),
+            Paint<TextBox>(Set(Control.BackgroundProperty, face), Set(Control.BorderBrushProperty, border),
+                Set(TextBox.CaretBrushProperty, accent), Set(TextBox.SelectionBrushProperty, selected)),
+            Paint<ComboBox>(Set(Control.BackgroundProperty, face), Set(Control.BorderBrushProperty, border)),
+            Paint<TreeView>(Set(Control.BackgroundProperty, face)),
+            Paint<ScrollBar>(Set(ScrollBar.TrackBrushProperty, face), Set(ScrollBar.ThumbBrushProperty, border)),
+            new Style(new(typeof(ButtonBase), requiredStates: StyleStates.Hovered),
+                Set(Control.BackgroundProperty, selected)),
+            new Style(new(typeof(ButtonBase), requiredStates: StyleStates.Checked),
+                Set(Control.BackgroundProperty, selected)),
+            new Style(new(typeof(Control), requiredStates: StyleStates.Disabled), Set(Control.ForegroundProperty, muted))]));
+    }
 
     internal ControlTextServices Text => _form.Text;
     internal TextFormat Heading => _form.Heading;
     internal ControlTheme Theme => _form.Theme;
+    internal ControlTheme DarkTheme { get; }
+
+    private static Style Paint<T>(params StyleSetter[] setters) where T : Visual => new(new(typeof(T)), setters);
+    private static StyleSetter Set<T>(Property<T> property, T value) => StyleSetter.Value(property, value);
 
     internal ImmutableDictionary<string, DesignValue> CreateResources()
     {

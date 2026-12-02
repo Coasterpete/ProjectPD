@@ -6,6 +6,7 @@ using PD.Input;
 using PD.Layout;
 using PD.Platform;
 using PD.Rendering;
+using PD.Rendering.Text;
 
 namespace PD.Designer;
 
@@ -454,6 +455,7 @@ public sealed partial class DesignerSurface
         context.PushClip(new Rect2D(_view.Pan.X, _view.Pan.Y,
             snapshot.ViewportSize.Width * _view.Zoom, snapshot.ViewportSize.Height * _view.Zoom));
         var selection = _session.SelectedIds;
+        if (ShowRulers) { RulerLabels(); }
         foreach (Guid id in selection)
         {
             if (_session.Realization.Visuals.TryGetValue(id, out var visual) &&
@@ -461,6 +463,13 @@ public sealed partial class DesignerSurface
                 DesignPlacement.TryQuad(snapshot, visual, null, placement.LocalBounds, out var quad))
             {
                 Outline(quad, SelectionColor);
+                if (ShowLayoutGuides && id == selection[^1])
+                {
+                    var at = camera.Transform(quad[3]);
+                    Text(FormattableString.Invariant($"{placement.LocalBounds.Width:G6} × {placement.LocalBounds.Height:G6}"),
+                        new(at.X + 4, at.Y + 3));
+                    LayoutGuides(visual);
+                }
             }
         }
         if (!selection.IsEmpty)
@@ -489,6 +498,88 @@ public sealed partial class DesignerSurface
             {
                 context.DrawLine(new(camera.Transform(quad[i]), camera.Transform(quad[(i + 1) % quad.Length])), color, OutlineStroke);
             }
+        }
+
+        void RulerLabels()
+        {
+            if (_session.Services.TextServices is null) { return; }
+            double spacing = Math.Pow(10, Math.Floor(Math.Log10(48 / _view.Zoom)));
+            double interval = spacing * (spacing * _view.Zoom < 24 ? 5 : 2);
+            for (int index = 1; index <= 100; index++)
+            {
+                double logical = index * interval;
+                if (logical >= Math.Max(snapshot.ViewportSize.Width, snapshot.ViewportSize.Height)) { break; }
+                string label = logical.ToString("G6", System.Globalization.CultureInfo.InvariantCulture);
+                if (logical < snapshot.ViewportSize.Width)
+                {
+                    var at = camera.Transform(new Point2D(logical, 0));
+                    Text(label, new(at.X + 2, at.Y + 1), paper: false);
+                }
+                if (logical < snapshot.ViewportSize.Height)
+                {
+                    var at = camera.Transform(new Point2D(0, logical));
+                    Text(label, new(at.X + 3, at.Y + 2), paper: false);
+                }
+            }
+        }
+
+        void LayoutGuides(LayoutElement visual)
+        {
+            if (visual.Parent is LayoutElement parent && snapshot.TryGetPlacement(parent, out var host))
+            {
+                var content = DesignPlacement.Inset(host.LocalBounds, parent.Padding);
+                if (DesignPlacement.TryQuad(snapshot, parent, null, content, out var parentQuad)) { Outline(parentQuad, PreviewColor); }
+                if (DesignPlacement.TryBounds(snapshot, visual, parent, out var child))
+                {
+                    MeasureGap(parent, new(content.X, child.Y), new(child.X, child.Y), child.X - content.X);
+                    MeasureGap(parent, new(child.X, content.Y), new(child.X, child.Y), child.Y - content.Y);
+                }
+            }
+            if ((visual as GridPanel ?? visual.Parent as GridPanel) is not { } grid ||
+                !grid.TryGetTrackLayout(snapshot, out var tracks)) { return; }
+            var area = tracks.ContentBounds;
+            double x = area.X;
+            foreach (double width in tracks.ColumnWidths.Take(128))
+            {
+                x += width;
+                Line(grid, new(x, area.Y), new(x, area.Bottom));
+            }
+            double y = area.Y;
+            foreach (double height in tracks.RowHeights.Take(128))
+            {
+                y += height;
+                Line(grid, new(area.X, y), new(area.Right, y));
+            }
+        }
+
+        void MeasureGap(LayoutElement parent, Point2D a, Point2D b, double distance)
+        {
+            if (distance <= 0 || distance * _view.Zoom < 20 || !Line(parent, a, b) ||
+                !snapshot.TryConvertPoint(parent, null, new(double.Lerp(a.X, b.X, .5), double.Lerp(a.Y, b.Y, .5)), out var middle))
+            {
+                return;
+            }
+            Point2D center = camera.Transform(middle);
+            Text(distance.ToString("G6", System.Globalization.CultureInfo.InvariantCulture), new(center.X + 3, center.Y + 3));
+        }
+
+        bool Line(LayoutElement space, Point2D a, Point2D b)
+        {
+            if (!snapshot.TryConvertPoint(space, null, a, out var start) || !snapshot.TryConvertPoint(space, null, b, out var end))
+            {
+                return false;
+            }
+            context.DrawLine(new(camera.Transform(start), camera.Transform(end)), PreviewColor, GuideStroke);
+            return true;
+        }
+
+        void Text(string label, Point2D point, bool paper = true)
+        {
+            if (_session.Services.TextServices is not { } services) { return; }
+            TextLayout text = services.Engine.Layout(label, services.Fonts, services.DefaultFormat, default);
+            var ink = text.Measurement.InkBounds;
+            if (paper) { context.FillRectangle(new(point.X - 2, point.Y - 1, ink.Width + 4, ink.Height + 2), HandleColor); }
+            context.DrawText(text, new(point.X - ink.X, point.Y - ink.Y), SelectionColor);
         }
     }
 

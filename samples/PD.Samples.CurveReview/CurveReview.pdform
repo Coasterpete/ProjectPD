@@ -1,0 +1,1052 @@
+{
+  "format": "projectpd.form",
+  "version": 2,
+  "id": "7bf4afe9-a76c-4b63-bcb7-65ccd4d91507",
+  "window": {
+    "id": "e638d3f0-045d-49c9-8d48-9e91476532ce",
+    "name": "MainWindow",
+    "clientSize": {
+      "width": 740,
+      "height": 505
+    },
+    "properties": {},
+    "events": {},
+    "content": {
+      "id": "0c00ca43-4646-4f8b-b8eb-ed46d9583fae",
+      "type": "pd.canvas",
+      "name": null,
+      "plotResource": null,
+      "properties": {},
+      "events": {},
+      "metadata": {},
+      "children": [
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "21192530-91da-4124-a5dc-f451c5b2a58a",
+            "type": "pd.button",
+            "name": "submit",
+            "plotResource": null,
+            "properties": {
+              "background": {
+                "type": "brush",
+                "value": null
+              },
+              "height": {
+                "type": "nullable:f64",
+                "value": 46
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 20
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 15
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 186
+              }
+            },
+            "events": {
+              "activated": "OnSubmit"
+            },
+            "metadata": {},
+            "children": [
+              {
+                "slot": "content",
+                "properties": {},
+                "element": {
+                  "id": "30a64838-0b30-478a-a033-089cb9dcb058",
+                  "type": "pd.text-block",
+                  "name": null,
+                  "plotResource": null,
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "value": "Activate form"
+                    }
+                  },
+                  "events": {},
+                  "metadata": {},
+                  "children": []
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "46602b5f-a75a-4a7a-a378-cc9af1cff032",
+            "type": "pd.text-block",
+            "name": "subtitle",
+            "plotResource": null,
+            "properties": {
+              "height": {
+                "type": "nullable:f64",
+                "value": 42
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 229
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 22
+              },
+              "text": {
+                "type": "string",
+                "value": "Curve review"
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 420
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": []
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "ad5104fd-31c2-4dfc-850e-4bb4cd7c87f9",
+            "type": "pd.vector-view",
+            "name": null,
+            "plotResource": null,
+            "properties": {
+              "height": {
+                "type": "nullable:f64",
+                "value": 159
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 28
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 82
+              },
+              "source": {
+                "resourceId": "6b31989b-e979-4f50-81a2-d433177c766a"
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 270
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": []
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "b86a5573-7eeb-416c-8886-61fb2d614b99",
+            "type": "pd.vector-view",
+            "name": null,
+            "plotResource": null,
+            "properties": {
+              "height": {
+                "type": "nullable:f64",
+                "value": 159
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 344
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 82
+              },
+              "source": {
+                "resourceId": "6b31989b-e979-4f50-81a2-d433177c766a"
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 270
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": []
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "0e75fcd1-12c8-4a2c-8a1e-f643b3528c7e",
+            "type": "pd.graph-editor",
+            "name": null,
+            "plotResource": "f2f9cae8-0dc4-4c41-b87e-5fb2f8f0e57c",
+            "properties": {
+              "foreground": {
+                "type": "brush",
+                "value": {
+                  "kind": "solid",
+                  "color": {
+                    "red": 36,
+                    "green": 54,
+                    "blue": 74,
+                    "alpha": 255
+                  }
+                }
+              },
+              "height": {
+                "type": "nullable:f64",
+                "value": 208
+              },
+              "horizontal-unit": {
+                "type": "string",
+                "value": "m"
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 18
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 267
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 336
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": []
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "ecc7334f-22cc-449b-a1f0-914f79e75cf1",
+            "type": "pd.timeline-editor",
+            "name": null,
+            "plotResource": "43a88332-26c3-4c67-ac04-e343b0c9d947",
+            "properties": {
+              "foreground": {
+                "type": "brush",
+                "value": {
+                  "kind": "solid",
+                  "color": {
+                    "red": 36,
+                    "green": 54,
+                    "blue": 74,
+                    "alpha": 255
+                  }
+                }
+              },
+              "height": {
+                "type": "nullable:f64",
+                "value": 208
+              },
+              "horizontal-unit": {
+                "type": "string",
+                "value": "s"
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 374
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 267
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 336
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": []
+          }
+        },
+        {
+          "slot": "children",
+          "properties": {},
+          "element": {
+            "id": "c3276385-f98c-4a9f-8e79-8e6afe883576",
+            "type": "pd.stack-panel",
+            "name": null,
+            "plotResource": null,
+            "properties": {
+              "height": {
+                "type": "nullable:f64",
+                "value": 170
+              },
+              "layout.canvas.left": {
+                "type": "f64",
+                "value": 464
+              },
+              "layout.canvas.top": {
+                "type": "f64",
+                "value": 22
+              },
+              "width": {
+                "type": "nullable:f64",
+                "value": 210
+              }
+            },
+            "events": {},
+            "metadata": {},
+            "children": [
+              {
+                "slot": "children",
+                "properties": {},
+                "element": {
+                  "id": "73868cfb-edf0-4871-8bd0-0206330a214e",
+                  "type": "pd.text-box",
+                  "name": null,
+                  "plotResource": null,
+                  "properties": {},
+                  "events": {},
+                  "metadata": {},
+                  "children": []
+                }
+              },
+              {
+                "slot": "children",
+                "properties": {},
+                "element": {
+                  "id": "f01df45d-009d-401d-b73b-aa8cf136fd92",
+                  "type": "pd.numeric-up-down",
+                  "name": null,
+                  "plotResource": null,
+                  "properties": {},
+                  "events": {},
+                  "metadata": {},
+                  "children": []
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "resources": {},
+  "library": [
+    {
+      "id": "29014299-df9e-40af-88b1-4d1e06ee2920",
+      "name": "Body typography",
+      "kind": "Typography",
+      "value": {
+        "type": "text-format",
+        "value": {
+          "font": {
+            "family": "Noto Sans",
+            "size": 14,
+            "style": {
+              "weight": 400,
+              "slant": "Normal",
+              "stretch": "Normal"
+            },
+            "face": null
+          },
+          "fallbackFamilies": [],
+          "direction": "Auto",
+          "alignment": "Start",
+          "language": null,
+          "lineSpacingMultiplier": 1,
+          "kerning": true,
+          "standardLigatures": true
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "2f31c891-7ffa-4181-a298-7b4977f4413f",
+      "name": "Button artwork",
+      "kind": "VectorArtwork",
+      "value": {
+        "type": "design-vector",
+        "value": {
+          "viewport": {
+            "x": 0,
+            "y": 0,
+            "width": 180,
+            "height": 110
+          },
+          "root": {
+            "id": "9cdce235-cc81-4867-b664-4ca80b15dd5f",
+            "transform": {
+              "m11": 1,
+              "m12": 0,
+              "m21": 0,
+              "m22": 1,
+              "offsetX": 0,
+              "offsetY": 0
+            },
+            "opacity": 1,
+            "clip": null,
+            "children": [
+              {
+                "kind": "design-shape",
+                "id": "56c1350c-e948-4057-b789-9a8b31aceb76",
+                "transform": {
+                  "m11": 1,
+                  "m12": 0,
+                  "m21": 0,
+                  "m22": 1,
+                  "offsetX": 0,
+                  "offsetY": 0
+                },
+                "opacity": 1,
+                "clip": null,
+                "geometry": {
+                  "kind": "vector-rounded-rectangle",
+                  "shape": {
+                    "bounds": {
+                      "x": 2,
+                      "y": 4,
+                      "width": 176,
+                      "height": 100
+                    },
+                    "cornerRadii": {
+                      "width": 22,
+                      "height": 22
+                    }
+                  }
+                },
+                "fill": {
+                  "brush": {
+                    "resourceId": "b0f891ad-b13c-400b-b7b7-76b2113c0161"
+                  },
+                  "brushToLocal": {
+                    "m11": 1,
+                    "m12": 0,
+                    "m21": 0,
+                    "m22": 1,
+                    "offsetX": 0,
+                    "offsetY": 0
+                  },
+                  "opacity": 1,
+                  "interpolation": "PremultipliedSrgb"
+                },
+                "stroke": null,
+                "strokeStyle": null
+              }
+            ]
+          }
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "43a88332-26c3-4c67-ac04-e343b0c9d947",
+      "name": "Channels",
+      "kind": "Timeline",
+      "value": {
+        "type": "design-timeline",
+        "value": {
+          "view": {
+            "viewport": {
+              "horizontal": {
+                "minimum": 0,
+                "maximum": 10
+              },
+              "vertical": {
+                "minimum": -2,
+                "maximum": 10
+              }
+            },
+            "gridBrush": null,
+            "labelBrush": null,
+            "gridStroke": null,
+            "position": 4.2
+          },
+          "channels": [
+            {
+              "id": "channel",
+              "name": "First channel",
+              "keys": [
+                {
+                  "id": "first",
+                  "keyframe": {
+                    "coordinate": 0,
+                    "value": 0,
+                    "slope": 0
+                  },
+                  "outgoingInterpolation": "CubicHermite",
+                  "easing": null
+                },
+                {
+                  "id": "second",
+                  "keyframe": {
+                    "coordinate": 5,
+                    "value": 8,
+                    "slope": 0
+                  },
+                  "outgoingInterpolation": "Eased",
+                  "easing": {
+                    "kind": "Cubic",
+                    "direction": "In",
+                    "holdStart": 0.25,
+                    "holdEnd": 0.75,
+                    "holdValue": 0.5
+                  }
+                },
+                {
+                  "id": "third",
+                  "keyframe": {
+                    "coordinate": 10,
+                    "value": 1,
+                    "slope": 0
+                  },
+                  "outgoingInterpolation": "Eased",
+                  "easing": null
+                }
+              ],
+              "regions": [
+                {
+                  "id": "a",
+                  "name": "First",
+                  "domain": {
+                    "minimum": 0,
+                    "maximum": 5.869565217391305
+                  }
+                },
+                {
+                  "id": "b",
+                  "name": "Second",
+                  "domain": {
+                    "minimum": 5.869565217391305,
+                    "maximum": 10
+                  }
+                }
+              ],
+              "appearance": {
+                "brush": {
+                  "type": "brush",
+                  "value": {
+                    "kind": "solid",
+                    "color": {
+                      "red": 41,
+                      "green": 107,
+                      "blue": 158,
+                      "alpha": 255
+                    }
+                  }
+                },
+                "stroke": {
+                  "width": 0.1,
+                  "cap": "Butt",
+                  "join": "Miter",
+                  "miterLimit": 4
+                }
+              }
+            }
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "44b29393-27f0-44a6-95a5-da28127f3ccb",
+      "name": "Ocean",
+      "kind": "Color",
+      "value": {
+        "type": "rgba",
+        "value": {
+          "red": 41,
+          "green": 107,
+          "blue": 158,
+          "alpha": 255
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "6b31989b-e979-4f50-81a2-d433177c766a",
+      "name": "Curve artwork",
+      "kind": "VectorArtwork",
+      "value": {
+        "type": "design-vector",
+        "value": {
+          "viewport": {
+            "x": 0,
+            "y": 0,
+            "width": 180,
+            "height": 110
+          },
+          "root": {
+            "id": "7ae4e0fd-30a0-4dd1-a74c-7c7db01f99ba",
+            "transform": {
+              "m11": 1,
+              "m12": 0,
+              "m21": 0,
+              "m22": 1,
+              "offsetX": 0,
+              "offsetY": 0
+            },
+            "opacity": 0.9,
+            "clip": null,
+            "children": [
+              {
+                "kind": "design-shape",
+                "id": "721e8bed-4d9a-4c0a-b654-dd5401c41963",
+                "transform": {
+                  "m11": 1,
+                  "m12": 0,
+                  "m21": 0,
+                  "m22": 1,
+                  "offsetX": 0,
+                  "offsetY": 0
+                },
+                "opacity": 1,
+                "clip": null,
+                "geometry": {
+                  "kind": "vector-path",
+                  "shape": {
+                    "contours": [
+                      {
+                        "start": {
+                          "x": 0,
+                          "y": 75
+                        },
+                        "segments": [
+                          {
+                            "kind": "curve-segment",
+                            "curve": {
+                              "kind": "spline",
+                              "definition": {
+                                "degree": 3,
+                                "knots": [
+                                  0,
+                                  0,
+                                  0,
+                                  0,
+                                  1,
+                                  1,
+                                  1,
+                                  1
+                                ],
+                                "weights": [
+                                  1,
+                                  0.4,
+                                  1.5,
+                                  1
+                                ],
+                                "isPeriodic": false
+                              },
+                              "controlPoints": [
+                                {
+                                  "x": -0,
+                                  "y": 75
+                                },
+                                {
+                                  "x": 35,
+                                  "y": 8
+                                },
+                                {
+                                  "x": 121,
+                                  "y": 108
+                                },
+                                {
+                                  "x": 180,
+                                  "y": 30
+                                }
+                              ],
+                              "isClosed": false
+                            }
+                          }
+                        ],
+                        "isClosed": false
+                      }
+                    ],
+                    "fillRule": "NonZero"
+                  }
+                },
+                "fill": null,
+                "stroke": {
+                  "brush": {
+                    "resourceId": "b0f891ad-b13c-400b-b7b7-76b2113c0161"
+                  },
+                  "brushToLocal": {
+                    "m11": 1,
+                    "m12": 0,
+                    "m21": 0,
+                    "m22": 1,
+                    "offsetX": 0,
+                    "offsetY": 0
+                  },
+                  "opacity": 1,
+                  "interpolation": "PremultipliedSrgb"
+                },
+                "strokeStyle": {
+                  "width": 8,
+                  "cap": "Round",
+                  "join": "Round",
+                  "miterLimit": 4
+                }
+              }
+            ]
+          }
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "6b4abeb8-65a0-4b3a-a80e-2fb31acb58dc",
+      "name": "Application palette",
+      "kind": "Theme",
+      "value": {
+        "type": "design-theme",
+        "value": {
+          "paletteIds": [
+            "b0f891ad-b13c-400b-b7b7-76b2113c0161",
+            "44b29393-27f0-44a6-95a5-da28127f3ccb",
+            "fafed202-df60-4e8f-babb-b57defc06c87",
+            "b25b860e-6ada-462c-9384-be7c1fec5fe9",
+            "29014299-df9e-40af-88b1-4d1e06ee2920"
+          ],
+          "styleIds": [
+            "f1af926c-a3ba-4efc-8e12-c00712d93cad",
+            "f01e0ee9-98d0-499a-9200-104f733737f8"
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "b0f891ad-b13c-400b-b7b7-76b2113c0161",
+      "name": "Linear wash",
+      "kind": "Brush",
+      "value": {
+        "type": "design-linear",
+        "value": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 180,
+            "y": 110
+          },
+          "stops": [
+            {
+              "offset": 0,
+              "color": {
+                "resourceId": "44b29393-27f0-44a6-95a5-da28127f3ccb"
+              }
+            },
+            {
+              "offset": 1,
+              "color": {
+                "resourceId": "fafed202-df60-4e8f-babb-b57defc06c87"
+              }
+            }
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "b25b860e-6ada-462c-9384-be7c1fec5fe9",
+      "name": "Curved button",
+      "kind": "Appearance",
+      "value": {
+        "type": "design-appearance",
+        "value": {
+          "contentInsets": {
+            "left": 2,
+            "top": 2,
+            "right": 2,
+            "bottom": 2
+          },
+          "variants": [
+            {
+              "required": 0,
+              "excluded": 0,
+              "layers": [
+                {
+                  "slot": "Background",
+                  "artwork": {
+                    "resourceId": "2f31c891-7ffa-4181-a298-7b4977f4413f"
+                  },
+                  "target": "ControlBounds",
+                  "scale": "Stretch",
+                  "horizontalAnchor": "Center",
+                  "verticalAnchor": "Center",
+                  "clipToTarget": true
+                }
+              ]
+            },
+            {
+              "required": 2,
+              "excluded": 1,
+              "layers": [
+                {
+                  "slot": "Background",
+                  "artwork": {
+                    "resourceId": "2f31c891-7ffa-4181-a298-7b4977f4413f"
+                  },
+                  "target": "ControlBounds",
+                  "scale": "Proportional",
+                  "horizontalAnchor": "Center",
+                  "verticalAnchor": "Center",
+                  "clipToTarget": true
+                }
+              ]
+            },
+            {
+              "required": 4,
+              "excluded": 1,
+              "layers": [
+                {
+                  "slot": "Background",
+                  "artwork": {
+                    "resourceId": "2f31c891-7ffa-4181-a298-7b4977f4413f"
+                  },
+                  "target": "ContentBounds",
+                  "scale": "Stretch",
+                  "horizontalAnchor": "Center",
+                  "verticalAnchor": "Center",
+                  "clipToTarget": true
+                }
+              ]
+            },
+            {
+              "required": 1,
+              "excluded": 0,
+              "layers": []
+            }
+          ],
+          "replaceDefaultBackground": true,
+          "replaceDefaultFocus": false
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "f01e0ee9-98d0-499a-9200-104f733737f8",
+      "name": "Text palette",
+      "kind": "Style",
+      "value": {
+        "type": "design-style",
+        "value": {
+          "targetTypeId": "pd.text-block",
+          "styleClass": null,
+          "required": 0,
+          "excluded": 0,
+          "setters": [
+            {
+              "propertyId": "foreground",
+              "value": {
+                "type": "brush",
+                "value": {
+                  "kind": "solid",
+                  "color": {
+                    "red": 36,
+                    "green": 54,
+                    "blue": 74,
+                    "alpha": 255
+                  }
+                }
+              }
+            },
+            {
+              "propertyId": "text-format",
+              "value": {
+                "resourceId": "29014299-df9e-40af-88b1-4d1e06ee2920"
+              }
+            }
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "f1af926c-a3ba-4efc-8e12-c00712d93cad",
+      "name": "Button theme setters",
+      "kind": "Style",
+      "value": {
+        "type": "design-style",
+        "value": {
+          "targetTypeId": "pd.button",
+          "styleClass": null,
+          "required": 0,
+          "excluded": 0,
+          "setters": [
+            {
+              "propertyId": "template",
+              "value": {
+                "resourceId": "b25b860e-6ada-462c-9384-be7c1fec5fe9"
+              }
+            },
+            {
+              "propertyId": "background",
+              "value": {
+                "resourceId": "b0f891ad-b13c-400b-b7b7-76b2113c0161"
+              }
+            }
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "f2f9cae8-0dc4-4c41-b87e-5fb2f8f0e57c",
+      "name": "Curves",
+      "kind": "Graph",
+      "value": {
+        "type": "design-graph",
+        "value": {
+          "view": {
+            "viewport": {
+              "horizontal": {
+                "minimum": 0,
+                "maximum": 10
+              },
+              "vertical": {
+                "minimum": -2,
+                "maximum": 10
+              }
+            },
+            "gridBrush": null,
+            "labelBrush": null,
+            "gridStroke": null,
+            "position": 4.2
+          },
+          "series": [
+            {
+              "kind": "design-parametric-series",
+              "id": "curve",
+              "appearance": {
+                "brush": {
+                  "resourceId": "b0f891ad-b13c-400b-b7b7-76b2113c0161"
+                },
+                "stroke": {
+                  "width": 0.075,
+                  "cap": "Butt",
+                  "join": "Miter",
+                  "miterLimit": 4
+                }
+              },
+              "curve": {
+                "kind": "spline",
+                "definition": {
+                  "degree": 3,
+                  "knots": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    1,
+                    1,
+                    1
+                  ],
+                  "weights": [
+                    1,
+                    0.4,
+                    1.5,
+                    1
+                  ],
+                  "isPeriodic": false
+                },
+                "controlPoints": [
+                  {
+                    "x": 1,
+                    "y": 1
+                  },
+                  {
+                    "x": 2.5,
+                    "y": 7
+                  },
+                  {
+                    "x": 7.5,
+                    "y": 2
+                  },
+                  {
+                    "x": 9,
+                    "y": 6
+                  }
+                ],
+                "isClosed": false
+              }
+            },
+            {
+              "kind": "design-scalar-series",
+              "id": "keys",
+              "appearance": {
+                "brush": {
+                  "type": "brush",
+                  "value": {
+                    "kind": "solid",
+                    "color": {
+                      "red": 39,
+                      "green": 117,
+                      "blue": 101,
+                      "alpha": 255
+                    }
+                  }
+                },
+                "stroke": {
+                  "width": 0.085,
+                  "cap": "Butt",
+                  "join": "Miter",
+                  "miterLimit": 4
+                }
+              },
+              "function": {
+                "kind": "design-scalar-keyframes",
+                "keys": [
+                  {
+                    "coordinate": 0,
+                    "value": 1,
+                    "slope": 0
+                  },
+                  {
+                    "coordinate": 4,
+                    "value": 6,
+                    "slope": 0
+                  },
+                  {
+                    "coordinate": 10,
+                    "value": 1,
+                    "slope": 0
+                  }
+                ],
+                "interpolation": "CubicHermite",
+                "easing": null,
+                "boundary": "Reject"
+              }
+            }
+          ]
+        }
+      },
+      "originalSvg": null
+    },
+    {
+      "id": "fafed202-df60-4e8f-babb-b57defc06c87",
+      "name": "Gold",
+      "kind": "Color",
+      "value": {
+        "type": "rgba",
+        "value": {
+          "red": 235,
+          "green": 169,
+          "blue": 66,
+          "alpha": 255
+        }
+      },
+      "originalSvg": null
+    }
+  ],
+  "theme": "6b4abeb8-65a0-4b3a-a80e-2fb31acb58dc",
+  "assets": {}
+}

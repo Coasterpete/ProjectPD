@@ -3,6 +3,7 @@ using System.Globalization;
 using PD.Controls;
 using PD.Core;
 using PD.Geometry;
+using PD.Input;
 using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Text;
@@ -17,24 +18,68 @@ internal sealed partial class DesignerWorkspace
     {
         var draft = (DesignAppearance)entry.Value.LiteralValue!;
         var layout = new DockPanel();
-        var options = new StackPanel { Spacing = 5, Width = 355 };
+        var options = new StackPanel { Spacing = 5 };
         var preview = new StackPanel { Spacing = 8, Padding = new(20) };
         var status = new TextBlock { Wrap = TextWrap.Word };
-        Dock(layout, DockSide.Left, new ScrollViewer { Content = options, Width = 360 });
+        Dock(layout, DockSide.Left, new ScrollViewer { Content = options, Width = 370,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         Dock(layout, DockSide.Bottom, status);
         layout.AddChild(preview);
         int activations = 0;
         var count = Label("Activations: 0");
         var sample = new Button { Content = Label("Preview button"), Width = 210, Height = 52, AccessibleName = "Appearance preview button" };
-        var small = new Button { Content = Label("Small button"), Width = 110, Height = 33 };
+        var small = new ToggleButton { Content = Label("Preview toggle"), Width = 125, Height = 33 };
+        var matched = new TextBlock { Wrap = TextWrap.WordOrGrapheme };
+        var modes = new (string Name, StyleStates? States)[]
+        {
+            ("Interactive", null), ("Normal", StyleStates.None), ("Hovered", StyleStates.Hovered),
+            ("Pressed", StyleStates.Pressed), ("Focused", StyleStates.Focused), ("Disabled", StyleStates.Disabled),
+            ("Checked", StyleStates.Checked), ("Selected", StyleStates.Selected)
+        };
+        var mode = new ComboBox { Items = [.. modes.Select(item => new SelectionItem(item.Name))], SelectedIndex = 0,
+            AccessibleName = "Appearance preview state" };
+        var bounds = new ToggleButton { Content = Label("Show bounds"), AccessibleName = "Show preview bounds" };
+        bounds.CheckedChanged += (_, _) => UpdatePreviewMode();
+        var sampleWidth = Field("Preview width", "210");
+        var sampleHeight = Field("Preview height", "52");
+        var contentAlignment = EnumChoices(LayoutAlignment.Start);
+        var artEntries = _session.Document.ResourceLibrary.Values.Where(resource =>
+            resource.Kind is DesignResourceKind.VectorArtwork or DesignResourceKind.Icon)
+            .OrderBy(resource => resource.Name, StringComparer.Ordinal).ToArray();
+        var art = new ComboBox { Items = [new("None"), .. artEntries.Select(resource => new SelectionItem(resource.Name))],
+            SelectedIndex = 0, AccessibleName = "Vector artwork" };
         sample.AddHandler(ButtonBase.ActivatedEvent, (_, _) => count.Text = $"Activations: {++activations}");
         small.AddHandler(ButtonBase.ActivatedEvent, (_, _) => count.Text = $"Activations: {++activations}");
         preview.AddChild(sample); preview.AddChild(small); preview.AddChild(count);
+        preview.AddChild(matched);
+        preview.AddChild(mode);
+        preview.AddChild(bounds);
+        var boundsLegend = Label("Bounds colors: interactive blue, content green, target orange, artwork viewport purple.");
+        boundsLegend.Wrap = TextWrap.Word;
+        preview.AddChild(boundsLegend);
+        preview.AddChild(Label("Sample width"));
+        preview.AddChild(sampleWidth);
+        preview.AddChild(Label("Sample height"));
+        preview.AddChild(sampleHeight);
+        preview.AddChild(ActionButton("Resize sample", new(() => RunAuthoring(ResizeSample, status))));
+        preview.AddChild(Label("Preview content alignment"));
+        preview.AddChild(contentAlignment.Control);
         preview.AddChild(Toggle("Disable sample buttons", false, disabled => sample.IsEnabled = small.IsEnabled = !disabled));
+        mode.SelectionChanged += (_, _) => UpdatePreviewMode();
+        contentAlignment.Control.SelectionChanged += (_, _) =>
+        {
+            if (sample.Content is LayoutElement content) { content.HorizontalAlignment = contentAlignment.Selected(); }
+            if (small.Content is LayoutElement toggleContent) { toggleContent.HorizontalAlignment = contentAlignment.Selected(); }
+        };
+        foreach (Control control in new Control[] { sample, small })
+        {
+            control.PropertyChanged += (_, _) => UpdatePreviewSummary();
+            control.AddHandler(InputEvents.PointerEntered, (_, _) => UpdatePreviewSummary());
+            control.AddHandler(InputEvents.PointerExited, (_, _) => UpdatePreviewSummary());
+        }
 
         var variant = new ComboBox { AccessibleName = "Appearance state variant" };
         var layer = new ComboBox { AccessibleName = "Appearance layer" };
-        var art = ResourceChoices(resource => resource.Kind is DesignResourceKind.VectorArtwork or DesignResourceKind.Icon);
         var required = Field("Required states", "None");
         var excluded = Field("Excluded states", "None");
         var slot = EnumChoices(AppearanceSlot.Background);
@@ -52,7 +97,7 @@ internal sealed partial class DesignerWorkspace
         options.AddChild(Commands(("Add variant", () => Variants(false)), ("Update flags", () => Variants(true)),
             ("Move later", () => MoveVariant(1)), ("Remove", RemoveVariant)));
         AddField("Layer in drawing order", layer);
-        AddField("Vector artwork", art.Control);
+        AddField("Vector artwork", art);
         AddField("Layer", slot.Control);
         AddField("Coordinates", target.Control);
         AddField("Scaling", scale.Control);
@@ -64,6 +109,7 @@ internal sealed partial class DesignerWorkspace
         options.AddChild(replaceBackground); options.AddChild(replaceFocus);
         options.AddChild(ActionButton("Preview layout settings", new(() => RunAuthoring(RefreshPreview, status))));
         variant.SelectionChanged += (_, _) => LoadVariant();
+        layer.SelectionChanged += (_, _) => LoadLayer();
         LoadChoices(0);
         RunAuthoring(RefreshPreview, status);
         ShowPanel("Control appearance — " + entry.Name, new(860, 705), layout,
@@ -86,7 +132,34 @@ internal sealed partial class DesignerWorkspace
             var candidate = entry with { Value = new DesignLiteral<DesignAppearance>(Reading()) };
             var resource = (ControlTemplate)ResolveDraft(candidate);
             sample.Template = small.Template = resource;
-            status.Text = "Variants later in the list take priority. Click or press Space on the sample to verify activation.";
+            UpdatePreviewMode();
+            status.Text = "Later matching variants take priority.";
+        }
+
+        void ResizeSample()
+        {
+            double width = ReadNumber(sampleWidth.Text), height = ReadNumber(sampleHeight.Text);
+            if (width <= 0 || height <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(width), "Preview dimensions must be positive.");
+            }
+            sample.Width = width;
+            sample.Height = height;
+        }
+
+        void UpdatePreviewMode()
+        {
+            var states = modes[Math.Max(0, mode.SelectedIndex)].States;
+            sample.SetAppearancePreview(states, bounds.IsChecked);
+            small.SetAppearancePreview(states, bounds.IsChecked);
+            UpdatePreviewSummary();
+        }
+
+        void UpdatePreviewSummary()
+        {
+            matched.Text = $"Button: {Describe(sample)} · Toggle: {Describe(small)}";
+            static string Describe(Control control) => control.MatchedAppearanceVariant is int index && index >= 0
+                ? $"variant {index + 1}" : "default chrome";
         }
 
         void LoadChoices(int index)
@@ -102,6 +175,7 @@ internal sealed partial class DesignerWorkspace
             if (current < 0 || current >= draft.Variants.Length)
             {
                 layer.Items = [];
+                art.SelectedIndex = 0;
                 return;
             }
             var item = draft.Variants[current];
@@ -109,6 +183,24 @@ internal sealed partial class DesignerWorkspace
             excluded.Text = item.Excluded.ToString();
             layer.Items = [.. item.Layers.Select(value => new SelectionItem($"{value.Slot} · {value.Scale}"))];
             layer.SelectedIndex = item.Layers.IsEmpty ? -1 : 0;
+            LoadLayer();
+        }
+
+        void LoadLayer()
+        {
+            int variantIndex = variant.SelectedIndex;
+            int layerIndex = layer.SelectedIndex;
+            if ((uint)variantIndex >= (uint)draft.Variants.Length ||
+                (uint)layerIndex >= (uint)draft.Variants[variantIndex].Layers.Length) { return; }
+            DesignAppearanceLayer selected = draft.Variants[variantIndex].Layers[layerIndex];
+            art.SelectedIndex = selected.Artwork is DesignResourceIdReference reference
+                ? Array.FindIndex(artEntries, item => item.Id == reference.Id) + 1 : 0;
+            slot.Control.SelectedIndex = Array.IndexOf(Enum.GetValues<AppearanceSlot>(), selected.Slot);
+            target.Control.SelectedIndex = Array.IndexOf(Enum.GetValues<AppearanceTarget>(), selected.Target);
+            scale.Control.SelectedIndex = Array.IndexOf(Enum.GetValues<AppearanceScale>(), selected.Scale);
+            horizontal.Control.SelectedIndex = Array.IndexOf(Enum.GetValues<LayoutAlignment>(), selected.HorizontalAnchor);
+            vertical.Control.SelectedIndex = Array.IndexOf(Enum.GetValues<LayoutAlignment>(), selected.VerticalAnchor);
+            clip.IsChecked = selected.ClipToTarget;
         }
 
         void Variants(bool update) => RunAuthoring(() =>
@@ -136,11 +228,15 @@ internal sealed partial class DesignerWorkspace
         void Layers(bool replace) => RunAuthoring(() =>
         {
             int index = variant.SelectedIndex;
-            if (index < 0 || art.Selected() is not Guid artwork) { throw new InvalidOperationException("Add a variant and choose vector artwork."); }
-            var item = draft.Variants[index];
-            var added = new DesignAppearanceLayer(slot.Selected(), new DesignResourceIdReference(artwork), target.Selected(), scale.Selected(),
-                horizontal.Selected(), vertical.Selected(), clip.IsChecked);
             int previous = layer.SelectedIndex;
+            if (index < 0 || art.SelectedIndex <= 0 || replace && previous < 0)
+            {
+                throw new InvalidOperationException("Select an existing layer to replace it, or choose artwork and add a layer.");
+            }
+            var item = draft.Variants[index];
+            var added = new DesignAppearanceLayer(slot.Selected(), new DesignResourceIdReference(artEntries[art.SelectedIndex - 1].Id),
+                target.Selected(), scale.Selected(),
+                horizontal.Selected(), vertical.Selected(), clip.IsChecked);
             var layers = replace && previous >= 0 ? item.Layers.SetItem(previous, added) : item.Layers.Add(added);
             TryDraft(draft with { Variants = draft.Variants.SetItem(index, item with { Layers = layers }) }, index);
             layer.SelectedIndex = replace && previous >= 0 ? previous : layers.Length - 1;
@@ -166,7 +262,11 @@ internal sealed partial class DesignerWorkspace
         void Save(bool apply) => RunAuthoring(() =>
         {
             var result = entry with { Value = new DesignLiteral<DesignAppearance>(Reading()) };
-            if (Apply(new DesignEdit.SetResourceEntry(result)) && apply) { ApplyResource(entry.Id); }
+            var save = new DesignEdit.SetResourceEntry(result);
+            if (!apply) { Apply(save); return; }
+            var targets = ResourceAssignmentEdits(result);
+            if (targets.IsEmpty) { Report("Select a compatible control before using Save and apply."); return; }
+            Apply(new DesignEdit.Batch("Save and apply appearance", [save, .. targets]));
         });
     }
 

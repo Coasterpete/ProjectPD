@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PD.Designer.App" />
+    <InternalsVisibleTo Include="PD.Tests" />
     <ProjectReference Include="../PD.Core/PD.Core.csproj" />
     <ProjectReference Include="../PD.Layout/PD.Layout.csproj" />
     <ProjectReference Include="../PD.Input/PD.Input.csproj" />

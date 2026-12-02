@@ -32,8 +32,13 @@ internal sealed partial class DesignerWorkspace
     private readonly ScrollViewer _events = new() { AccessibleName = "Events inspector" };
     private bool _showEvents;
     private readonly TextBox _propertySearch = new() { AccessibleName = "Search properties", Height = 26 };
-    private readonly ComboBox _propertyCategory = new() { AccessibleName = "Property category", Height = 26,
-        Items = [new("All properties"), new("Layout"), new("Appearance"), new("Resources"), new("Other")], SelectedIndex = 0 };
+    private readonly ComboBox _propertyView = new() { AccessibleName = "Property view", Height = 26,
+        Items = [new("Categorized"), new("Alphabetical")], SelectedIndex = 0 };
+    private readonly ToggleButton _modifiedProperties = new() { AccessibleName = "Show authored properties only",
+        Content = new TextBlock { Text = "Modified only" } };
+    private readonly ToggleButton _advancedProperties = new() { AccessibleName = "Include advanced properties", IsChecked = true,
+        Content = new TextBlock { Text = "Include advanced" } };
+    private readonly StackPanel _propertyFilters = new() { Orientation = Orientation.Horizontal };
     private FilteredInspection? _propertySource;
     private Guid _inspectedId;
     private long _inspectedVersion = -1;
@@ -568,7 +573,7 @@ internal sealed partial class DesignerWorkspace
             Owner = _owner, Title = title, InitialClientSize = size
         });
         var root = new ControlRoot { TextServices = _appearance.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
-        Styling.SetTheme(root, _appearance.Theme);
+        ApplyShellTheme(root);
         var content = new DockPanel { Padding = new(10) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Height = 34 };
         Dock(content, DockSide.Bottom, actions);
@@ -590,7 +595,8 @@ internal sealed partial class DesignerWorkspace
         bool ready = false;
         try
         {
-            presentation = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(), DesignerAppearance.Background, input);
+            presentation = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(),
+                DesignerAppearance.Background, input, enableAccessibility: true);
             window.Closed += (_, _) => _dispatcher.Post(() =>
             {
                 if (!ready) { return; }
@@ -626,9 +632,15 @@ internal sealed partial class DesignerWorkspace
         buttons.AddChild(AddCommand("inspect-events", events));
         Dock(panel, DockSide.Top, buttons);
         Dock(panel, DockSide.Top, _propertySearch);
-        Dock(panel, DockSide.Top, _propertyCategory);
+        Dock(panel, DockSide.Top, _propertyView);
+        _propertyFilters.AddChild(_modifiedProperties);
+        _propertyFilters.AddChild(_advancedProperties);
+        Dock(panel, DockSide.Top, _propertyFilters);
+        _inspector.Category = descriptor => _propertyView.SelectedIndex == 0 ? FilteredInspection.Category(descriptor).ToString() : null;
         _propertySearch.TextChanged += (_, _) => _propertySource?.Refresh();
-        _propertyCategory.SelectionChanged += (_, _) => _propertySource?.Refresh();
+        _propertyView.SelectionChanged += (_, _) => _propertySource?.Refresh();
+        _modifiedProperties.CheckedChanged += (_, _) => _propertySource?.Refresh();
+        _advancedProperties.CheckedChanged += (_, _) => _propertySource?.Refresh();
         var pages = new OverlayPanel();
         pages.AddChild(_inspector);
         pages.AddChild(_events);
@@ -642,9 +654,40 @@ internal sealed partial class DesignerWorkspace
         _showEvents = events;
         _events.Visibility = events ? Visibility.Visible : Visibility.Collapsed;
         _inspector.Visibility = events ? Visibility.Collapsed : Visibility.Visible;
-        _propertySearch.Visibility = _propertyCategory.Visibility = _inspector.Visibility;
+        _propertySearch.Visibility = _propertyView.Visibility = _propertyFilters.Visibility = _inspector.Visibility;
         _inspectedVersion = -1;
         RefreshInspector(_session.SelectedIds.LastOrDefault());
+    }
+
+    private LayoutElement? ResourcePropertyEditor(PropertyEditorContext context)
+    {
+        string id = context.Row.Descriptor.Id;
+        if (!id.StartsWith("resource/", StringComparison.Ordinal) || _propertySource is not { } source ||
+            source.ValueType(id["resource/".Length..]) is not { } type) { return null; }
+        var model = _session.Realization.Model;
+        var names = _session.Document.ResourceLibrary.Values.Where(entry =>
+            model.Resources.Values.TryGetValue(entry.Id, out var runtime) && DesignValues.Accepts(type, runtime))
+            .Select(entry => entry.Name)
+            .Concat(_session.Document.Resources.Where(pair => DesignValues.Accepts(type, pair.Value.LiteralValue))
+                .Select(pair => pair.Key))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        int selected = context.Row.Value.EffectiveValue is string current ? Array.IndexOf(names, current) + 1 : 0;
+        var choices = new ComboBox { AccessibleName = context.Row.Descriptor.Name, SelectedIndex = -1,
+            Items = [new("No resource reference"), .. names.Select(entry => new SelectionItem(entry))] };
+        choices.SelectedIndex = selected;
+        choices.SelectionChanged += (_, args) =>
+        {
+            if (args.NewValue >= 0)
+            {
+                _dispatcher.Post(() =>
+                {
+                    bool accepted = args.NewValue == 0 ? context.TryClear(out var error) :
+                        context.TryCommit(names[args.NewValue - 1], out error);
+                    if (!accepted && error is not null) { Report(error); }
+                });
+            }
+        };
+        return choices;
     }
 
     private void RefreshInspector(Guid id)
@@ -656,9 +699,12 @@ internal sealed partial class DesignerWorkspace
         _inspectedVersion = version;
         if (!_showEvents && id != Guid.Empty)
         {
-            if (_propertySource is null || !ReferenceEquals(_propertySource.Session, _session) || _propertySource.Id != id)
+            var selection = _session.SelectedIds;
+            if (_propertySource is null || !ReferenceEquals(_propertySource.Session, _session) ||
+                !_propertySource.Selection.AsSpan().SequenceEqual(selection.AsSpan()))
             {
-                _propertySource = new(_session, id, () => _propertySearch.Text, () => _propertyCategory.SelectedIndex);
+                _propertySource = new(_session, selection, () => _propertySearch.Text, () => _propertyView.SelectedIndex == 0,
+                    () => _modifiedProperties.IsChecked, () => _advancedProperties.IsChecked);
                 _inspector.Source = _propertySource;
             }
             else { _propertySource.Refresh(); }
@@ -718,37 +764,155 @@ internal sealed partial class DesignerWorkspace
         }
     }
 
-    private sealed class FilteredInspection(DesignerSession session, Guid id, Func<string> search, Func<int> category)
-        : IPropertyInspectionSource
+    private sealed class FilteredInspection(DesignerSession session, ImmutableArray<Guid> selection,
+        Func<string> search, Func<bool> categorized, Func<bool> modifiedOnly, Func<bool> includeAdvanced)
+        : IDocumentPropertyInspection
     {
+        private readonly Dictionary<string, Projection> _rows = new(StringComparer.Ordinal);
+        private long _projectedVersion = -1;
         internal DesignerSession Session => session;
-        internal Guid Id => id;
+        internal ImmutableArray<Guid> Selection => selection;
         public event EventHandler? Changed;
 
         internal void Refresh() => Changed?.Invoke(this, EventArgs.Empty);
 
         public IReadOnlyList<PropertyRow> GetProperties()
         {
-            if (!session.Realization.Model.Contains(id, session.Document.Window.Id)) { return []; }
+            Project();
             string term = search().Trim();
-            int filter = category();
-            return session.Inspect(id).GetProperties().Where(row =>
-                (filter <= 0 || Category(row.Descriptor) == filter) &&
+            var result = _rows.Values.Select(item => item.Row).Where(row =>
+                (!modifiedOnly() || row.Value.Local.HasValue) &&
+                (includeAdvanced() || Category(row.Descriptor) != InspectorCategory.Advanced) &&
                 (term.Length == 0 || row.Descriptor.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    row.Descriptor.Id.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+                    row.Descriptor.Id.Contains(term, StringComparison.OrdinalIgnoreCase)));
+            return (categorized() ? result.OrderBy(row => Category(row.Descriptor)).ThenBy(row => row.Descriptor.Name, StringComparer.Ordinal)
+                : result.OrderBy(row => row.Descriptor.Name, StringComparer.Ordinal)).ToArray();
         }
 
         public bool TrySetLocalValue(string id, object? value, out string? error) =>
-            session.Inspect(Id).TrySetLocalValue(id, value, out error);
+            TryEdit(id, new(true, value), out _, out error);
 
         public bool TryClearLocalValue(string id, out string? error) =>
-            session.Inspect(Id).TryClearLocalValue(id, out error);
+            TryEdit(id, default, out _, out error);
 
-        private static int Category(PropertyRowDescriptor property) =>
-            property.Id.StartsWith("resource/", StringComparison.Ordinal) ? 3 :
-            property.Id.StartsWith("layout.", StringComparison.Ordinal) ||
-                property.Property?.OwnerType == typeof(LayoutElement) ? 1 :
-            property.Property is { } descriptor && (descriptor.ValueOptions & PropertyValueOptions.Styleable) != 0 ? 2 : 4;
+        public string? Describe(string id) => _rows.TryGetValue(id, out var item) && item.Mixed ? "Mixed" : null;
+        internal Type? ValueType(string id) => _rows.GetValueOrDefault(id)?.Row.Descriptor.ValueType;
+
+        public bool TryEdit(string id, PropertyValueLayer value, out bool changed, out string? error)
+        {
+            changed = false;
+            if (!selection.AsSpan().SequenceEqual(session.SelectedIds.AsSpan()))
+            {
+                error = "The selection has changed.";
+                return false;
+            }
+            Project();
+            if (!_rows.TryGetValue(id, out var item))
+            {
+                error = "This property is unavailable for the selection.";
+                return false;
+            }
+            var edits = ImmutableArray.CreateBuilder<DesignEdit>(selection.Length);
+            foreach (Guid target in selection)
+            {
+                var inspection = (DesignInspection)session.Inspect(target);
+                object? next = value.Value;
+                if (next is PropertyValueTransform transform)
+                {
+                    var original = inspection.GetProperties().Single(row => row.Descriptor.Id == id).Value.EffectiveValue;
+                    try { next = transform.Apply(original); }
+                    catch (Exception failure) when (failure is ArgumentException or FormatException)
+                    {
+                        error = failure.Message;
+                        return false;
+                    }
+                }
+                if (!inspection.TryPrepare(item.Row.Descriptor, next, !value.HasValue, out var edit, out error))
+                {
+                    return false;
+                }
+                edits.Add(edit!);
+            }
+            long revision = session.DocumentRevision;
+            bool accepted = session.TryApply(edits.Count == 1 ? edits[0] :
+                new DesignEdit.Batch("Edit " + item.Row.Descriptor.Name, edits.MoveToImmutable()), out error);
+            changed = accepted && revision != session.DocumentRevision;
+            return accepted;
+        }
+
+        private void Project()
+        {
+            long version = session.InspectionVersion;
+            if (_projectedVersion == version) { return; }
+            _rows.Clear();
+            for (int index = 0; index < selection.Length; index++)
+            {
+                Guid target = selection[index];
+                if (!session.Realization.Model.Contains(target, session.Document.Window.Id)) { _rows.Clear(); break; }
+                var rows = session.Inspect(target).GetProperties();
+                if (index == 0)
+                {
+                    foreach (PropertyRow row in rows)
+                    {
+                        if (selection.Length == 1 || row.Descriptor.Property is not null)
+                        {
+                            _rows.Add(row.Descriptor.Id, new(row, false));
+                        }
+                    }
+                    continue;
+                }
+
+                var candidates = rows.ToDictionary(row => row.Descriptor.Id, StringComparer.Ordinal);
+                foreach (var (id, current) in _rows.ToArray())
+                {
+                    if (!candidates.TryGetValue(id, out var next) || current.Row.Descriptor != next.Descriptor)
+                    {
+                        _rows.Remove(id);
+                        continue;
+                    }
+                    var value = current.Row.Value;
+                    bool mixed = current.Mixed || value != next.Value ||
+                        (value.EffectiveValue is double a && next.Value.EffectiveValue is double b &&
+                            BitConverter.DoubleToInt64Bits(a) != BitConverter.DoubleToInt64Bits(b));
+                    if (!value.Local.HasValue && next.Value.Local.HasValue) { value = value with { Local = next.Value.Local }; }
+                    _rows[id] = new(current.Row with { Value = value }, mixed);
+                }
+            }
+            _projectedVersion = version;
+        }
+
+        internal static InspectorCategory Category(PropertyRowDescriptor descriptor)
+        {
+            string id = descriptor.Id;
+            string name = descriptor.Property?.Name ?? descriptor.Name;
+            if (name.StartsWith("Accessible", StringComparison.Ordinal) || name is "IsTabStop" or "TabIndex" or "Focusable")
+            {
+                return InspectorCategory.Accessibility;
+            }
+            if (name.Contains("TextFormat", StringComparison.Ordinal) || name.Contains("Font", StringComparison.Ordinal))
+            {
+                return InspectorCategory.Typography;
+            }
+            if (id.StartsWith("layout.", StringComparison.Ordinal) || id.StartsWith("slot/", StringComparison.Ordinal) ||
+                descriptor.Property?.OwnerType == typeof(LayoutElement) || name.Contains("client size", StringComparison.Ordinal))
+            {
+                return InspectorCategory.Layout;
+            }
+            if (id.StartsWith("resource/", StringComparison.Ordinal) || name is "Template" or "Opacity" ||
+                descriptor.Property is { } property && (property.ValueOptions & PropertyValueOptions.Styleable) != 0)
+            {
+                return InspectorCategory.Appearance;
+            }
+            if (name.StartsWith("Is", StringComparison.Ordinal) || name is "Minimum" or "Maximum" or "Step" or "Value")
+            {
+                return InspectorCategory.Behavior;
+            }
+            return id.StartsWith("designer/", StringComparison.Ordinal) || name is "Title" or "Text" or "Name"
+                ? InspectorCategory.General : InspectorCategory.Advanced;
+        }
+
+        internal enum InspectorCategory { General, Layout, Appearance, Typography, Behavior, Accessibility, Advanced }
+        private sealed record Projection(PropertyRow Row, bool Mixed);
     }
 
     private static string EventTypeName(Type type)
