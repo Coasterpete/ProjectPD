@@ -141,21 +141,30 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 ## M6 Phase B data binding, animation, multi-window projects, and application development infrastructure
 
-- Establish the application development contracts and authoring needed for binding, animation, and projects with multiple windows.
+- Add typed binding, observable collections, shared commands, scoped shortcuts, and property animation to the portable runtime.
+- Extend Designer with project tabs, multi-form generation, shared resource validation, and application shell authoring. Keep `.pdform` versions 1 and 2 usable alongside version 3. [Approved proposal](docs/M6PhaseBProposal.md) · [Implementation and verification](docs/M6PhaseB.md)
 
-## M6 Phase C advanced mathematical and vector authoring
+## M6 Phase C advanced visual authoring, typography, and mathematical editing
 
-- Extend mathematical and vector authoring, including exact spline refinement and the advanced shared-region graph and timeline model.
+- Establish functional Designer appearance, typography, vector authoring, exact spline refinement, synchronized graph and timeline editing, and the generated C# learning workflow.
 
-## M7 SDK distribution, application integration, and qualification
+## M6 Phase D Professional UI Polish and Production Readiness
 
-- Qualify SDK packaging and integration in independent applications after owner review.
+- Add replaceable light and dark reference themes, reusable artboard and runtime grids, clearer mathematical editors, and checkout discovery for generated projects. Windows automated verification and owner acceptance are tracked in the [Phase D completion report](docs/M6PhaseD.md). The [final M6 efficiency report](docs/M6Efficiency.md) records the grid replay optimization and artifact retention policy.
 
-## M8 Linux platform integration
+## M7 SDK packaging, distribution, and application integration
+
+- Package and qualify the SDK in independent applications after owner review. Provide per-architecture distributions with separate symbol packages.
+
+## M8 GPU acceleration and rendering hardware abstraction
+
+- Add a rendering hardware abstraction and qualify an accelerated rendering backend. Maintain CPU rendering as a supported backend.
+
+## M9 Linux platform integration
 
 - Implement and qualify a Linux backend when a suitable development and verification environment is available.
 
-## M9 macOS platform integration
+## M10 macOS platform integration
 
 - Implement and qualify a macOS backend when a suitable development and verification environment is available.
 

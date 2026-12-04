@@ -16,6 +16,11 @@ internal sealed partial class DesignerWorkspace
     {
         DesignGraph? graph = entry.Value.LiteralValue as DesignGraph;
         DesignTimeline? timeline = entry.Value.LiteralValue as DesignTimeline;
+        if ((graph?.SharedRegions ?? timeline?.SharedRegions) is not null)
+        {
+            OpenSharedRegionWorkspace(entry);
+            return;
+        }
         DesignPlotView view = graph?.View ?? timeline!.View;
         var page = new DockPanel();
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = 36 };
@@ -63,6 +68,18 @@ internal sealed partial class DesignerWorkspace
         toolbar.AddChild(ActionButton("Zoom in", new(() => Zoom(.8))));
         toolbar.AddChild(ActionButton("Zoom out", new(() => Zoom(1.25))));
         toolbar.AddChild(ActionButton("Remove series or channel", new(Remove)));
+        if (graph is { Series.IsEmpty: true } || timeline is { Channels.IsEmpty: true })
+        {
+            toolbar.AddChild(ActionButton("Shared regions…", new(() =>
+            {
+                if (!(graph is { Series.IsEmpty: true } || timeline is { Channels.IsEmpty: true }))
+                {
+                    status.Text = "Create an empty graph or timeline resource for a shared partition.";
+                    return;
+                }
+                InstallSharedRegionExample(entry);
+            })));
+        }
 
         fields.AddChild(Label(graph is null ? "Channel" : "Series")); fields.AddChild(selector);
         fields.AddChild(legend);

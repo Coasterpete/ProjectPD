@@ -56,13 +56,19 @@ public sealed partial class CSharpFormGenerator
                 var value = _library.Get(id);
                 string expression = value switch
                 {
-                    CompiledGraph graph => Graph(graph, (DesignGraph)resource.Value.LiteralValue!, codec, path),
-                    CompiledTimeline timeline => Timeline(timeline, codec, path),
+                    CompiledGraph graph => resource.Value.LiteralValue is DesignGraph { SharedRegions: { } sharedGraph }
+                        ? SharedRegions(sharedGraph, graph.Shared!, codec, path) : Graph(graph, (DesignGraph)resource.Value.LiteralValue!, codec, path),
+                    CompiledTimeline timeline => resource.Value.LiteralValue is DesignTimeline { SharedRegions: { } sharedTimeline }
+                        ? SharedRegions(sharedTimeline, timeline.Shared!, codec, path) : Timeline(timeline, codec, path),
                     CompiledStyle style => Style(style, (DesignStyle)resource.Value.LiteralValue!, codec, path),
                     ControlTheme => Theme((DesignTheme)resource.Value.LiteralValue!, codec, path),
                     ControlTemplate template => $"global::PD.Controls.ControlTemplate.FromDefinition({Source(_library.Appearances[template])})",
                     _ => Source(value)
                 };
+                if (hosted && sharedResources.Contains(id))
+                {
+                    expression = $"__GetShared(new global::System.Guid(\"{id:D}\"), () => {expression})";
+                }
                 _advancedResources.Line($"var {local} = {expression};");
                 _libraryNames.Add(id, local);
                 return local;
@@ -94,7 +100,9 @@ public sealed partial class CSharpFormGenerator
             }
             if (theme.StyleIds.IsDefault) { throw Mapping(document.Window.Id, path); }
             string styles = string.Join(", ", theme.StyleIds.Select(id => LibraryExpression(id, codec)));
-            return $"new global::PD.Themes.ControlTheme({palette}, new global::PD.Themes.StyleSheet({styles}))";
+            string authored = $"new global::PD.Themes.ControlTheme({palette}, new global::PD.Themes.StyleSheet({styles}))";
+            return theme.ReferenceDark is bool dark
+                ? $"global::PD.Controls.ReferenceControlThemes.{(dark ? "Dark" : "Light")}.WithOverlay({authored})" : authored;
         }
 
         private string Style(CompiledStyle style, DesignStyle authored, ValueCodec codec, string path)
@@ -145,6 +153,17 @@ public sealed partial class CSharpFormGenerator
             $"global::System.Collections.Immutable.ImmutableArray.Create<{ValueCodec.TypeName(itemType)}>(" +
             string.Join(", ", entries) + ")";
 
+        private string SharedRegions(DesignSharedRegions value, CompiledSharedRegions runtime, ValueCodec codec, string path)
+        {
+            string boundaries = codec.Source(typeof(ImmutableArray<SharedRegionBoundary>), value.Boundaries, path, Asset);
+            var channels = value.Channels.Select(channel =>
+                $"new global::PD.Geometry.SharedRegionChannel({ValueCodec.Quote(channel.Id)}, {ValueCodec.Quote(channel.Name)}, " +
+                $"[{string.Join(", ", channel.Functions.Select(function => Scalar(function, codec, path)))}], " +
+                $"{codec.Source(typeof(ImmutableArray<SharedRegionJoin>), channel.Joins, path, Asset)})");
+            string styles = ArrayExpression(typeof(PlotAppearance), runtime.Appearances.Select(paint => PlotStroke(paint, codec, path)));
+            return $"(new global::PD.Geometry.SharedRegionModel({boundaries}, [{string.Join(", ", channels)}]), {styles})";
+        }
+
         private string PlotStroke(PlotAppearance paint, ValueCodec codec, string path) =>
             $"new global::PD.Controls.PlotAppearance({codec.Source(typeof(DrawingBrush), paint.Brush, path, Asset)}, " +
             $"{codec.Source(typeof(StrokeStyle), paint.Stroke, path, Asset)})";
@@ -162,6 +181,10 @@ public sealed partial class CSharpFormGenerator
             DesignScalarFunction.Piecewise pieces => "new global::PD.Geometry.PiecewiseScalarFunction([" +
                 string.Join(", ", pieces.Segments.Select(piece => Scalar(piece, codec, path))) +
                 $"], {Source(typeof(ScalarBoundary), pieces.Boundary)}, {(pieces.AllowDiscontinuities ? "true" : "false")})",
+            DesignScalarFunction.Restriction restriction => $"new global::PD.Geometry.ScalarRegion({Scalar(restriction.Function, codec, path)}, " +
+                $"{Source(typeof(ParameterInterval), restriction.Domain)})",
+            DesignScalarFunction.Remap map => $"new global::PD.Geometry.ScalarDomainMap({Scalar(map.Function, codec, path)}, " +
+                $"{Source(typeof(ParameterInterval), map.SourceDomain)}, {Source(typeof(ParameterInterval), map.Domain)})",
             DesignScalarFunction.Keyframes keys when keys.Interpolation == TimelineInterpolation.CubicHermite =>
                 $"global::PD.Geometry.PiecewiseScalarFunction.CubicHermite({Source(typeof(ImmutableArray<GraphKeyframe>), keys.Keys)}, " +
                 $"{Source(typeof(ScalarBoundary), keys.Boundary)})",
@@ -180,16 +203,28 @@ public sealed partial class CSharpFormGenerator
         {
             string path = "$.library." + id.ToString("D");
             string collection = LibraryExpression(id, codec);
-            var (view, axes, member) = _library.Get(id) switch
+            var (view, axes, member, shared) = _library.Get(id) switch
             {
-                CompiledGraph graph => (graph.View, graph.Axes, "Series"),
-                CompiledTimeline timeline => (timeline.View, timeline.Axes, "Channels"),
+                CompiledGraph graph => (graph.View, graph.Axes, "Series", graph.Shared is not null),
+                CompiledTimeline timeline => (timeline.View, timeline.Axes, "Channels", timeline.Shared is not null),
                 _ => throw Mapping(document.Window.Id, path)
             };
             output.Line($"{target}.Viewport = {Source(typeof(PlotViewport), view.Viewport, codec, path)};");
             output.Line($"{target}.AxisAppearance = {Source(typeof(PlotAxisAppearance), axes, codec, path)};");
             output.Line($"{target}.Position = {Source(typeof(double?), view.Position, codec, path)};");
-            output.Line($"{target}.{member} = {collection};");
+            if (shared)
+            {
+                output.Line($"{target}.SharedRegions = {collection}.Item1;");
+                output.Line($"{target}.SharedRegionStyles = {collection}.Item2;");
+            }
+            else { output.Line($"{target}.{member} = {collection};"); }
+            if (view.SharedRegionDisplay is { } display)
+            {
+                output.Line($"{target}.HorizontalUnit = {ValueCodec.Quote(display.HorizontalUnit)};");
+                output.Line($"{target}.VerticalUnit = {ValueCodec.Quote(display.VerticalUnit)};");
+                output.Line($"{target}.ShowGrid = {(display.ShowGrid ? "true" : "false")};");
+                output.Line($"{target}.ShowAxisLabels = {(display.ShowLabels ? "true" : "false")};");
+            }
         }
     }
 }

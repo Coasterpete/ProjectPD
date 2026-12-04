@@ -1,14 +1,18 @@
 using System.Collections.Immutable;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PD.Controls;
 using PD.Core;
 using PD.Designer;
+using PD.Designer.App;
 using PD.Geometry;
 using PD.Input;
 using PD.Layout;
 using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Skia;
+using PD.Serialization;
+using PD.Serialization.CSharp;
 using PD.Themes;
 
 namespace PD.Tests;
@@ -428,6 +432,132 @@ public sealed class DesignerTests
     }
 
     [TestMethod]
+    public void ToolboxPreviewsAndPlacesCompactControlsInWindowAndStackSlots()
+    {
+        using var scene = new DesignerScene(DesignControlRegistry.CreateApplicationCatalog());
+        scene.Tool = "pd.graph-editor";
+        var rootDrop = DesignPlacement.Find(scene.Session, new(240, 155), scene.Tool, null,
+            scene.Surface.Options, false, 1, 1)!;
+        Assert.AreEqual(new Rect2D(0, 0, 390, 310), rootDrop.Preview);
+        Assert.AreEqual<Rect2D?>(new Rect2D(0, 0, 275, 185), rootDrop.Footprint);
+        Assert.AreEqual("Window content", rootDrop.Label);
+
+        scene.ToolDrag(new(240, 155));
+        var graph = scene.Session.Document.Window.Content!;
+        Assert.IsTrue(scene.Session.Realization.Snapshot.TryGetPlacement(scene.Session.Realization.Visuals[graph.Id], out var graphSlot));
+        Assert.AreEqual(rootDrop.Footprint!.Value, graphSlot.ArrangedBounds);
+        Assert.IsTrue(scene.Session.TryUndo(out var error), error);
+        scene.Publish();
+
+        scene.Tool = "pd.stack-panel";
+        scene.ToolDrag(new(180, 110));
+        var stack = scene.Session.Document.Window.Content!;
+        Assert.IsEmpty(stack.Properties);
+        scene.Tool = "pd.button";
+        var stackDrop = DesignPlacement.Find(scene.Session, new(180, 110), scene.Tool, null,
+            scene.Surface.Options, false, 1, 1)!;
+        Assert.AreEqual(1d, stackDrop.Preview.Height);
+        Assert.AreEqual<Rect2D?>(new Rect2D(0, 0, 112, 34), stackDrop.Footprint);
+        scene.ToolDrag(new(180, 110));
+        var button = scene.Session.Document.Window.Content!.Children.Single().Element;
+        Assert.IsTrue(scene.Session.Realization.Snapshot.TryGetPlacement(scene.Session.Realization.Visuals[button.Id], out var buttonSlot));
+        Assert.AreEqual(stackDrop.Footprint!.Value, buttonSlot.ArrangedBounds);
+    }
+
+    [TestMethod]
+    public void ToolboxTitleBarAndFirstDockedControlUseTheirPreviewedEdges()
+    {
+        using var scene = new DesignerScene(DesignControlRegistry.CreateApplicationCatalog());
+        scene.Tool = "pd.window-title-bar";
+        scene.ToolDrag(new(190, 150));
+        Guid title = scene.Session.SelectedIds.Single();
+        Assert.IsTrue(scene.Session.Realization.Snapshot.TryGetPlacement(scene.Session.Realization.Visuals[title], out var titleSlot));
+        Assert.AreEqual(new Rect2D(0, 0, 390, 35), titleSlot.ArrangedBounds);
+        Assert.IsTrue(scene.Session.TryUndo(out var error), error);
+        scene.Publish();
+
+        scene.Tool = "pd.dock-panel";
+        scene.ToolDrag(new(190, 150));
+        scene.Tool = "pd.button";
+        var drop = DesignPlacement.Find(scene.Session, new(365, 150), scene.Tool, null,
+            scene.Surface.Options, false, 1, 1)!;
+        Assert.AreEqual<Rect2D?>(new Rect2D(278, 0, 112, 34), drop.Footprint);
+        scene.ToolDrag(new(365, 150));
+        Guid button = scene.Session.SelectedIds.Single();
+        Assert.IsTrue(scene.Session.Realization.Snapshot.TryGetPlacement(scene.Session.Realization.Visuals[button], out var buttonSlot));
+        Assert.AreEqual(drop.Footprint!.Value, buttonSlot.ArrangedBounds);
+    }
+
+    [TestMethod]
+    public void SpecializedToolsPreviewOnlyCompatibleSlots()
+    {
+        using var scene = new DesignerScene(DesignControlRegistry.CreateApplicationCatalog());
+        scene.Tool = "pd.context-menu";
+        scene.ToolDrag(new(150, 110));
+        Assert.IsNull(scene.Session.Document.Window.Content);
+        StringAssert.Contains(scene.Surface.LastInteractionError!, "Hierarchy");
+        scene.Tool = "pd.grid";
+        scene.ToolDrag(new(150, 110));
+        var grid = scene.Session.Document.Window.Content!;
+
+        Assert.IsNull(Find("pd.menu-item", new(90, 80)));
+        Assert.AreEqual("context-menu", Find("pd.context-menu", new(90, 80))!.Site.SlotId);
+        var splitter = Find("pd.grid-splitter", new(355, 70))!;
+        Assert.AreEqual(grid.Id, splitter.Site.ParentId);
+        Assert.AreEqual(new DesignLiteral<int>(0), splitter.Properties[BuiltInDesignControls.Column]);
+        Assert.AreEqual(new DesignLiteral<int>(0), splitter.InitialProperties["track-index"]);
+        Assert.AreEqual(new DesignLiteral<GridResizeAxis>(GridResizeAxis.Columns), splitter.InitialProperties["axis"]);
+        Assert.AreEqual(12d, splitter.Footprint!.Value.Width);
+        scene.Tool = "pd.grid-splitter";
+        scene.ToolDrag(new(355, 70));
+        Assert.AreEqual(0, ((GridSplitter)scene.Session.Realization.Visuals[scene.Session.SelectedIds.Single()]).TrackIndex);
+
+        DesignDrop? Find(string type, Point2D point) => DesignPlacement.Find(scene.Session, point, type, null,
+            scene.Surface.Options, false, 1, 1);
+    }
+
+    [TestMethod]
+    public void ManagedResizeSnapsOnlyWhenRequestedAndKeepsExactUnsnappedValues()
+    {
+        using var scene = new DesignerScene { Tool = "pd.graph-editor" };
+        scene.ToolDrag(new(180, 110));
+        Guid graph = scene.Session.SelectedIds.Single();
+
+        scene.Press(scene.AuthoredPoint(graph, new(137.5, 185)));
+        var end = scene.AuthoredPoint(graph, new(137.5, 190.75));
+        scene.Move(end);
+        scene.Release(end);
+        Assert.AreEqual(192d, Read<double?>(scene.Session.Document.Window.Content!, "height"));
+        scene.Publish();
+
+        scene.Press(scene.AuthoredPoint(graph, new(137.5, 192)), KeyModifiers.Shift);
+        end = scene.AuthoredPoint(graph, new(137.5, 197.5625));
+        scene.Move(end, KeyModifiers.Shift);
+        scene.Release(end, KeyModifiers.Shift);
+        var resized = scene.Session.Document.Window.Content!;
+        Assert.AreEqual(BitConverter.DoubleToInt64Bits(197.5625), BitConverter.DoubleToInt64Bits(Read<double?>(resized, "height")!.Value));
+        Assert.AreEqual(275d, Read<double?>(resized, "width"));
+    }
+
+    [TestMethod]
+    public void EmptyControlHintIsRecordedOnlyOnTheDesignArtboard()
+    {
+        using var scene = new DesignerScene { Tool = "pd.graph-editor" };
+        scene.ToolDrag(new(180, 110));
+        var document = scene.Session.Document;
+        const string hint = "Assign a graph resource";
+        Assert.IsTrue(HasHint());
+        Assert.IsTrue(scene.Surface.TrySetMode(DesignerMode.Preview, out var error), error);
+        scene.Publish();
+        Assert.IsFalse(HasHint());
+        Assert.AreSame(document, scene.Session.Document);
+        Assert.IsEmpty(((GraphEditor)((ContentControl)scene.Surface.Children[0]).Content!).Series);
+
+        bool HasHint() => scene.Input.PresentedSnapshot!.Commands.Commands.ToArray()
+            .OfType<DrawingCommand.TextDraw>().Any(command => command.Layout.Text == hint);
+    }
+
+    [TestMethod]
     public void CanvasMultiSelectionMovesTogetherAndCaptureLossDropsTheDraft()
     {
         using var scene = new DesignerScene();
@@ -443,10 +573,13 @@ public sealed class DesignerTests
         scene.Press(second, KeyModifiers.Control);
         scene.Release(second);
         CollectionAssert.AreEqual(new[] { one, two }, scene.Session.SelectedIds.ToArray());
+        var original = scene.Session.Document;
+        long revision = scene.Session.DocumentRevision;
         var target = first + new Vector2D(20.5, 13.25);
         scene.Press(first);
         scene.Move(target, KeyModifiers.Shift);
         scene.Release(target, KeyModifiers.Shift);
+        Assert.AreEqual(revision + 1, scene.Session.DocumentRevision);
         Assert.AreEqual(44.5, Read<double>(scene.Session.Realization.Model.Get(one).Element, "layout.canvas.left"), 1e-9);
         Assert.AreEqual(190.5, Read<double>(scene.Session.Realization.Model.Get(two).Element, "layout.canvas.left"), 1e-9);
 
@@ -458,7 +591,147 @@ public sealed class DesignerTests
         scene.Input.CaptureLost(scene.Peer, InputFixture.Mouse);
         scene.Release(first + new Vector2D(18, 15));
         Assert.AreSame(current, scene.Session.Document);
+        Assert.IsTrue(scene.Session.TryUndo(out var error), error);
+        Assert.AreSame(original, scene.Session.Document);
+        Assert.IsTrue(scene.Session.TryRedo(out error), error);
+        Assert.AreSame(current, scene.Session.Document);
     }
+
+    [TestMethod]
+    public void ToolboxUsesDocumentCoordinatesOnANewCanvasAfterPanAndZoom()
+    {
+        var appearance = new DesignerAppearance();
+        using var workspace = new DesignerWorkspace(new M6AuthoringTests.QueueDispatcher(), appearance);
+        var document = workspace.Session.Document;
+        Assert.IsFalse(workspace.Session.CanUndo);
+        using var scene = new DesignerScene(document: document);
+        scene.Surface.Options = scene.Surface.Options with { SnapToGrid = false, SnapToAlignment = false };
+        scene.Surface.View = new(.5, new(24, 32));
+        scene.Publish();
+
+        scene.Tool = "pd.button";
+        scene.ToolDrag(new(168.25, 78.5));
+        scene.Tool = "pd.graph-editor";
+        scene.ToolDrag(new(326.125, 158.25));
+        var canvas = scene.Session.Document.Window.Content!;
+        Assert.AreEqual(document.Window.Content!.Id, canvas.Id);
+        Assert.HasCount(2, canvas.Children);
+        var button = canvas.Children[0].Element;
+        var graph = canvas.Children[1].Element;
+        Assert.AreEqual(168.25, Read<double>(button, BuiltInDesignControls.Left));
+        Assert.AreEqual(78.5, Read<double>(button, BuiltInDesignControls.Top));
+        Assert.AreEqual(326.125, Read<double>(graph, BuiltInDesignControls.Left));
+        Assert.AreEqual(158.25, Read<double>(graph, BuiltInDesignControls.Top));
+
+        var codec = new DesignDocumentCodec(Registry, appearance.Assets);
+        using var stream = new MemoryStream();
+        codec.Write(stream, scene.Session.Document);
+        stream.Position = 0;
+        var reopened = codec.Read(stream);
+        var generator = new CSharpFormGenerator(Registry);
+        var expected = generator.Generate(scene.Session.Document, new("Freeform"));
+        var actual = generator.Generate(reopened, new("Freeform"));
+        string source = Encoding.UTF8.GetString(actual.Files.Single(file => file.RelativePath.EndsWith(".g.cs", StringComparison.Ordinal)).Bytes.AsSpan());
+        StringAssert.Contains(source, "Canvas.LeftProperty, 326.125D");
+        StringAssert.Contains(source, "Canvas.TopProperty, 158.25D");
+        CollectionAssert.AreEqual(expected.Files.Select(file => file.RelativePath).ToArray(),
+            actual.Files.Select(file => file.RelativePath).ToArray());
+        foreach (var (before, after) in expected.Files.Zip(actual.Files))
+        {
+            CollectionAssert.AreEqual(before.Bytes.ToArray(), after.Bytes.ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void MarqueeSelectsVisibleCanvasSiblingsAndSupportsAdditiveDragAndCancellation()
+    {
+        using var scene = new DesignerScene();
+        Guid canvas = Place(scene.Session, "pd.canvas");
+        Guid first = Place(scene.Session, "pd.button", canvas, "children", properties: Position(25, 30));
+        Guid second = Place(scene.Session, "pd.text-box", canvas, "children", 1, Position(30, 90));
+        Guid third = Place(scene.Session, "pd.button", canvas, "children", 2, Position(250, 170));
+        _ = Place(scene.Session, "pd.button", canvas, "children", 3,
+            Position(50, 45).Add("visibility", new DesignLiteral<Visibility>(Visibility.Hidden)));
+        Assert.IsTrue(scene.Session.TrySelect([third]));
+        scene.Publish();
+        var document = scene.Session.Document;
+        long revision = scene.Session.DocumentRevision;
+
+        var upperLeft = scene.ToViewport(new(12, 17));
+        var lowerRight = scene.ToViewport(new(145, 130));
+        scene.Press(upperLeft);
+        scene.Move(lowerRight);
+        scene.Publish();
+        CollectionAssert.AreEqual(new[] { third }, scene.Session.SelectedIds.ToArray());
+        Assert.IsTrue(scene.Input.PresentedSnapshot!.Commands.Commands.ToArray().OfType<DrawingCommand.Rectangle>()
+            .Any(command => command.Brush is SolidBrush { Color.Alpha: 32 }));
+        scene.Release(lowerRight);
+        CollectionAssert.AreEqual(new[] { first, second }, scene.Session.SelectedIds.ToArray());
+        Assert.AreSame(document, scene.Session.Document);
+        Assert.AreEqual(revision, scene.Session.DocumentRevision);
+
+        var afterThird = scene.ToViewport(new(378, 220));
+        var beforeThird = scene.ToViewport(new(242, 160));
+        scene.Press(afterThird, KeyModifiers.Control);
+        scene.Move(beforeThird, KeyModifiers.Control);
+        scene.Release(beforeThird, KeyModifiers.Control);
+        CollectionAssert.AreEqual(new[] { first, second, third }, scene.Session.SelectedIds.ToArray());
+
+        scene.Press(upperLeft);
+        scene.Move(lowerRight);
+        scene.Key(Key.Escape);
+        scene.Release(lowerRight);
+        CollectionAssert.AreEqual(new[] { first, second, third }, scene.Session.SelectedIds.ToArray());
+        Assert.IsFalse(scene.Peer.Captured);
+
+        scene.Click(scene.AuthoredPoint(second, new(20, 17)));
+        CollectionAssert.AreEqual(new[] { second }, scene.Session.SelectedIds.ToArray());
+        Assert.AreSame(document, scene.Session.Document);
+    }
+
+    [TestMethod]
+    public void CanvasAlignmentAndOffsetDuplicationEachCommitAsOneUndoableEdit()
+    {
+        using var scene = new DesignerScene();
+        Guid canvas = Place(scene.Session, "pd.canvas");
+        Guid first = Place(scene.Session, "pd.button", canvas, "children", properties: Position(20.125, 30.25));
+        Guid primary = Place(scene.Session, "pd.text-box", canvas, "children", 1, Position(145.625, 110.75));
+        Assert.IsTrue(scene.Session.TrySelect([first, primary]));
+        var beforeAlignment = scene.Session.Document;
+        long revision = scene.Session.DocumentRevision;
+        Apply(scene.Session, scene.Surface.CreateAlignmentEdit(CanvasAlignment.Right)!);
+        Assert.AreEqual(revision + 1, scene.Session.DocumentRevision);
+        Assert.AreEqual(203.625, Canvas.GetLeft(scene.Session.Realization.Visuals[first]));
+        Assert.AreEqual(30.25, Canvas.GetTop(scene.Session.Realization.Visuals[first]));
+        Assert.AreEqual(145.625, Canvas.GetLeft(scene.Session.Realization.Visuals[primary]));
+        var aligned = scene.Session.Document;
+        Assert.IsTrue(scene.Session.TryUndo(out var error), error);
+        Assert.AreSame(beforeAlignment, scene.Session.Document);
+        Assert.IsTrue(scene.Session.TryRedo(out error), error);
+        Assert.AreSame(aligned, scene.Session.Document);
+
+        revision = scene.Session.DocumentRevision;
+        Apply(scene.Session, scene.Surface.CreateDuplicateEdit());
+        Assert.AreEqual(revision + 1, scene.Session.DocumentRevision);
+        var copied = scene.Session.SelectedIds.ToArray();
+        Assert.HasCount(2, copied);
+        Assert.AreNotEqual(first, copied[0]);
+        Assert.AreNotEqual(primary, copied[1]);
+        Assert.AreEqual(219.625, Canvas.GetLeft(scene.Session.Realization.Visuals[copied[0]]));
+        Assert.AreEqual(46.25, Canvas.GetTop(scene.Session.Realization.Visuals[copied[0]]));
+        Assert.AreEqual(161.625, Canvas.GetLeft(scene.Session.Realization.Visuals[copied[1]]));
+        Assert.AreEqual(126.75, Canvas.GetTop(scene.Session.Realization.Visuals[copied[1]]));
+        var duplicated = scene.Session.Document;
+        Assert.IsTrue(scene.Session.TryUndo(out error), error);
+        Assert.AreSame(aligned, scene.Session.Document);
+        CollectionAssert.AreEqual(new[] { first, primary }, scene.Session.SelectedIds.ToArray());
+        Assert.IsTrue(scene.Session.TryRedo(out error), error);
+        Assert.AreSame(duplicated, scene.Session.Document);
+        CollectionAssert.AreEqual(copied, scene.Session.SelectedIds.ToArray());
+    }
+
+    private static ImmutableDictionary<string, DesignValue> Position(double x, double y) => BuiltInDesignControls.Values(
+        (BuiltInDesignControls.Left, new DesignLiteral<double>(x)), (BuiltInDesignControls.Top, new DesignLiteral<double>(y)));
 
     [TestMethod]
     public void PreviewAttachmentCallbackFailureRestoresPresentedDesignAndDisposesOnce()
@@ -559,10 +832,10 @@ public sealed class DesignerTests
         internal string Tool { get; set; } = "pd.canvas";
         internal Point2D ToolPoint => new(46, 23);
 
-        internal DesignerScene(DesignControlRegistry? registry = null)
+        internal DesignerScene(DesignControlRegistry? registry = null, DesignDocument? document = null)
         {
             var dispatcher = new RetainedVisualTests.TestDispatcher();
-            Session = Create(registry: registry, dispatcher: dispatcher);
+            Session = Create(document: document, registry: registry, dispatcher: dispatcher);
             Surface = new(Session);
             var pane = new DockPanel();
             var toolbox = new Button { Width = 96, Height = 40, VerticalAlignment = LayoutAlignment.Start };

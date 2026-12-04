@@ -300,7 +300,7 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
     private sealed class TypefaceCache : IDisposable
     {
         private const int MaximumEntries = 64;
-        private Dictionary<FontFaceId, SKTypeface>? _faces;
+        private Dictionary<(FontFaceId, string), SKTypeface>? _faces;
         private long _hits, _misses, _created;
         private int _bytes;
         internal ResourceCacheStatistics Statistics => new(_hits, _misses, _created, 0, _faces?.Count ?? 0, _bytes);
@@ -308,7 +308,7 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
         internal BorrowedResource<SKTypeface> Get(FontFace face)
         {
             _faces ??= [];
-            if (_faces.TryGetValue(face.Id, out SKTypeface? result))
+            if (_faces.TryGetValue(face.InstanceKey, out SKTypeface? result))
             {
                 _hits++;
                 return new(result, owned: false);
@@ -320,7 +320,7 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
             bool owned = face.Data.Length > CacheBytes - _bytes || _faces.Count == MaximumEntries;
             if (!owned)
             {
-                try { _faces.Add(face.Id, result); }
+                try { _faces.Add(face.InstanceKey, result); }
                 catch { result.Dispose(); throw; }
                 _bytes += face.Data.Length;
             }

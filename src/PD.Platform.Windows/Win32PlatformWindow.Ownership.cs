@@ -17,6 +17,11 @@ internal sealed partial class Win32PlatformWindow
     internal static void ValidateOptions(WindowOptions options, WindowsPlatformBackend backend)
     {
         if (!Enum.IsDefined(options.Chrome)) { throw new ArgumentOutOfRangeException(nameof(options.Chrome)); }
+        if (!Enum.IsDefined(options.StartupPlacement) ||
+            options.StartupPlacement == WindowStartupPlacement.CenterOwner && options.Owner is null)
+        {
+            throw new ArgumentException("CenterOwner placement requires an owner.", nameof(options));
+        }
         if (options.MinimumClientSize is { } min && (min.Width <= 0 || min.Height <= 0))
         {
             throw new ArgumentOutOfRangeException(nameof(options.MinimumClientSize));

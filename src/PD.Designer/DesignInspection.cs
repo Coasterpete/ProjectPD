@@ -61,7 +61,7 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
                 string? key = authored switch
                 {
                     DesignResourceReference legacy => legacy.Key,
-                    DesignResourceIdReference reference => document.ResourceLibrary[reference.Id].Name,
+                    DesignResourceIdReference reference => session.Realization.Model.Resources.Entries[reference.Id].Name,
                     _ => null
                 };
                 rows.Add(LocalRow(Resource + property.Id, property.DisplayName + " key", typeof(string), key, key is not null, null));

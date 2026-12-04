@@ -26,8 +26,6 @@ internal sealed class VectorWorkspaceSurface : Control
     private Drag? _drag;
     private DesignerView _view = new(1, new(14, 14));
     private ImmutableArray<VectorPoint> _points = [];
-    private readonly HashSet<Guid> _hidden = [];
-    private readonly HashSet<Guid> _locked = [];
 
     internal VectorWorkspaceSurface(DesignVectorArtwork artwork, Func<DesignVectorArtwork, VectorAsset> compile)
     {
@@ -80,24 +78,10 @@ internal sealed class VectorWorkspaceSurface : Control
     internal event Action? PointSelectionChanged;
     internal event Action<string>? Rejected;
     internal Func<DesignVectorArtwork, bool>? Committing { get; set; }
-    internal bool IsHidden(Guid id) => _hidden.Contains(id);
-    internal bool IsLocked(Guid id) => _locked.Contains(id);
     internal VectorPoint? ActivePoint => _points.Length == 1 ? _points[0] : null;
 
-    internal void ToggleLayer(Guid id, bool visibility)
-    {
-        if (id == _artwork.Root.Id || id == Guid.Empty) { return; }
-        var layer = visibility ? _hidden : _locked;
-        if (!layer.Remove(id)) { layer.Add(id); }
-        _drawing = CompileVisible(_artwork);
-        InvalidateRender();
-    }
-
-    internal bool CanEditLayer(Guid id)
-    {
-        var excluded = _locked.Concat(_hidden).ToHashSet();
-        return Nodes(_artwork.Root, excluded).Any(entry => entry.Node.Id == id);
-    }
+    internal bool CanEditLayer(Guid id) => Nodes(_artwork.Root, node => node.IsVisible && !node.IsLocked)
+        .Any(entry => entry.Node.Id == id);
 
     internal bool TryEditSelectedPoint(Point2D value)
     {
@@ -179,7 +163,7 @@ internal sealed class VectorWorkspaceSurface : Control
         context.Pop();
 
         var current = _draft ?? _artwork;
-        foreach (var entry in Nodes(current.Root, _hidden))
+        foreach (var entry in Nodes(current.Root, node => node.IsVisible))
         {
             if (!Selected.Contains(entry.Node.Id)) { continue; }
             Rect2D selectedBounds = Bounds(entry.Node);
@@ -273,8 +257,7 @@ internal sealed class VectorWorkspaceSurface : Control
         ImmutableArray<VectorPoint> points = [];
         if (!creating)
         {
-            var excluded = _locked.Concat(_hidden).ToHashSet();
-            var nodes = Nodes(_artwork.Root, excluded).Reverse().ToArray();
+            var nodes = Nodes(_artwork.Root, node => node.IsVisible && !node.IsLocked).Reverse().ToArray();
             var focused = nodes.FirstOrDefault(entry => entry.Node.Id == Selected.LastOrDefault());
             if (focused.Node is DesignVectorShape shape && focused.World.TryInvert(out inverse))
             {
@@ -428,7 +411,7 @@ internal sealed class VectorWorkspaceSurface : Control
     {
         double x = point.X, y = point.Y;
         double dx = 5 / _view.Zoom, dy = dx;
-        foreach (var entry in Nodes(_artwork.Root, _hidden))
+        foreach (var entry in Nodes(_artwork.Root, node => node.IsVisible))
         {
             if (entry.Node.Id == excluded || entry.Node is not DesignVectorShape) { continue; }
             var bounds = Bounds(entry.Node);
@@ -517,32 +500,22 @@ internal sealed class VectorWorkspaceSurface : Control
 
     internal readonly record struct NodeLocation(DesignVectorNode Node, Affine2D World, Affine2D Parent);
     internal static IEnumerable<NodeLocation> Nodes(DesignVectorGroup root) => Walk(root, Affine2D.Identity);
-    private static IEnumerable<NodeLocation> Nodes(DesignVectorGroup root, HashSet<Guid> excluded) =>
-        Walk(root, Affine2D.Identity, excluded);
+    private static IEnumerable<NodeLocation> Nodes(DesignVectorGroup root, Func<DesignVectorNode, bool> include) =>
+        Walk(root, Affine2D.Identity, include);
 
-    private static IEnumerable<NodeLocation> Walk(DesignVectorNode node, Affine2D parent, HashSet<Guid>? excluded = null)
+    private static IEnumerable<NodeLocation> Walk(DesignVectorNode node, Affine2D parent, Func<DesignVectorNode, bool>? include = null)
     {
-        if (excluded?.Contains(node.Id) == true) { yield break; }
+        if (include?.Invoke(node) == false) { yield break; }
         var world = node.Transform.Then(parent);
         yield return new(node, world, parent);
         if (node is not DesignVectorGroup group) { yield break; }
         foreach (var child in group.Children)
         {
-            foreach (var descendant in Walk(child, world, excluded)) { yield return descendant; }
+            foreach (var descendant in Walk(child, world, include)) { yield return descendant; }
         }
     }
 
-    private VectorAsset CompileVisible(DesignVectorArtwork artwork)
-    {
-        if (_hidden.Count == 0) { return _compile(artwork); }
-        return _compile(artwork with { Root = Filter(artwork.Root) });
-
-        DesignVectorGroup Filter(DesignVectorGroup group) => group with
-        {
-            Children = [.. group.Children.Where(node => !_hidden.Contains(node.Id))
-                .Select(node => node is DesignVectorGroup nested ? Filter(nested) : node)]
-        };
-    }
+    private VectorAsset CompileVisible(DesignVectorArtwork artwork) => _compile(artwork);
 
     private Point2D FromLocal(Point2D value) => new((value.X - _view.Pan.X) / _view.Zoom, (value.Y - _view.Pan.Y) / _view.Zoom);
     private Point2D Local(Point2D value) => new(value.X * _view.Zoom + _view.Pan.X, value.Y * _view.Zoom + _view.Pan.Y);

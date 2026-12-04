@@ -29,6 +29,7 @@ public abstract class RangeControl : Control
     private bool _gestureEdit;
     private ulong _programmaticVersion;
     private TrackFrame? _recorded;
+    private double? _boundPreview;
 
     protected RangeControl() { }
     public double Minimum { get => GetValue(MinimumProperty); set => SetValue(MinimumProperty, value); }
@@ -97,6 +98,7 @@ public abstract class RangeControl : Control
         if (change.Property == IsReadOnlyProperty && IsReadOnly) { FinishGesture(restore: true, release: true); }
         if (change.Property == ValueProperty)
         {
+            _boundPreview = null;
             ValueCommitted();
             ControlEvents.Notify(ValueChanged, this, (double)change.OldValue!, (double)change.NewValue!);
         }
@@ -104,7 +106,7 @@ public abstract class RangeControl : Control
 
     internal virtual void ValueCommitted() { }
     internal bool CanAdjust => IsEffectivelyEnabled && !IsReadOnly;
-    internal double Fraction => Maximum == Minimum ? 0 : (Value - Minimum) / (Maximum - Minimum);
+    internal double Fraction => Maximum == Minimum ? 0 : ((_boundPreview ?? Value) - Minimum) / (Maximum - Minimum);
 
     internal bool Adjust(double delta)
     {
@@ -113,7 +115,7 @@ public abstract class RangeControl : Control
         return next != Value && SetGestureValue(next, snap: true);
     }
 
-    internal bool SetGestureValue(double value, bool snap)
+    internal bool SetGestureValue(double value, bool snap, BindingEditStage stage = BindingEditStage.Commit)
     {
         double bounded = Math.Clamp(value, Minimum, Maximum);
         if (snap && SnapToStep && bounded > Minimum && bounded < Maximum)
@@ -122,10 +124,22 @@ public abstract class RangeControl : Control
             double rounded = Math.Clamp(bounded - residual, Minimum, Maximum);
             bounded = Maximum - bounded < Math.Abs(rounded - bounded) ? Maximum : rounded;
         }
-        if (bounded == Value) { return false; }
+        BindingHandle? binding = GetBinding(ValueProperty);
+        if (binding is null && bounded == Value) { return false; }
         _gestureEdit = true;
         try
         {
+            if (binding is not null)
+            {
+                if (_gesture is not null && stage == BindingEditStage.Change)
+                {
+                    SetBoundPreview(bounded);
+                    return true;
+                }
+                BindingUpdateResult result = EditValue(ValueProperty, bounded, stage, out _);
+                SetBoundPreview(result == BindingUpdateResult.Pending ? bounded : null);
+                return result is BindingUpdateResult.Applied or BindingUpdateResult.Pending;
+            }
             ApplyEdits([PropertyEdit.Write(this, ValueProperty, bounded)], () => _gestureEdit = false);
             return true;
         }
@@ -161,7 +175,11 @@ public abstract class RangeControl : Control
         {
             if (_gesture?.Pointer == e.PointerId && e.Current != this) { FinishGesture(restore: true, release: false); }
         }, handledEventsToo: true);
-        AddHandler(InputEvents.FocusLost, (_, _) => FinishGesture(restore: true, release: true), handledEventsToo: true);
+        AddHandler(InputEvents.FocusLost, (_, _) =>
+        {
+            FinishGesture(restore: true, release: true);
+            if (_boundPreview is double candidate) { _ = SetGestureValue(candidate, false, BindingEditStage.FocusLost); }
+        }, handledEventsToo: true);
         AddHandler(InputEvents.KeyPressed, (_, e) => TrackKey(e, scrollBar));
     }
 
@@ -212,7 +230,7 @@ public abstract class RangeControl : Control
         double fraction = Math.Clamp((coordinate - Start(gesture.Frame.Axis, orientation) - gesture.Grab) / travel, 0, 1);
         if (gesture.Frame.Reversed) { fraction = 1 - fraction; }
         double value = fraction == 1 ? Maximum : Minimum + (Maximum - Minimum) * fraction;
-        _ = SetGestureValue(value, snap: true);
+        _ = SetGestureValue(value, snap: true, BindingEditStage.Change);
     }
 
     private void FinishGesture(bool restore, bool release)
@@ -225,7 +243,22 @@ public abstract class RangeControl : Control
         catch (Exception error) { CallbackFailures.Record(ref failure, error); }
         try
         {
-            if (restore && gesture.Version == _programmaticVersion) { _ = SetGestureValue(gesture.Start, snap: false); }
+            if (GetBinding(ValueProperty) is { } binding)
+            {
+                if (!restore && gesture.Version == _programmaticVersion && _boundPreview is double candidate)
+                {
+                    _ = SetGestureValue(candidate, snap: false);
+                }
+                else
+                {
+                    binding.CancelPendingEdit();
+                    SetBoundPreview(null);
+                }
+            }
+            else if (restore && gesture.Version == _programmaticVersion)
+            {
+                _ = SetGestureValue(gesture.Start, snap: false);
+            }
         }
         catch (Exception error) { CallbackFailures.Record(ref failure, error); }
         try
@@ -237,6 +270,13 @@ public abstract class RangeControl : Control
         }
         catch (Exception error) { CallbackFailures.Record(ref failure, error); }
         CallbackFailures.Throw(failure);
+    }
+
+    internal void SetBoundPreview(double? value)
+    {
+        if (_boundPreview == value) { return; }
+        _boundPreview = value;
+        InvalidateRender();
     }
 
     private void TrackKey(KeyEventArgs e, bool scrollBar)
@@ -325,8 +365,20 @@ public sealed class Slider : RangeControl
     {
         Rect2D thumb = GetThumbBounds(bounds);
         RecordTrack(Orientation, bounds, thumb, Orientation == Orientation.Vertical);
-        if (TrackBrush is { } track) { context.FillRectangle(GetTrackBounds(bounds), track); }
-        if (ThumbBrush is { } brush) { context.FillRectangle(thumb, brush); }
+        if (TrackBrush is { } track) { RangePaint.Fill(context, GetTrackBounds(bounds), track, CornerRadius); }
+        if (ThumbBrush is { } brush)
+        {
+            if (CornerRadius > 0)
+            {
+                double size = Math.Min(thumb.Width, thumb.Height);
+                if (size > 0)
+                {
+                    var knob = new Rect2D(thumb.X + (thumb.Width - size) / 2, thumb.Y + (thumb.Height - size) / 2, size, size);
+                    context.FillEllipse(new(knob), brush);
+                }
+            }
+            else { context.FillRectangle(thumb, brush); }
+        }
     }
 }
 
@@ -347,7 +399,7 @@ public sealed class ProgressBar : RangeControl
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
-        if (IndicatorBrush is { } brush) { context.FillRectangle(GetIndicatorBounds(bounds), brush); }
+        if (IndicatorBrush is { } brush) { RangePaint.Fill(context, GetIndicatorBounds(bounds), brush, CornerRadius); }
     }
 }
 
@@ -406,9 +458,19 @@ public sealed class ScrollBar : RangeControl
     {
         Rect2D thumb = GetThumbBounds(bounds);
         RecordTrack(Orientation, bounds, thumb, reversed: false);
-        if (TrackBrush is { } track) { context.FillRectangle(bounds, track); }
-        if (ThumbBrush is { } brush) { context.FillRectangle(thumb, brush); }
+        if (TrackBrush is { } track) { RangePaint.Fill(context, bounds, track, CornerRadius); }
+        if (ThumbBrush is { } brush) { RangePaint.Fill(context, thumb, brush, CornerRadius); }
     }
 
     private readonly record struct ViewportRange(double Viewport, double Maximum, double Value);
+}
+
+internal static class RangePaint
+{
+    internal static void Fill(DrawingContext context, Rect2D bounds, DrawingBrush brush, double radius)
+    {
+        radius = Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2);
+        if (radius > 0) { context.FillRoundedRectangle(new(bounds, new(radius, radius)), brush); }
+        else { context.FillRectangle(bounds, brush); }
+    }
 }

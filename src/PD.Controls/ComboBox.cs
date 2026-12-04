@@ -90,19 +90,22 @@ public sealed class ComboBox : ItemsControl
     internal override bool AffectsValueCascade(PropertyDefinition property) =>
         property == IsDropDownOpenProperty || base.AffectsValueCascade(property);
 
-    protected override Size2D MeasureContent(LayoutConstraint available) => new(18, ItemHeight);
+    protected override Size2D MeasureContent(LayoutConstraint available)
+    {
+        var sample = ItemRenderer is null ? GetRowText("Ag") : null;
+        if (sample is null) { return new(18, ItemHeight); }
+        return new(18, Math.Max(sample.Measurement.LogicalBounds.Height, sample.Measurement.InkBounds.Height));
+    }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
         double markerWidth = Math.Min(bounds.Width, 14);
         DrawRow(context, SelectedIndex, new(bounds.X, bounds.Y, bounds.Width - markerWidth, bounds.Height),
             active: false, markSelected: false);
-        if (IndicatorBrush is not { } brush || markerWidth < 8 || bounds.Height < 6) { return; }
-        double cx = bounds.Right - markerWidth / 2;
-        double cy = bounds.Y + bounds.Height / 2;
-        var pen = new StrokeStyle(1);
-        context.DrawLine(new(new(cx - 3, cy - 1), new(cx, cy + 2)), brush, pen);
-        context.DrawLine(new(new(cx, cy + 2), new(cx + 3, cy - 1)), brush, pen);
+        if (IndicatorBrush is { } brush)
+        {
+            StrokeGlyph.ChevronDown.Draw(context, new(bounds.Right - markerWidth, bounds.Y, markerWidth, bounds.Height), brush, 8);
+        }
     }
 
     internal override void InvalidateRows(bool measure)

@@ -64,6 +64,19 @@ public abstract class ItemsControl : Control
     public ItemRenderer? ItemRenderer { get => GetValue(ItemRendererProperty); set => SetValue(ItemRendererProperty, value); }
     public event EventHandler<ValueChangedEventArgs<int>>? SelectionChanged;
 
+    private int? _projectedSelection;
+
+    internal void SetProjectedItems(ImmutableArray<SelectionItem> items, int selected)
+    {
+        _projectedSelection = selected;
+        try
+        {
+            ApplyEdits([PropertyEdit.Write(this, ItemsProperty, items),
+                PropertyEdit.Write(this, SelectedIndexProperty, selected)], () => _projectedSelection = null);
+        }
+        finally { _projectedSelection = null; }
+    }
+
     internal double Pitch => Math.Min(double.MaxValue, ItemHeight + ItemSpacing);
     internal double ItemsHeight => Items.Length == 0 ? 0 :
         Math.Min(double.MaxValue, (Items.Length - 1) * Pitch + ItemHeight);
@@ -83,7 +96,7 @@ public abstract class ItemsControl : Control
         bool itemsChanged = batch.Changed(this, ItemsProperty);
         if (itemsChanged)
         {
-            batch.Add(PropertyEdit.Write(this, SelectedIndexProperty, -1));
+            batch.Add(PropertyEdit.Write(this, SelectedIndexProperty, _projectedSelection ?? -1));
             batch.OnCommit(() => ItemsVersion++);
         }
         if (itemsChanged || batch.Changed(this, SelectedIndexProperty))
@@ -130,8 +143,22 @@ public abstract class ItemsControl : Control
         if (fill is not null) { context.FillRectangle(bounds, fill); }
         if (Foreground is { } foreground && GetRowText(item.Text) is { } layout)
         {
-            double y = bounds.Y + Math.Max(0, (bounds.Height - TextSize(layout).Height) / 2);
-            context.DrawText(layout, new(bounds.X + Math.Min(4, bounds.Width), y), foreground);
+            var metrics = layout.Measurement;
+            Rect2D ink = metrics.InkBounds;
+            double y = bounds.Y + (bounds.Height - metrics.LogicalBounds.Height) / 2 - metrics.LogicalBounds.Y;
+            if (ink.Height > 0)
+            {
+                double freeHeight = bounds.Height - ink.Height;
+                if (freeHeight >= 0)
+                {
+                    double gutter = Math.Min(1, freeHeight / 2);
+                    double top = bounds.Y - ink.Y + gutter;
+                    y = Math.Clamp(y, top, Math.Max(top, bounds.Bottom - ink.Bottom - gutter));
+                }
+                else { y = bounds.Y + freeHeight / 2 - ink.Y; }
+            }
+            double x = bounds.X + Math.Min(4, bounds.Width) - Math.Min(0, ink.X);
+            context.DrawText(layout, new(x, y), foreground);
         }
     }
 
@@ -160,7 +187,7 @@ public abstract class ItemsControl : Control
         };
     }
 
-    private TextLayout? GetRowText(string text)
+    internal TextLayout? GetRowText(string text)
     {
         ControlTextServices? services = TextServices;
         TextFormat? format = TextFormat ?? services?.DefaultFormat;

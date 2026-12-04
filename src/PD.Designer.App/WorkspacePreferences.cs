@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PD.Controls;
 using PD.Geometry;
 using PD.Layout;
@@ -8,13 +9,24 @@ using PD.Rendering;
 namespace PD.Designer.App;
 
 internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreferences.Pane? Layout = null,
-    string[]? Hidden = null, string[]? Toolbar = null, bool Dark = false, bool Rulers = false,
+    string[]? Hidden = null, string[]? Toolbar = null, bool Dark = true, bool Rulers = false,
     bool Grid = true, bool Snap = true, bool Guides = true, double GridSpacing = 8,
     int MajorGridInterval = 5, bool MinorGrid = true, string? NumberFormat = null, uint[]? RecentColors = null,
-    string? NumberCulture = null)
+    string? NumberCulture = null, string? ShellThemePath = null, GridAppearance? ArtboardGrid = null)
 {
     private const int MaximumBytes = 64 * 1024;
-    private static readonly JsonSerializerOptions Json = new() { MaxDepth = 24, WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        MaxDepth = 24,
+        WriteIndented = true,
+        Converters =
+        {
+            new CoordinatePairConverter<Point2D>("X", "Y", (x, y) => new(x, y), value => (value.X, value.Y)),
+            new CoordinatePairConverter<Vector2D>("X", "Y", (x, y) => new(x, y), value => (value.X, value.Y)),
+            new CoordinatePairConverter<Size2D>("Width", "Height", (width, height) => new(width, height),
+                value => (value.Width, value.Height))
+        }
+    };
 
     internal static string UserPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "ProjectPD", "Designer", "workspace.json");
@@ -28,13 +40,19 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
             using var source = File.OpenRead(path);
             if (source.Length > MaximumBytes) { throw new FormatException("The workspace preference file is too large."); }
             var result = JsonSerializer.Deserialize<WorkspacePreferences>(source, Json);
-            if (result is null || result.Version != 1 || result.GridSpacing is < 1 or > 256 ||
+            if (result is null || result.Version != 1 || result.GridSpacing is < 1 or > 256 || !double.IsFinite(result.GridSpacing) ||
                 result.MajorGridInterval is < 2 or > 20 || !NumericUpDown.IsDisplayFormat(result.NumberFormat) ||
-                result.RecentColors is { Length: > 12 } || !NumericUpDown.IsCultureName(result.NumberCulture))
+                result.RecentColors is { Length: > 12 } || !NumericUpDown.IsCultureName(result.NumberCulture) ||
+                result.ArtboardGrid is { IsValid: false })
             {
                 throw new FormatException("The workspace preference values are invalid.");
             }
-            return result;
+            return result.ArtboardGrid is not null ? result : result with { ArtboardGrid = GridAppearance.Artboard with
+            {
+                HorizontalSpacing = result.GridSpacing, VerticalSpacing = result.GridSpacing,
+                HorizontalMajorInterval = result.MajorGridInterval, VerticalMajorInterval = result.MajorGridInterval,
+                ShowMinor = result.MinorGrid
+            } };
         }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
@@ -71,6 +89,38 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
             throw new FormatException("The artboard must remain visible.");
         }
         return new(Layout.Restore(0), [.. hidden]);
+    }
+
+    private sealed class CoordinatePairConverter<T>(string first, string second, Func<double, double, T> create,
+        Func<T, (double First, double Second)> read) : JsonConverter<T> where T : struct
+    {
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var pair = JsonDocument.ParseValue(ref reader);
+            JsonElement json = pair.RootElement;
+            if (json.ValueKind != JsonValueKind.Object || !TryRead(first, out double a) || !TryRead(second, out double b))
+            {
+                throw new JsonException($"Expected finite {first} and {second} coordinates.");
+            }
+            try { return create(a, b); }
+            catch (ArgumentException error) { throw new JsonException("The workspace geometry is invalid.", error); }
+
+            bool TryRead(string name, out double value)
+            {
+                value = default;
+                return json.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number &&
+                    field.TryGetDouble(out value) && double.IsFinite(value);
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        {
+            var (a, b) = read(value);
+            writer.WriteStartObject();
+            writer.WriteNumber(first, a);
+            writer.WriteNumber(second, b);
+            writer.WriteEndObject();
+        }
     }
 
     internal sealed record Track(GridUnit Unit, double Value, double Min, double? Max)

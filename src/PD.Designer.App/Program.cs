@@ -15,6 +15,27 @@ internal static class Program
     private static void Main(string[] args)
     {
         long startup = Stopwatch.GetTimestamp();
+        if (args is ["--create-application-fixture", string directory, "FullyQualified" or "Readable"])
+        {
+            ApplicationAcceptance.Create(directory, Enum.Parse<DesignSourceStyle>(args[2]));
+            return;
+        }
+        if (args is ["--create-application-fixture", string phaseDirectory, "FullyQualified" or "Readable", "--shared-regions"])
+        {
+            ApplicationAcceptance.Create(phaseDirectory, Enum.Parse<DesignSourceStyle>(args[2]), phaseC: true);
+            return;
+        }
+        if (args is ["--create-application-fixture", string referenceDirectory, "FullyQualified" or "Readable", "--reference-light" or "--reference-dark"])
+        {
+            ApplicationAcceptance.Create(referenceDirectory, Enum.Parse<DesignSourceStyle>(args[2]), phaseC: true,
+                referenceDark: args[3] == "--reference-dark");
+            return;
+        }
+        if (args is ["--benchmark-application", string applicationReport, string applicationProject])
+        {
+            ApplicationBenchmarks.Run(applicationReport, applicationProject);
+            return;
+        }
         if (args is ["--benchmark", string report])
         {
             DesignerBenchmarks.Run(report);
@@ -38,11 +59,14 @@ internal static class Program
         bool smoke = args is ["--smoke"];
         string? probe = args is ["--verify-desktop", string path] ? Path.GetFullPath(path) : null;
         bool evidence = args is ["--inspect-authoring", _, ..] && args.Length is 2 or 3;
-        if (args.Length != 0 && !smoke && probe is null && !evidence)
+        bool projectEvidence = args is ["--inspect-project", _];
+        if (args.Length != 0 && !smoke && probe is null && !evidence && !projectEvidence)
         {
             throw new ArgumentException("Use --smoke, --benchmark <csv>, --benchmark-authoring <csv>, " +
                 "--benchmark-realization <csv> full|incremental, --benchmark-recovery <csv>, --verify-desktop <json>, " +
-                "or --inspect-authoring <form> [resource name].");
+                "--inspect-authoring <form> [resource name], --inspect-project <project>, " +
+                "--create-application-fixture <directory> FullyQualified|Readable [--shared-regions|--reference-light|--reference-dark], " +
+                "or --benchmark-application <csv> <project>.");
         }
 
         using IPlatformBackend backend = WindowsPlatform.CreateBackend();
@@ -50,7 +74,7 @@ internal static class Program
         var dispatcher = backend.Dispatcher;
         using IPlatformWindow window = backend.CreateWindow(new WindowOptions
         {
-            Title = "ProjectPD Designer",
+            Title = "PD Designer",
             InitialClientSize = new(1280, 780),
             MinimumClientSize = new(900, 560)
         });
@@ -72,6 +96,7 @@ internal static class Program
         {
             dispatcher.Post(() => workspace.OpenEvidenceForm(Path.GetFullPath(args[1]), args.Length == 3 ? args[2] : null));
         }
+        if (projectEvidence) { dispatcher.Post(() => workspace.OpenEvidenceProject(Path.GetFullPath(args[1]))); }
 
         int stage = 0;
         long version = 0;
@@ -109,8 +134,8 @@ internal static class Program
             if (stage == 0)
             {
                 var empty = ImmutableDictionary<string, DesignValue>.Empty;
-                Require(session.TryApply(new DesignEdit.Place("pd.canvas", new(session.Document.Window.Id, "content", 0), empty), out var error), error);
-                Require(session.TryApply(new DesignEdit.Place("pd.button", new(session.SelectedIds[0], "children", 0), empty), out error), error);
+                var canvas = session.Document.Window.Content!;
+                Require(session.TryApply(new DesignEdit.Place("pd.button", new(canvas.Id, "children", 0), empty), out var error), error);
                 Require(workspace.Surface.TrySetMode(DesignerMode.Preview, out error), error);
             }
             else if (snapshot.Version == version) { return; }

@@ -70,6 +70,10 @@ public readonly record struct TimelineSelection(string ChannelId, TimelineSelect
 
 public sealed class TimelineEditor : Control
 {
+    public static readonly Property<PlotPresentationOptions?> PlotAppearanceProperty = Appearance<TimelineEditor, PlotPresentationOptions?>(
+        nameof(PlotAppearance), null, validate: value => value is null or { IsValid: true });
+    public static readonly Property<GridAppearance?> GridAppearanceProperty = Appearance<TimelineEditor, GridAppearance?>(
+        nameof(GridAppearance), null, validate: value => value is null or { IsValid: true });
     public static readonly Property<string> HorizontalUnitProperty = Appearance<TimelineEditor, string>(
         nameof(HorizontalUnit), "", validate: value => value is not null);
     public static readonly Property<string> VerticalUnitProperty = Appearance<TimelineEditor, string>(
@@ -81,6 +85,7 @@ public sealed class TimelineEditor : Control
     public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
 
     private readonly PlotSurface<ImmutableArray<TimelineChannel>> _surface;
+    private readonly SharedRegionPlot _shared;
     private readonly ConditionalWeakTable<TimelineChannel, PiecewiseScalarFunction> _functions = new();
     private ImmutableArray<TimelineChannel> _channels = [];
     private PlotViewport _view = new(new(0, 1), new(0, 1));
@@ -92,14 +97,20 @@ public sealed class TimelineEditor : Control
     public TimelineEditor()
     {
         Focusable = true;
+        _shared = new(this, () => _view, SetViewport, () => EditSink);
         _surface = new(this, () => _view, SetViewport, () => _channels, SetChannels, () => EditSink,
             Choose, (state, point) => _selection is { } selection ? Move(state, selection, point.X, point.Y) : state,
-            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Edit timeline");
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Edit timeline", () => SharedRegions is null);
         _surface.Connect();
     }
 
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    public PlotPresentationOptions? PlotAppearance { get => GetValue(PlotAppearanceProperty); set => SetValue(PlotAppearanceProperty, value); }
+    public GridAppearance? GridAppearance { get => GetValue(GridAppearanceProperty); set => SetValue(GridAppearanceProperty, value); }
+    public string? SelectedSharedChannelId { get => _shared.SelectedChannelId; set => _shared.SelectChannel(value); }
+    public string? SelectedSharedBoundaryId { get => _shared.SelectedBoundaryId; set => _shared.SelectBoundary(value); }
+    public ImmutableHashSet<string> HiddenSharedChannels { get => _shared.HiddenChannels; set => _shared.HideChannels(value); }
     private PlotAxisAppearance? _axisAppearance;
 
     public PlotAxisAppearance? AxisAppearance
@@ -110,10 +121,49 @@ public sealed class TimelineEditor : Control
 
     public IEditSink? EditSink { get; set; }
 
+    public SharedRegionModel? SharedRegions
+    {
+        get { VerifyAccess(); return _shared.Model; }
+        set { VerifyAccess(); _surface.Cancel(); _shared.Install(value); }
+    }
+
+    public ImmutableArray<PlotAppearance> SharedRegionStyles
+    {
+        get { VerifyAccess(); return _shared.Styles; }
+        set
+        {
+            VerifyAccess();
+            if (value.IsDefault || value.Any(style => style.Brush is null || style.Stroke is null))
+            {
+                throw new ArgumentException("Supply initialized channel appearances.", nameof(value));
+            }
+            _shared.Styles = value;
+            InvalidateRender();
+        }
+    }
+
+    public string? SharedRegionEditError => _shared.Error;
+    public event EventHandler<ValueChangedEventArgs<SharedRegionModel?>>? SharedRegionEditCommitted
+    {
+        add => _shared.EditCommitted += value;
+        remove => _shared.EditCommitted -= value;
+    }
+    public event EventHandler<ValueChangedEventArgs<string?>>? SharedRegionErrorChanged
+    {
+        add => _shared.ErrorChanged += value;
+        remove => _shared.ErrorChanged -= value;
+    }
+
+    public bool TryMoveSharedBoundary(string boundaryId, double coordinate)
+    {
+        VerifyAccess();
+        return _shared.TryMove(boundaryId, coordinate);
+    }
+
     public PlotViewport Viewport
     {
         get { VerifyAccess(); return _view; }
-        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); SetViewport(value); }
+        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); _shared.Cancel(); SetViewport(value); }
     }
 
     public ImmutableArray<TimelineChannel> Channels
@@ -164,12 +214,18 @@ public sealed class TimelineEditor : Control
     internal void SetPlotPresentation(PlotPresentation presentation)
     {
         _surface.Presentation = presentation;
+        _shared.Presentation = presentation;
         InvalidateRender();
     }
 
-    internal void ZoomPlot(double factor) { _surface.Cancel(); _surface.ZoomBy(factor); }
+    internal void ZoomPlot(double factor)
+    {
+        if (SharedRegions is not null) { _shared.Zoom(factor); }
+        else { _surface.Cancel(); _surface.ZoomBy(factor); }
+    }
     internal bool ReadPlotPoint(Point2D local, out Point2D point)
     {
+        if (SharedRegions is not null) { return _shared.TryRead(local, out point); }
         point = default;
         if (!_surface.TryGetPresented(out var frame) || !frame.Contains(local)) { return false; }
         point = frame.ToGraph(local);
@@ -211,19 +267,30 @@ public sealed class TimelineEditor : Control
 
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Timeline;
     protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
-    internal override object? CaptureInteractionState() => _surface.Recording;
+    internal override object? CaptureInteractionState() =>
+        SharedRegions is null ? _surface.Recording : _shared.Recording;
 
     protected override void OnDetachedFromTree(VisualTree tree)
     {
-        try { _surface.Cancel(); }
+        try { _shared.Cancel(); _surface.Cancel(); }
         finally { base.OnDetachedFromTree(tree); }
     }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
+        if (SharedRegions is not null)
+        {
+            _shared.ConfigurePresentation(PlotAppearance, GridAppearance);
+            _shared.Draw(context, bounds, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance, Position);
+            return;
+        }
+        _surface.ReferencePresentation = PlotAppearance;
+        _surface.GridAppearance = GridAppearance;
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
         _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
+        _surface.DrawLegend(frame, context, _channels.Select(channel =>
+            (channel.Id, channel.Name, channel.Appearance.Brush, _selection?.ChannelId == channel.Id, false)));
         if (!frame.TryTransform(out var transform))
         {
             if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }

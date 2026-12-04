@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using PD.Geometry;
 using PD.Platform;
 
 namespace PD.Designer;
@@ -31,6 +32,7 @@ public sealed record DesignDocument(
 {
     public ImmutableDictionary<Guid, DesignResource> ResourceLibrary { get; init; } = ImmutableDictionary<Guid, DesignResource>.Empty;
     public Guid? ThemeId { get; init; }
+    public DesignFormFeatures Features { get; init; } = new();
 
     public ImmutableDictionary<string, DesignAssetLicense> AssetLicenses { get; init; } =
         ImmutableDictionary<string, DesignAssetLicense>.Empty;
@@ -70,7 +72,10 @@ public abstract record DesignEdit
         bool ReplaceOccupied = false) : DesignEdit;
 
     public sealed record Delete(ImmutableArray<Guid> Ids) : DesignEdit;
-    public sealed record Duplicate(ImmutableArray<Guid> Ids) : DesignEdit;
+    public sealed record Duplicate(ImmutableArray<Guid> Ids) : DesignEdit
+    {
+        internal ImmutableDictionary<Guid, Point2D>? CanvasPositions { get; init; }
+    }
     public sealed record Rename(Guid Id, string? Name) : DesignEdit;
 
     public sealed record MoveTo(
@@ -88,5 +93,6 @@ public abstract record DesignEdit
     public sealed record SetPlotResource(Guid ElementId, Guid? ResourceId) : DesignEdit;
     public sealed record SetAssetLicense(string Sha256, DesignAssetLicense? License) : DesignEdit;
     public sealed record SetEventHandler(Guid Id, string EventId, string? HandlerName) : DesignEdit;
+    public sealed record SetFormFeatures(DesignFormFeatures Features) : DesignEdit;
     public sealed record Batch(string Description, ImmutableArray<DesignEdit> Edits) : DesignEdit;
 }

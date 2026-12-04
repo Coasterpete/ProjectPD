@@ -7,9 +7,9 @@ namespace PD.Layout;
 public abstract class LayoutElement : Visual, ILayoutRoot
 {
     public static readonly Property<double?> WidthProperty = Property<double?>.Register<LayoutElement>(
-        nameof(Width), new(null, PropertyEffects.Measure, LayoutMath.OptionalExtent));
+        nameof(Width), new(null, PropertyEffects.Measure, LayoutMath.OptionalExtent) { IsAnimatable = true });
     public static readonly Property<double?> HeightProperty = Property<double?>.Register<LayoutElement>(
-        nameof(Height), new(null, PropertyEffects.Measure, LayoutMath.OptionalExtent));
+        nameof(Height), new(null, PropertyEffects.Measure, LayoutMath.OptionalExtent) { IsAnimatable = true });
     public static readonly Property<double> MinWidthProperty = Property<double>.Register<LayoutElement>(
         nameof(MinWidth), new(0, PropertyEffects.Measure, LayoutMath.Extent));
     public static readonly Property<double> MinHeightProperty = Property<double>.Register<LayoutElement>(

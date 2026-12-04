@@ -18,9 +18,16 @@ internal static class GeneratedPublication
     }
 
     internal static void Publish(string directory, Guid document, string stem, ImmutableArray<CSharpOutputFile> files)
+        => PublishBundle(directory, document, stem, files, project: false);
+
+    internal static void PublishProject(string directory, Guid project, ImmutableArray<CSharpOutputFile> files)
+        => PublishBundle(directory, project, "ProjectForms", files, project: true);
+
+    private static void PublishBundle(string directory, Guid document, string stem, ImmutableArray<CSharpOutputFile> files,
+        bool project)
     {
         string root = RequireRoot(directory);
-        string manifestPath = SafePath(root, ManifestPath(document));
+        string manifestPath = SafePath(root, project ? $"_pd/{document:N}/project-outputs.json" : ManifestPath(document));
         string journal = SafePath(root, $"_pd/{document:N}/publication.pending");
         if (File.Exists(journal))
         {
@@ -33,13 +40,13 @@ internal static class GeneratedPublication
         {
             string destination = SafePath(root, file.RelativePath);
             if (Directory.Exists(destination)) { throw new IOException($"A directory occupies generated path '{file.RelativePath}'."); }
-            RequireOwnedPath(file.RelativePath, document, stem);
+            RequireOwnedPath(file.RelativePath, document, stem, project);
             if (!paths.Add(file.RelativePath)) { throw new IOException($"Generated paths collide at '{file.RelativePath}'."); }
             next.Add(file.RelativePath, Convert.ToHexString(SHA256.HashData(file.Bytes.AsSpan())));
         }
         if (!next.ContainsKey(stem + ".g.cs")) { throw new IOException("The output bundle has no generated form source."); }
         string? manifestHash = FilePublication.Fingerprint(manifestPath);
-        var previous = manifestHash is null ? null : ReadManifest(manifestPath, document);
+        var previous = manifestHash is null ? null : ReadManifest(manifestPath, document, project);
         if (previous is not null && previous.Stem != stem) { throw new IOException("The existing generated form has a different file stem."); }
 
         foreach (var entry in previous?.Files ?? [])
@@ -65,6 +72,10 @@ internal static class GeneratedPublication
             {
                 throw new IOException($"'{entry.Key}' already exists without a matching ProjectPD ownership entry.");
             }
+        }
+        if (project && previous is not null)
+        {
+            foreach (var entry in previous.Files) { next.TryAdd(entry.Key, entry.Value); }
         }
         if (previous is not null && next.SequenceEqual(previous.Files)) { return; }
 
@@ -170,7 +181,7 @@ internal static class GeneratedPublication
 
     private static string ManifestPath(Guid document) => $"_pd/{document:N}/outputs.json";
 
-    private static Manifest ReadManifest(string path, Guid id)
+    private static Manifest ReadManifest(string path, Guid id, bool project = false)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length > 1024 * 1024) { throw new IOException($"Ownership manifest exceeds its size limit: '{path}'."); }
@@ -185,7 +196,7 @@ internal static class GeneratedPublication
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in FormatRules.Map(obj["Files"], path))
         {
-            RequireOwnedPath(entry.Name, id, stem);
+            RequireOwnedPath(entry.Name, id, stem, project);
             string fingerprint = FormatRules.ReadText(entry.Value, path);
             if (fingerprint.Length != 64 || fingerprint.Any(ch => !char.IsAsciiHexDigitUpper(ch)) ||
                 !paths.Add(entry.Name))
@@ -198,10 +209,28 @@ internal static class GeneratedPublication
         return new(1, id, stem, sorted);
     }
 
-    private static void RequireOwnedPath(string path, Guid id, string stem)
+    private static void RequireOwnedPath(string path, Guid id, string stem, bool project = false)
     {
+        if (project)
+        {
+            if (path is "ProjectForms.g.cs" or "ProjectAssets.props") { return; }
+            if (path.StartsWith("Form_", StringComparison.Ordinal) && path.EndsWith(".g.cs", StringComparison.Ordinal) &&
+                Guid.TryParseExact(path[5..^5], "N", out _)) { return; }
+            if (path.StartsWith("_pd/", StringComparison.Ordinal) && path.Length > 37 && path[36] == '/' &&
+                Guid.TryParseExact(path.AsSpan(4, 32), "N", out var form))
+            {
+                RequireOwnedPath(path, form, "Form_" + form.ToString("N"));
+                return;
+            }
+            throw new IOException($"Unexpected generated project file '{path}'.");
+        }
         string root = $"_pd/{id:N}/";
         if (path == stem + ".g.cs" || path == root + "assets.props") { return; }
+        if (path.StartsWith(root, StringComparison.Ordinal) && path.EndsWith(".svg.notice.txt", StringComparison.Ordinal))
+        {
+            var hash = path[root.Length..^15];
+            if (hash.Length == 64 && hash.All(char.IsAsciiHexDigitLower)) { return; }
+        }
         if (path.StartsWith(root + "assets/", StringComparison.Ordinal))
         {
             var name = path[(root.Length + "assets/".Length)..].Split('.', 2);

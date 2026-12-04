@@ -7,7 +7,9 @@ using PD.Geometry;
 using PD.Input;
 using PD.Layout;
 using PD.Platform;
+using PD.Rendering;
 using PD.Rendering.Text;
+using PD.Themes;
 
 namespace PD.Designer.App;
 
@@ -17,6 +19,9 @@ internal static class InspectorEditors
         IPlatformDispatcher dispatcher, IEnumerable<Type> enumTypes, Func<(string? Format, string? Culture)> formatNumbers)
     {
         var editors = new PropertyEditorRegistry();
+        editors.Register(typeof(GridAppearance), context => AppearanceEditors.Inspector<GridAppearance>(context, AppearanceEditors.Grid, report));
+        editors.Register(typeof(PlotPresentationOptions), context => AppearanceEditors.Inspector<PlotPresentationOptions>(context, AppearanceEditors.Plot, report));
+        editors.Register(typeof(NumericPresentation), context => AppearanceEditors.Inspector<NumericPresentation>(context, AppearanceEditors.Number, report));
         editors.Register(typeof(ImmutableArray<GridTrack>), context => GridTracks(context, report));
         editors.Register(typeof(ImmutableArray<SelectionItem>), context => Text(context,
             value => JsonSerializer.Serialize((ImmutableArray<SelectionItem>)value!),
@@ -120,6 +125,7 @@ internal static class InspectorEditors
         var panel = new StackPanel();
         var expand = new ToggleButton { Content = new TextBlock { Text = isNull ? "Edit components (null)" : "Edit components" },
             AccessibleName = "Edit " + context.Row.Descriptor.Name };
+        Styling.SetClasses(expand, ["property-category"]);
         expand.CheckedChanged += (_, args) => body.Visibility = args.NewValue ? Visibility.Visible : Visibility.Collapsed;
         body.Visibility = Visibility.Collapsed;
         panel.AddChild(expand);

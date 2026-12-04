@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using PD.Controls;
 using PD.Platform;
 
 namespace PD.Designer;
@@ -15,6 +16,9 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     {
         switch (edit)
         {
+            case DesignEdit.SetFormFeatures features:
+                Document = Document with { Features = features.Features ?? throw new DesignRejection("Form features are required.") };
+                break;
             case DesignEdit.Place place:
                 Place(place);
                 break;
@@ -22,7 +26,7 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
                 Delete(delete.Ids);
                 break;
             case DesignEdit.Duplicate duplicate:
-                Duplicate(duplicate.Ids);
+                Duplicate(duplicate);
                 break;
             case DesignEdit.Rename rename:
                 if (rename.Id == Document.Window.Id)
@@ -200,16 +204,52 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     private void Delete(ImmutableArray<Guid> ids)
     {
         var roots = SelectionRoots(ids);
+        var removed = roots.SelectMany(root => Descendants(Find(root.Id)!.Value.Element)
+            .Select(element => element.Id).Prepend(root.Id)).ToHashSet();
         foreach (var root in roots) { Remove(root.Id); }
+        var features = Document.Features;
+        if (removed.Count > 0 && !features.IsEmpty)
+        {
+            var paneIds = removed.Select(id => id.ToString("N")).ToHashSet(StringComparer.Ordinal);
+            Document = Document with { Features = features with
+            {
+                Bindings = features.Bindings.RemoveAll(item => removed.Contains(item.TargetId)),
+                Commands = features.Commands.RemoveAll(item => removed.Contains(item.TargetId)),
+                Shortcuts = features.Shortcuts.RemoveAll(item => item.ScopeId is Guid scope && removed.Contains(scope)),
+                Transitions = features.Transitions.RemoveAll(item => removed.Contains(item.TargetId)),
+                Inspections = features.Inspections.RemoveAll(item => removed.Contains(item.TargetId)),
+                CaptionButtons = features.CaptionButtons.RemoveAll(item => removed.Contains(item.TargetId)),
+                Trees = features.Trees.RemoveAll(item => removed.Contains(item.TargetId)),
+                Workspaces = [.. features.Workspaces.Where(item => !removed.Contains(item.TargetId)).Select(item => item with
+                {
+                    Layout = item.Layout with
+                    {
+                        Root = Prune(item.Layout.Root),
+                        HiddenPaneIds = item.Layout.HiddenPaneIds.RemoveAll(paneIds.Contains)
+                    }
+                })]
+            } };
+
+            DockNode Prune(DockNode node) => node switch
+            {
+                DockGroup group => group with
+                {
+                    PaneIds = group.PaneIds.RemoveAll(paneIds.Contains),
+                    SelectedPaneId = group.SelectedPaneId is { } active && paneIds.Contains(active) ? null : group.SelectedPaneId
+                },
+                DockSplit split => split with { First = Prune(split.First), Second = Prune(split.Second) },
+                _ => node
+            };
+        }
         if (roots.Length > 0 && Selection.All(id => Find(id) is null && id != Document.Window.Id))
         {
             Selection = [roots[0].ParentId];
         }
     }
 
-    private void Duplicate(ImmutableArray<Guid> ids)
+    private void Duplicate(DesignEdit.Duplicate edit)
     {
-        var roots = SelectionRoots(ids);
+        var roots = SelectionRoots(edit.Ids);
         var copies = ImmutableArray.CreateBuilder<Guid>(roots.Length);
         var used = UsedNames();
         foreach (var root in roots)
@@ -217,7 +257,15 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
             var current = Find(root.Id)!.Value;
             if (current.Edge is null) { throw new DesignRejection("The window already has root content."); }
             var copy = Clone(current.Element, used, duplicate: true);
-            Insert(new(current.ParentId, current.Edge.SlotId, current.Index + 1), copy, current.Edge.Properties, false);
+            var site = new DesignChildSite(current.ParentId, current.Edge.SlotId, current.Index + 1);
+            if (edit.CanvasPositions is { } positions && positions.TryGetValue(root.Id, out var position) &&
+                GetSlot(site).Layout == DesignLayoutKind.Canvas)
+            {
+                copy = copy with { Properties = copy.Properties
+                    .SetItem(BuiltInDesignControls.Left, new DesignLiteral<double>(position.X))
+                    .SetItem(BuiltInDesignControls.Top, new DesignLiteral<double>(position.Y)) };
+            }
+            Insert(site, copy, current.Edge.Properties, false);
             copies.Add(copy.Id);
         }
         if (copies.Count > 0) { Selection = copies.MoveToImmutable(); }
@@ -510,6 +558,7 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     internal static bool SameDocument(DesignDocument first, DesignDocument second) =>
         first.Id == second.Id && first.Window.Id == second.Window.Id && first.Window.Name == second.Window.Name &&
         first.Window.ClientSize == second.Window.ClientSize &&
+        (first.Features == second.Features || first.Features.IsEmpty && second.Features.IsEmpty) &&
         SameMap(first.Window.Properties, second.Window.Properties, DesignValues.Equal) &&
         SameMap(first.Window.EventHandlers, second.Window.EventHandlers, (a, b) => a == b) &&
         SameMap(first.Resources, second.Resources, DesignValues.Equal) &&

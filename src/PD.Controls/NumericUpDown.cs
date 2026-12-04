@@ -4,6 +4,7 @@ using PD.Geometry;
 using PD.Input;
 using PD.Layout;
 using PD.Platform;
+using PD.Themes;
 
 namespace PD.Controls;
 
@@ -15,6 +16,8 @@ public sealed class NumericUpDown : RangeControl
         nameof(CultureName), new(null, validate: IsCultureName));
     public static readonly Property<string?> DisplayFormatProperty = Property<string?>.Register<NumericUpDown>(
         nameof(DisplayFormat), new(null, validate: IsDisplayFormat));
+    public static readonly Property<NumericPresentation?> PresentationProperty = Appearance<NumericUpDown, NumericPresentation?>(
+        nameof(Presentation), null, validate: value => value is null or { IsValid: true });
     public static readonly Property<bool> IsWheelAdjustmentEnabledProperty = Property<bool>.Register<NumericUpDown>(
         nameof(IsWheelAdjustmentEnabled), new(false));
     public static readonly Property<double?> FineStepProperty = Property<double?>.Register<NumericUpDown>(
@@ -39,11 +42,16 @@ public sealed class NumericUpDown : RangeControl
         AddFrameworkChild(_down);
         ProtectChildren = true;
         _editor.TextChanged += (_, _) => { if (!_synchronizing) { UpdateStatus(); } };
-        _editor.AddHandler(InputEvents.FocusGained, (_, _) => SetFocused(true), handledEventsToo: true);
+        _editor.AddHandler(InputEvents.FocusGained, (_, _) =>
+        {
+            SetFocused(true);
+            if (Presentation is not null && _editor.Text == _displayedText) { ResetEditor(); }
+        }, handledEventsToo: true);
         _editor.AddHandler(InputEvents.FocusLost, (_, _) =>
         {
             SetFocused(false);
-            if (!CommitEdit()) { CancelEdit(); }
+            if (!CommitEdit(BindingEditStage.FocusLost)) { CancelEdit(); }
+            else if (Presentation is not null && _editor.Text == _displayedText) { ResetEditor(); }
         }, handledEventsToo: true);
         _up.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(1));
         _down.AddHandler(ButtonBase.ActivatedEvent, (_, _) => StepValue(-1));
@@ -53,6 +61,7 @@ public sealed class NumericUpDown : RangeControl
 
     public string? CultureName { get => GetValue(CultureNameProperty); set => SetValue(CultureNameProperty, value); }
     public string? DisplayFormat { get => GetValue(DisplayFormatProperty); set => SetValue(DisplayFormatProperty, value); }
+    public NumericPresentation? Presentation { get => GetValue(PresentationProperty); set => SetValue(PresentationProperty, value); }
     public bool IsWheelAdjustmentEnabled
     {
         get => GetValue(IsWheelAdjustmentEnabledProperty);
@@ -62,7 +71,9 @@ public sealed class NumericUpDown : RangeControl
     public NumericInputStatus InputStatus => GetValue(InputStatusProperty);
     public override bool TryFocus() => _editor.TryFocus();
 
-    public bool CommitEdit()
+    public bool CommitEdit() => CommitEdit(BindingEditStage.Commit);
+
+    private bool CommitEdit(BindingEditStage stage)
     {
         VerifyAccess();
         if (!CanAdjust) { return false; }
@@ -73,12 +84,22 @@ public sealed class NumericUpDown : RangeControl
             SetStatus(status);
             return false;
         }
-        _ = SetGestureValue(value, snap: true);
+        if (GetBinding(ValueProperty) is { } binding)
+        {
+            if (!SetGestureValue(value, snap: true, stage) && binding.Diagnostic is not null) { return false; }
+            if (binding.HasPending) { return true; }
+        }
+        else { _ = SetGestureValue(value, snap: true, stage); }
         ResetEditor();
         return true;
     }
 
-    public void CancelEdit() => ResetEditor();
+    public void CancelEdit()
+    {
+        GetBinding(ValueProperty)?.CancelPendingEdit();
+        SetBoundPreview(null);
+        ResetEditor();
+    }
 
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.SpinButton;
     internal override bool IsAccessibilityFocusable => _editor.Focusable;
@@ -113,7 +134,8 @@ public sealed class NumericUpDown : RangeControl
             if (IsReadOnly) { ResetEditor(); }
         }
         else if (change.Property == CultureNameProperty ||
-            change.Property == DisplayFormatProperty && _editor.Text == _displayedText) { ResetEditor(); }
+            (change.Property == DisplayFormatProperty || change.Property == PresentationProperty) &&
+            _editor.Text == _displayedText) { ResetEditor(); }
         else if (change.Property == MinimumProperty || change.Property == MaximumProperty) { UpdateStatus(); }
         else if (change.Property == AccessibleNameProperty) { _editor.AccessibleName = AccessibleName ?? "Numeric value"; }
     }
@@ -159,7 +181,10 @@ public sealed class NumericUpDown : RangeControl
         _synchronizing = true;
         try
         {
-            string text = Value.ToString(DisplayFormat ?? "R", Culture);
+            string text = Presentation is { } presentation
+                ? IsFocused ? Value.ToString("R", Culture) : DisplayFormat is { } legacy
+                    ? Value.ToString(legacy, Culture) : presentation.Format(Value, Culture)
+                : Value.ToString(DisplayFormat ?? "R", Culture);
             _displayedText = text;
             if (_editor.Text != text)
             {
@@ -226,6 +251,10 @@ public sealed class NumericUpDown : RangeControl
                 CultureInfo.InvariantCulture, out int precision) && precision <= 17);
     }
 
-    private static Button MakeStepButton(string text, string name) =>
-        new() { Focusable = false, IsTabStop = false, AccessibleName = name, Content = new TextBlock { Text = text } };
+    private static Button MakeStepButton(string text, string name)
+    {
+        var button = new Button { Focusable = false, IsTabStop = false, AccessibleName = name, Content = new TextBlock { Text = text } };
+        Styling.SetClasses(button, ["compact"]);
+        return button;
+    }
 }

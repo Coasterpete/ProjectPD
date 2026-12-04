@@ -142,4 +142,8 @@ Run the existing verification matrix and compare Release full and incremental wo
 Use `PD.Designer.App --benchmark-recovery <csv>` to measure an injected pre-publication failure and restoration of the last committed tree.
 The benchmark measures CPU-side preparation, including layout, text, recording, and inspector work. Wide Canvas documents still require a child scan and flat snapshot composition. Plot and appearance definitions use the existing 0.25 physical-pixel conversion policy. [Phase C performance and platform coverage](../artifacts/m5-phase-c/CompletionReport.md)
 
+M6 Phase D keeps the application theme on the realized content and applies the reference palette in the interactive Preview mount. The shell theme, artboard grid, and snap spacing belong to workspace preferences. A form can select a reference theme and overlay authored styles. `GridLayer`, plot appearance, and numeric presentation use the same public values in the authoring catalog, the document codec, and generated C#. [Phase D architecture and verification](M6PhaseD.md) · [Appearance persistence](PdformV5.md)
+
+CPU grid replay prepares visible coordinates by axis and shares the certified native matrix and paint state across each grid tier. Rebased conversion covers extreme coordinates. The authored grid appearance and workspace snap settings use their existing independent paths. [Final M6 replay and verification](M6Efficiency.md#replay-and-verification)
+
 M6 Phase A layers the workspace preferences, inspector projections and edit transactions, and local presentation options on these boundaries. [M6 Phase A architecture](M6PhaseA.md)

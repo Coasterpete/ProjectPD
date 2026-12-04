@@ -13,9 +13,11 @@ internal sealed class DesignModel(DesignResources resources)
     internal Dictionary<Guid, DesignNode> Nodes { get; } = [];
     internal HashSet<string> Names { get; } = new(StringComparer.Ordinal);
 
-    internal static DesignModel Read(DesignDocument document, DesignControlRegistry registry, DesignResources? reusable = null)
+    internal static DesignModel Read(DesignDocument document, DesignControlRegistry registry, DesignResources? reusable = null,
+        DesignDocument? sharedLibrary = null)
     {
-        var model = new DesignModel(reusable?.Fork(document) ?? new DesignResources(document, registry));
+        DesignDocument scoped = DesignApplicationFeatures.WithLibrary(document, sharedLibrary);
+        var model = new DesignModel(reusable?.Fork(scoped) ?? new DesignResources(scoped, registry));
         if (document.Window is not { } window || document.Id == Guid.Empty || window.Id == Guid.Empty ||
             document.Id == window.Id || window.ClientSize.Width <= 0 || window.ClientSize.Height <= 0)
         {
@@ -41,6 +43,7 @@ internal sealed class DesignModel(DesignResources resources)
         {
             throw new DesignRejection("A handler name conflicts with a window or element name.");
         }
+        DesignApplicationFeatures.Validate(document, model, registry);
         return model;
 
         void Visit(DesignElement element, Guid parent, DesignChild? edge, DesignSlotDescriptor slot, int depth)
@@ -59,6 +62,16 @@ internal sealed class DesignModel(DesignResources resources)
             }
             model.AddName(element.Name);
             var descriptor = registry.Get(element.TypeId);
+            if (descriptor.RuntimeType == typeof(MenuItem) && slot.Id != "items" ||
+                descriptor.RuntimeType == typeof(ContextMenu) && slot.Id != "context-menu")
+            {
+                throw new DesignRejection($"'{descriptor.DisplayName}' needs its corresponding menu slot.");
+            }
+            if (descriptor.RuntimeType == typeof(MenuItem) && !element.Children.IsEmpty &&
+                DesignApplicationFeatures.Read(element.Properties, "kind", MenuItemKind.Command) == MenuItemKind.Separator)
+            {
+                throw new DesignRejection("A menu separator cannot contain child items.");
+            }
             if (element.PlotResourceId is Guid plot)
             {
                 var value = model.Resources.Get(plot);

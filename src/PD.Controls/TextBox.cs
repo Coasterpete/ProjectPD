@@ -73,6 +73,8 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
     private EditorFrame? _preparedFrame;
     private Vector2D _requestedOffset;
     private ITextClipboard? _clipboard;
+    private string? _bindingDraft;
+    private string EditingText => _bindingDraft ?? Text;
 
     public TextBox()
     {
@@ -98,7 +100,11 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         {
             if (_selectionPointer == e.PointerId && e.Current != this) { _selectionPointer = null; }
         }, handledEventsToo: true);
-        AddHandler(InputEvents.FocusLost, (_, _) => EndSelection(), handledEventsToo: true);
+        AddHandler(InputEvents.FocusLost, (_, _) =>
+        {
+            EndSelection();
+            if (GetBinding(TextProperty)?.Trigger == BindingUpdateTrigger.FocusLost) { CommitBindingDraft(BindingEditStage.FocusLost); }
+        }, handledEventsToo: true);
         AddHandler(InputEvents.FocusGained, (_, _) => InvalidateRender(), handledEventsToo: true);
         AddHandler(InputEvents.PointerWheel, Wheel);
     }
@@ -135,7 +141,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         SelectCore(new(anchorIndex, caret));
     }
 
-    public void SelectAll() => Select(0, new TextCaret(Text.Length, TextAffinity.Upstream));
+    public void SelectAll() => Select(0, new TextCaret(EditingText.Length, TextAffinity.Upstream));
 
     public bool Copy()
     {
@@ -143,7 +149,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         {
             return false;
         }
-        return clipboard.TryWriteText(Text.Substring(range.Start, range.Length));
+        return clipboard.TryWriteText(EditingText.Substring(range.Start, range.Length));
     }
 
     public bool Cut()
@@ -252,6 +258,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         }
         if (change.Property == TextProperty)
         {
+            _bindingDraft = null;
             ControlEvents.Notify(TextChanged, this, (string)change.OldValue!, (string)change.NewValue!);
         }
         else if (change.Property == SelectionProperty)
@@ -262,7 +269,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
 
     protected override Size2D MeasureContent(LayoutConstraint available)
     {
-        Size2D text = TextSize(LayoutText(Text));
+        Size2D text = TextSize(LayoutText(EditingText));
         return new(Math.Min(text.Width + 1, available.Width ?? double.MaxValue),
             Math.Min(text.Height, available.Height ?? double.MaxValue));
     }
@@ -271,9 +278,9 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
     {
         var composition = _composition;
         string display = composition is { Update: { } update }
-            ? string.Concat(Text.AsSpan(0, composition.Replacement.Start), update.Text,
-                Text.AsSpan(composition.Replacement.Start + composition.Replacement.Length))
-            : Text;
+            ? string.Concat(EditingText.AsSpan(0, composition.Replacement.Start), update.Text,
+                EditingText.AsSpan(composition.Replacement.Start + composition.Replacement.Length))
+            : EditingText;
         TextLayout? layout = LayoutText(display);
         TextCaretMap? map = Map(layout);
         Size2D extent = layout is null ? default : new(layout.Measurement.AdvanceWidth + 1, TextSize(layout).Height);
@@ -325,6 +332,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
 
     protected override void OnDetachedFromTree(VisualTree tree)
     {
+        if (_bindingDraft is not null) { ResetBindingDraft(); }
         _composition = null;
         _selectionPointer = null;
         _preparedFrame = null;
@@ -346,19 +354,21 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
     }
 
     internal bool ReplaceFromAccessibility(string value) =>
-        CanEdit && IsValid(value, IsMultiline, MaxLength) && (value == Text || Replace(0, Text.Length, value));
+        CanEdit && IsValid(value, IsMultiline, MaxLength) &&
+            (value == EditingText || Replace(0, EditingText.Length, value));
 
     private bool Replace(int start, int length, string replacement)
     {
-        if (!CanEdit || replacement.Length > MaxLength - (Text.Length - length)) { return false; }
-        string text = string.Concat(Text.AsSpan(0, start), replacement, Text.AsSpan(start + length));
-        if (text == Text || !IsValid(text, IsMultiline, MaxLength)) { return false; }
+        string current = EditingText;
+        if (!CanEdit || replacement.Length > MaxLength - (current.Length - length)) { return false; }
+        string text = string.Concat(current.AsSpan(0, start), replacement, current.AsSpan(start + length));
+        if (text == current || !IsValid(text, IsMultiline, MaxLength)) { return false; }
         int intended = start + replacement.Length;
         int[] boundaries = GetBoundaries(text);
         int index = Array.BinarySearch(boundaries, intended);
         int cursor = boundaries[index < 0 ? ~index : index];
         TextSelection selection = new(cursor, new(cursor, TextAffinity.Upstream));
-        var entry = new HistoryEntry(Text, Selection, text, selection);
+        var entry = new HistoryEntry(current, Selection, text, selection);
         return ApplyHistoryEdit(text, selection, canUndo: true, canRedo: false, () =>
         {
             foreach (HistoryEntry discarded in _redo) { _historyUnits -= discarded.Units; }
@@ -391,6 +401,22 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         _historyEdit = true;
         try
         {
+            if (GetBinding(TextProperty) is not null)
+            {
+                BindingUpdateResult result = EditValue(TextProperty, text, BindingEditStage.Change, out _);
+                if (result is BindingUpdateResult.Rejected or BindingUpdateResult.Unavailable) { return false; }
+                if (result == BindingUpdateResult.Pending || Text != text)
+                {
+                    _bindingDraft = text;
+                    _boundaries = GetBoundaries(text);
+                    _documentVersion++;
+                    _editVersion++;
+                    InvalidateLayout(measure: true);
+                }
+                ApplyEdits([PropertyEdit.Write(this, SelectionKey, selection), PropertyEdit.Write(this, UndoKey, canUndo),
+                    PropertyEdit.Write(this, RedoKey, canRedo)], history);
+                return true;
+            }
             ApplyEdits([PropertyEdit.Write(this, TextProperty, text), PropertyEdit.Write(this, SelectionKey, selection),
                 PropertyEdit.Write(this, UndoKey, canUndo), PropertyEdit.Write(this, RedoKey, canRedo)], () =>
                 {
@@ -412,6 +438,29 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         _ = ReplaceSelection(e.RepeatCount == 1 ? text : string.Concat(Enumerable.Repeat(text, e.RepeatCount)));
     }
 
+    private void CommitBindingDraft(BindingEditStage stage)
+    {
+        if (_bindingDraft is not { } draft) { return; }
+        BindingUpdateResult result = EditValue(TextProperty, draft, stage, out _);
+        if (result is BindingUpdateResult.Rejected or BindingUpdateResult.Unavailable or BindingUpdateResult.Unchanged)
+        {
+            ResetBindingDraft();
+        }
+    }
+
+    private void ResetBindingDraft()
+    {
+        GetBinding(TextProperty)?.CancelPendingEdit();
+        _bindingDraft = null;
+        _boundaries = GetBoundaries(Text);
+        TextSelection selection = Selection;
+        SelectCore(new(PreviousBoundary(_boundaries, selection.AnchorIndex),
+            new(PreviousBoundary(_boundaries, selection.Caret.Utf16Index), selection.Caret.Affinity)));
+        _documentVersion++;
+        _editVersion++;
+        InvalidateLayout(measure: true);
+    }
+
     private void EditKey(object? sender, KeyEventArgs e)
     {
         if (_composition is not null) { e.Handled = true; return; }
@@ -424,6 +473,10 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
         {
             switch (key)
             {
+                case Key.Enter: case Key.NumpadEnter:
+                    if (_bindingDraft is null) { return; }
+                    CommitBindingDraft(BindingEditStage.Commit);
+                    break;
                 case Key.A: SelectAll(); break;
                 case Key.C: _ = Copy(); break;
                 case Key.X: _ = Cut(); break;
@@ -445,11 +498,17 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
                     MoveCaret(key, shift, wholeDocument: false); break;
                 case Key.Backspace: case Key.Delete: Delete(key == Key.Backspace); break;
                 case Key.Enter: case Key.NumpadEnter:
-                    if (!IsMultiline) { return; }
+                    if (!IsMultiline)
+                    {
+                        if (_bindingDraft is null) { return; }
+                        CommitBindingDraft(BindingEditStage.Commit);
+                        break;
+                    }
                     _ = ReplaceSelection("\n");
                     break;
                 case Key.Escape:
-                    if (_selectionPointer is null) { return; }
+                    if (_selectionPointer is null && _bindingDraft is null) { return; }
+                    if (_bindingDraft is not null) { ResetBindingDraft(); }
                     EndSelection();
                     break;
                 default: return;
@@ -462,7 +521,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
     {
         TextSelection selection = Selection;
         TextCaret caret = selection.Caret;
-        TextCaretMap? map = Map(LayoutText(Text));
+        TextCaretMap? map = Map(LayoutText(EditingText));
         if (key is Key.Up or Key.Down && map is not null)
         {
             _preferredX ??= map.GetCaretBounds(caret).X;
@@ -473,7 +532,7 @@ public sealed partial class TextBox : Control, ITextCompositionTarget
             _preferredX = null;
             if (key is Key.Home or Key.End)
             {
-                caret = wholeDocument || map is null ? new(key == Key.Home ? 0 : Text.Length) :
+                caret = wholeDocument || map is null ? new(key == Key.Home ? 0 : EditingText.Length) :
                     map.GetLineBoundary(caret, key == Key.End);
             }
             else

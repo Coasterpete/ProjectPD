@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using PD.Platform;
 
 namespace PD.Platform.Windows;
@@ -5,10 +6,14 @@ namespace PD.Platform.Windows;
 /// <summary>Creates the Windows implementation of the platform contracts.</summary>
 public static class WindowsPlatform
 {
+    private const uint SpiGetClientAreaAnimation = 0x1042;
     /// <summary>Creates a backend to initialize on the application's UI thread.</summary>
     public static IPlatformBackend CreateBackend() => new WindowsPlatformBackend();
 
     public static IFileDialogService GetFileDialogService() => new Win32FileDialogService();
+
+    public static bool ClientAnimationsEnabled =>
+        NativeMethods.SystemParametersInfoW(SpiGetClientAreaAnimation, 0, out int enabled, 0) != 0 && enabled != 0;
 
     public static ITextClipboard GetClipboard(IPlatformWindow window)
     {
@@ -20,4 +25,10 @@ public static class WindowsPlatform
         _ = windowsWindow.Handle;
         return new Win32TextClipboard(windowsWindow);
     }
+}
+
+internal static partial class NativeMethods
+{
+    [LibraryImport("user32.dll")]
+    internal static partial int SystemParametersInfoW(uint action, uint parameter, out int value, uint flags);
 }

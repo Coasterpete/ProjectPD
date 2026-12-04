@@ -201,6 +201,48 @@ public sealed class WorkspaceTests
     }
 
     [TestMethod]
+    public void ScopedShortcutsRespectFocusCancellationAndModalPolicy()
+    {
+        var host = new TestCommand();
+        var window = new TestCommand();
+        var focused = new TestCommand();
+        var editor = new TextBox();
+        var button = new Button();
+        var content = new StackPanel();
+        content.AddChild(editor);
+        content.AddChild(button);
+        using var scene = new Scene(content, new(250, 120));
+        var gesture = new ShortcutGesture(Key.F6, KeyModifiers.None);
+        scene.Root.ApplicationShortcut = candidate => candidate == gesture ? new(gesture, host) : null;
+        using (scene.Root.RegisterShortcut(new(gesture, window)))
+        {
+            using var local = scene.Root.RegisterShortcut(new(gesture, focused), button);
+            Assert.IsTrue(scene.Input.TryFocus(button));
+            scene.Key(Key.F6);
+            Assert.AreEqual(1, focused.Count);
+            Assert.AreEqual(0, window.Count);
+            Assert.IsTrue(scene.Input.TryFocus(editor));
+            scene.Key(Key.F6);
+            Assert.AreEqual(0, window.Count);
+            Assert.IsTrue(scene.Input.TryFocus(button));
+            void Cancel(object? sender, ShortcutActivatingEventArgs args) => args.Cancel = true;
+            scene.Root.ShortcutActivating += Cancel;
+            scene.Key(Key.F6);
+            Assert.AreEqual(1, focused.Count);
+            scene.Root.ShortcutActivating -= Cancel;
+        }
+        scene.Root.IsModalShortcutScope = true;
+        scene.Key(Key.F6);
+        Assert.AreEqual(0, host.Count);
+        scene.Root.ApplicationShortcut = candidate => candidate == gesture
+            ? new(gesture, host) { AllowInModal = true } : null;
+        scene.Key(Key.F6);
+        Assert.AreEqual(1, host.Count);
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            scene.Root.RegisterShortcut(new(new(Key.A, KeyModifiers.Alt), host)));
+    }
+
+    [TestMethod]
     public void PopupOwnerDetachmentDismissesItsPresentedChain()
     {
         var anchor = new MenuItem { Header = "Branch", Items = [new() { Header = "Leaf" }] };

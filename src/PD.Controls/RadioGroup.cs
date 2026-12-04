@@ -137,14 +137,14 @@ public sealed class RadioButton : ButtonBase
 
     protected override Size2D MeasureContent(LayoutConstraint available)
     {
-        Size2D size = base.MeasureContent(new(Remaining(available.Width, 14), available.Height));
-        return new(size.Width + 14, Math.Max(10, size.Height));
+        Size2D size = base.MeasureContent(new(Remaining(available.Width, 20), available.Height));
+        return new(size.Width + 20, Math.Max(14, size.Height));
     }
 
-    protected override void ArrangeContent(Rect2D bounds) => base.ArrangeContent(Inset(bounds, new(14, 0, 0, 0)));
+    protected override void ArrangeContent(Rect2D bounds) => base.ArrangeContent(Inset(bounds, new(20, 0, 0, 0)));
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds) =>
-        ToggleButton.DrawIndicator(context, bounds, IndicatorBrush, IsChecked, ellipse: true);
+        ToggleButton.DrawIndicator(context, bounds, BorderBrush ?? IndicatorBrush, IndicatorBrush, IsChecked, ellipse: true);
 
     private void TraverseGroup(object? sender, KeyEventArgs e)
     {

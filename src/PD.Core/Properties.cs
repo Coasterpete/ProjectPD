@@ -16,7 +16,7 @@ public enum PropertyEffects
 [Flags]
 public enum PropertyValueOptions { None = 0, Styleable = 1, Inherits = 2 }
 
-public enum PropertyValueSource { Default, Inherited, Theme, Style, Local }
+public enum PropertyValueSource { Default, Inherited, Theme, Style, Local, Binding, Animation }
 
 /// <summary>Default, validation, and update effects for an authored property.</summary>
 /// <remarks>Property values must be immutable. Validators must be free of mutation.</remarks>
@@ -50,6 +50,7 @@ public sealed class PropertyMetadata<T>
     public PropertyEffects Effects { get; }
     public Func<T, bool>? Validate { get; }
     public PropertyValueOptions ValueOptions { get; }
+    public bool IsAnimatable { get; init; }
 }
 
 public abstract class PropertyDefinition
@@ -84,6 +85,7 @@ public abstract class PropertyDefinition
     public PropertyValueOptions ValueOptions { get; }
 
     internal abstract bool ValuesEqual(object? first, object? second);
+    internal abstract bool IsAnimatable { get; }
     internal abstract void ValidateFor(PropertyObject owner, object? value, bool validateMetadata);
 
     /// <summary>Initializes the target hierarchy and returns its applicable registered properties.</summary>
@@ -172,6 +174,7 @@ public sealed class Property<T> : PropertyDefinition
     }
 
     public PropertyMetadata<T> Metadata { get; }
+    internal override bool IsAnimatable => Metadata.IsAnimatable;
 
     public static Property<T> Register<TOwner>(string name, PropertyMetadata<T> metadata)
         where TOwner : PropertyObject =>
@@ -348,6 +351,7 @@ public abstract partial class PropertyObject
             throw new InvalidOperationException($"Property '{property.Name}' is read-only.");
         }
         if (property.ValueOptions != PropertyValueOptions.None || NeedsPropertyBatch ||
+            _boundValues?.ContainsKey(property) == true || _animatedValues?.ContainsKey(property) == true ||
             (this is Visual visual && visual.AffectsValueCascade(property)))
         {
             ApplyEdits([new(this, property, value, set, hasKey)]);

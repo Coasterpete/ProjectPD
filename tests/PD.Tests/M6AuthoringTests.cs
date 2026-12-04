@@ -41,12 +41,11 @@ public sealed class M6AuthoringTests
         var dispatcher = new QueueDispatcher();
         using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance());
         var session = workspace.Session;
-        var rootId = session.Document.Window.Id;
-        Assert.IsTrue(session.TryApply(new DesignEdit.Place("pd.canvas", new(rootId, "content", 0),
-            BuiltInDesignControls.EmptyValues), out var error), error);
-        Guid canvas = session.SelectedIds[0];
+        var root = session.Document.Window.Content!;
+        Assert.AreEqual("pd.canvas", root.TypeId);
+        Guid canvas = root.Id;
         Assert.IsTrue(session.TryApply(new DesignEdit.Place("pd.button", new(canvas, "children", 0),
-            BuiltInDesignControls.EmptyValues), out error), error);
+            BuiltInDesignControls.EmptyValues), out var error), error);
         Guid first = session.SelectedIds[0];
         Assert.IsTrue(session.TryApply(new DesignEdit.Place("pd.button", new(canvas, "children", 1),
             BuiltInDesignControls.EmptyValues), out error), error);
@@ -254,7 +253,7 @@ public sealed class M6AuthoringTests
         throw new AssertFailedException($"Could not find {typeof(T).Name}.");
     }
 
-    private sealed class QueueDispatcher : IPlatformDispatcher
+    internal sealed class QueueDispatcher : IPlatformDispatcher
     {
         private readonly Queue<Action> _queue = new();
         public bool CheckAccess() => true;

@@ -11,8 +11,14 @@ public sealed class TextFormat
     public TextFormat(FontDescription font, ReadOnlySpan<string> fallbackFamilies = default,
         TextDirection direction = TextDirection.Auto, TextAlignment alignment = TextAlignment.Start,
         string? language = null, double lineSpacingMultiplier = 1, bool kerning = true, bool standardLigatures = true)
+        : this(font, fallbackFamilies, direction, alignment, language, lineSpacingMultiplier, kerning, standardLigatures, 0) { }
+
+    public TextFormat(FontDescription font, ReadOnlySpan<string> fallbackFamilies, TextDirection direction,
+        TextAlignment alignment, string? language, double lineSpacingMultiplier, bool kerning, bool standardLigatures,
+        double tracking)
     {
         ArgumentNullException.ThrowIfNull(font);
+        if (!double.IsFinite(tracking)) { throw new ArgumentOutOfRangeException(nameof(tracking)); }
         if (!Enum.IsDefined(direction)) { throw new ArgumentOutOfRangeException(nameof(direction)); }
         if (!Enum.IsDefined(alignment)) { throw new ArgumentOutOfRangeException(nameof(alignment)); }
         if (!double.IsFinite(lineSpacingMultiplier) || lineSpacingMultiplier < 1)
@@ -35,6 +41,7 @@ public sealed class TextFormat
         LineSpacingMultiplier = lineSpacingMultiplier;
         Kerning = kerning;
         StandardLigatures = standardLigatures;
+        Tracking = tracking;
     }
 
     public FontDescription Font { get; }
@@ -45,6 +52,7 @@ public sealed class TextFormat
     public double LineSpacingMultiplier { get; }
     public bool Kerning { get; }
     public bool StandardLigatures { get; }
+    public double Tracking { get; }
 }
 
 public sealed class TextLayoutConstraints

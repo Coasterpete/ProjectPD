@@ -4,6 +4,7 @@ using PD.Geometry;
 using PD.Input;
 using PD.Layout;
 using PD.Platform;
+using PD.Themes;
 
 namespace PD.Controls;
 
@@ -138,12 +139,11 @@ public sealed partial class ControlRoot
     private void RootKey(object? sender, KeyEventArgs e)
     {
         var input = e.Input;
-        if (input.IsRepeat) { return; }
         CloseTip();
-        if (_menuSession is not null) { return; }
-        if (input.LogicalKey == Key.ContextMenu ||
+        if (_menuSession is not null || _owner is not null) { return; }
+        if (!input.IsRepeat && (input.LogicalKey == Key.ContextMenu ||
             input.LogicalKey == Key.F10 && (input.Modifiers & KeyModifiers.Shift) != 0 &&
-                (input.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
+                (input.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0))
         {
             for (Visual? target = e.OriginalSource; target is not null; target = target.Parent)
             {
@@ -155,15 +155,17 @@ public sealed partial class ControlRoot
             }
         }
         if (e.IsSystemKey) { return; }
+        if (RouteShortcut(e, application: false)) { return; }
+        if (input.IsRepeat) { _ = RouteShortcut(e, application: true); return; }
         var gesture = Normalize(new(input.LogicalKey, input.Modifiers));
-        if (!ApplicationGesture(gesture)) { return; }
+        if (!ApplicationGesture(gesture)) { _ = RouteShortcut(e, application: true); return; }
         var binding = _bindings.FirstOrDefault(item => Normalize(item.Gesture) == gesture);
         if (binding is not null)
         {
-            if (binding.Command.CanExecute(binding.Parameter))
+            if (CanExecute(this, binding.Command, binding.Parameter))
             {
                 e.Handled = true;
-                binding.Command.Execute(binding.Parameter);
+                Execute(this, binding.Command, binding.Parameter);
             }
             return;
         }
@@ -184,8 +186,10 @@ public sealed partial class ControlRoot
         if (candidate is { IsMenuEnabled: true, Command: not null })
         {
             e.Handled = true;
-            candidate.ActivateMenuLeaf();
+            candidate.ActivateMenuLeaf(root: this);
+            return;
         }
+        _ = RouteShortcut(e, application: true);
     }
 
     private void ContextClick(object? sender, PointerEventArgs e)
@@ -242,7 +246,14 @@ public sealed partial class ControlRoot
             return;
         }
         var position = new MenuOverlay(new(request.Point.X + 10, request.Point.Y + 16)) { HitTestMode = HitTestMode.None };
-        position.AddLevel(new TextBlock { Text = value, Background = Background, Padding = new(5) }, null);
+        var label = new TextBlock { Text = value };
+        Styling.SetClasses(label, ["popup"]);
+        if (!Styling.TryFindResource(this, ReferenceControlThemes.Raised, out _))
+        {
+            label.Background = Background;
+            label.Padding = new(5);
+        }
+        position.AddLevel(label, null);
         _tipOverlay = position;
         _layer.ReplaceSingleChild(position);
         _transientInput = input;
@@ -344,7 +355,7 @@ internal sealed class MenuSession
 
     internal bool Close() => _root.CloseMenu(this);
 
-    internal void Activate(MenuItem item)
+    internal void Activate(MenuItem item, bool activationChecked = false, ActivationOrigin origin = ActivationOrigin.Keyboard)
     {
         if (_root.MenuSession != this || !item.IsMenuEnabled) { return; }
         int depth = _levels.FindIndex(level => level.Items.Contains(item));
@@ -354,7 +365,7 @@ internal sealed class MenuSession
             InteractionDispatch.Current.Run(() =>
             {
                 Close();
-                item.ActivateMenuLeaf();
+                item.ActivateMenuLeaf(activationChecked, origin, _root);
             });
             return;
         }
@@ -368,9 +379,10 @@ internal sealed class MenuSession
         var scroll = new ScrollViewer
         {
             Content = panel, Focusable = false, IsTabStop = false, MinWidth = 124,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = _root.Background
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        Styling.SetClasses(scroll, ["popup"]);
+        if (!Styling.TryFindResource(_root, ReferenceControlThemes.Raised, out _)) { scroll.Background = _root.Background; }
         foreach (MenuItem item in items)
         {
             item.Session = this;

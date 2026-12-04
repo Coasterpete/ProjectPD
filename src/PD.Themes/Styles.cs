@@ -42,6 +42,12 @@ public sealed class ResourceDictionary
         return new(_values.Remove(key));
     }
 
+    public ResourceDictionary WithOverlay(ResourceDictionary overlay)
+    {
+        ArgumentNullException.ThrowIfNull(overlay);
+        return new(_values.SetItems(overlay._values));
+    }
+
     public bool TryGet<T>(ResourceKey<T> key, [MaybeNullWhen(false)] out T value)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -194,6 +200,12 @@ public sealed class ControlTheme
 
     public ResourceDictionary Resources { get; }
     public StyleSheet Styles { get; }
+
+    public ControlTheme WithOverlay(ControlTheme overlay)
+    {
+        ArgumentNullException.ThrowIfNull(overlay);
+        return new(Resources.WithOverlay(overlay.Resources), new StyleSheet([.. Styles.Styles, .. overlay.Styles.Styles]));
+    }
 }
 
 public static class Styling

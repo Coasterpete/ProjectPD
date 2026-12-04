@@ -5,7 +5,7 @@ using PD.Rendering;
 
 namespace PD.Platform.Windows;
 
-internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformOwnedWindow
+internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformOwnedWindow, IPlatformWindowActivity
 {
     private enum WindowLifetime
     {
@@ -27,6 +27,19 @@ internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend
     private EventHandler<WindowScaleChangedEventArgs>? _scaleChanged;
     private EventHandler<WindowClosingEventArgs>? _closing;
     private EventHandler? _closed;
+    private bool _presentationActive;
+    public event EventHandler? PresentationActivityChanged;
+    public bool IsPresentationActive { get { backend.VerifyAccess(); return _presentationActive; } }
+
+    internal void ObservePresentationActivity()
+    {
+        if (!IsOpen) { return; }
+        bool active = _window!.IsVisible && _window.GetState() != WindowState.Minimized;
+        if (active == _presentationActive) { return; }
+        _presentationActive = active;
+        using var callback = backend.EnterWindowCallback();
+        PresentationActivityChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     internal nint Handle => GetOpenWindow().Handle;
     internal nint ClipboardHandle
@@ -294,6 +307,7 @@ internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend
 
     internal void OnNativeClosed()
     {
+        _presentationActive = false;
         _lifetime = WindowLifetime.Closed;
         try
         {

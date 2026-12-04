@@ -4,6 +4,7 @@ using PD.Core;
 using PD.Geometry;
 using PD.Input;
 using PD.Layout;
+using PD.Platform;
 
 namespace PD.Designer;
 
@@ -26,7 +27,10 @@ internal static class BuiltInDesignControls
         new(Left, "Canvas left", Canvas.LeftProperty), new(Top, "Canvas top", Canvas.TopProperty),
         new(Row, "Grid row", GridPanel.RowProperty), new(Column, "Grid column", GridPanel.ColumnProperty),
         new(RowSpan, "Row span", GridPanel.RowSpanProperty), new(ColumnSpan, "Column span", GridPanel.ColumnSpanProperty),
-        new(Dock, "Dock side", DockPanel.DockProperty)
+        new(Dock, "Dock side", DockPanel.DockProperty),
+        new("chrome.hit-role", "Native chrome hit role", WindowChrome.HitRoleProperty),
+        new("tool-tip.text", "Tooltip", ToolTipService.TextProperty),
+        new("tool-tip.delay", "Tooltip delay", ToolTipService.DelayProperty)
     ];
 
     private static readonly PropertyDefinition[] LayoutProperties =
@@ -42,7 +46,7 @@ internal static class BuiltInDesignControls
     private static readonly PropertyDefinition[] Appearance =
     [
         Control.BackgroundProperty, Control.ForegroundProperty, Control.BorderBrushProperty,
-        Control.BorderThicknessProperty, Control.TextFormatProperty, Control.AccessibleNameProperty,
+        Control.BorderThicknessProperty, Control.CornerRadiusProperty, Control.ShadowDepthProperty, Control.TextFormatProperty, Control.AccessibleNameProperty,
         Control.TemplateProperty, Control.FocusBrushProperty, Control.FocusThicknessProperty
     ];
 
@@ -72,7 +76,9 @@ internal static class BuiltInDesignControls
             [TextBox.TextProperty, TextBox.IsMultilineProperty, TextBox.IsReadOnlyProperty, TextBox.MaxLengthProperty],
             events: [new("text-changed", "Text changed")]),
         Make<NumericUpDown>("numeric-up-down", "NumericUpDown", "Input", new(125, 34),
-            [.. Range, NumericUpDown.CultureNameProperty], events: [new("value-changed", "Value changed")]),
+            [.. Range, NumericUpDown.CultureNameProperty, NumericUpDown.DisplayFormatProperty,
+                NumericUpDown.IsWheelAdjustmentEnabledProperty, NumericUpDown.FineStepProperty, NumericUpDown.PresentationProperty],
+            events: [new("value-changed", "Value changed")]),
         Make<Slider>("slider", "Slider", "Input", new(160, 32),
             [.. Range, Slider.OrientationProperty, Slider.TrackThicknessProperty, Slider.ThumbLengthProperty,
              Slider.TrackBrushProperty, Slider.ThumbBrushProperty],
@@ -118,10 +124,12 @@ internal static class BuiltInDesignControls
             [TreeView.ItemHeightProperty, TreeView.IndentationProperty]),
         Make<GraphEditor>("graph-editor", "GraphEditor", "Editors", new(275, 185),
             [GraphEditor.ShowGridProperty, GraphEditor.ShowAxisLabelsProperty,
-             GraphEditor.HorizontalUnitProperty, GraphEditor.VerticalUnitProperty]),
+             GraphEditor.HorizontalUnitProperty, GraphEditor.VerticalUnitProperty, GraphEditor.GridAppearanceProperty,
+             GraphEditor.PlotAppearanceProperty]),
         Make<TimelineEditor>("timeline-editor", "TimelineEditor", "Editors", new(280, 180),
             [TimelineEditor.HorizontalUnitProperty, TimelineEditor.VerticalUnitProperty,
-             TimelineEditor.ShowGridProperty, TimelineEditor.ShowAxisLabelsProperty])
+             TimelineEditor.ShowGridProperty, TimelineEditor.ShowAxisLabelsProperty, TimelineEditor.GridAppearanceProperty,
+             TimelineEditor.PlotAppearanceProperty])
     ];
 
     internal static bool Applies(string id, DesignLayoutKind layout) => id switch
@@ -131,6 +139,78 @@ internal static class BuiltInDesignControls
         Dock => layout == DesignLayoutKind.Dock,
         _ => true
     };
+
+    internal static ImmutableArray<DesignControlDescriptor> ApplicationDescriptors()
+    {
+        ImmutableArray<DesignControlDescriptor> original = Descriptors();
+        var descriptors = original.AddRange((ReadOnlySpan<DesignControlDescriptor>)
+        [
+            Make<MenuBar>("menu-bar", "Menu bar", "Application", new(300, 28), [], [MenuItems()]),
+            Make<MenuItem>("menu-item", "Menu item", "Application", new(124, 24),
+                [MenuItem.HeaderProperty, MenuItem.IconProperty, MenuItem.KindProperty,
+                 MenuItem.IsCheckedProperty, MenuItem.AccessKeyProperty], [MenuItems()],
+                [new("activating", "Activating"), new("activated", "Activated")],
+                initial: Values(("header", new DesignLiteral<string>("Menu item")))),
+            Make<ContextMenu>("context-menu", "Context menu", "Application", new(124, 24), [], [MenuItems()]),
+            Make<ToolBar>("tool-bar", "Tool bar", "Application", new(270, 35), [ToolBar.OrientationProperty, ToolBar.ItemSpacingProperty],
+                [Strip((owner, children) => ((ToolBar)owner).Items = children)]),
+            Make<StatusBar>("status-bar", "Status bar", "Application", new(270, 25), [StatusBar.OrientationProperty],
+                [Strip((owner, children) => ((StatusBar)owner).Items = children)]),
+            Make<WindowTitleBar>("window-title-bar", "Window title bar", "Application", new(270, 35), [], [Content()]),
+            Make<PropertyGrid>("property-grid", "Property grid", "Application", new(230, 165), []),
+            Make<WorkspaceHost>("workspace-host", "Workspace host", "Application", new(330, 220), [], [Panes()]),
+            Make<GridSplitter>("grid-splitter", "Grid splitter", "Layout", new(12, 90),
+                [GridSplitter.AxisProperty, GridSplitter.TrackIndexProperty, GridSplitter.KeyboardStepProperty]),
+            Make<GridLayer>("grid-layer", "Grid overlay", "Display", new(240, 165), [GridLayer.GridAppearanceProperty])
+        ]);
+        return [.. descriptors.Select(descriptor =>
+        {
+            var properties = descriptor.Properties.AddRange((ReadOnlySpan<DesignPropertyDescriptor>)
+            [
+                new("opacity", "Opacity", Visual.OpacityProperty),
+                new("scale", "Scale", Visual.ScaleProperty),
+                new("translation", "Translation", Visual.TranslationProperty),
+                new("rotation-radians", "Rotation (radians)", Visual.RotationRadiansProperty)
+            ]);
+            var slots = descriptor.Slots;
+            if (descriptor.RuntimeType != typeof(ContextMenu) && descriptor.RuntimeType != typeof(MenuItem))
+            {
+                slots = slots.Add(new("context-menu", DesignLayoutKind.Single, 1, [], (owner, children) =>
+                {
+                    if (!children.IsEmpty) { ContextMenu.SetMenu(owner, (ContextMenu)children[0].Visual); }
+                },
+                    child => child.TypeId == "pd.context-menu"));
+            }
+            if (descriptor.RuntimeType == typeof(GraphEditor))
+            {
+                properties = properties.Add(new("position", "Evaluation position", GraphEditor.PositionProperty));
+            }
+            return descriptor with { Properties = properties, Slots = slots };
+        })];
+    }
+
+    private static DesignSlotDescriptor Strip(Action<LayoutElement, ImmutableArray<LayoutElement>> assign) =>
+        new("items", DesignLayoutKind.Ordered, null, [], (owner, children) =>
+            assign(owner, [.. children.Select(child => child.Visual)]), child =>
+                child.TypeId is not ("pd.menu-item" or "pd.context-menu" or "pd.grid-splitter"));
+
+    private static DesignSlotDescriptor MenuItems() =>
+        new("items", DesignLayoutKind.Ordered, null, [], (owner, children) =>
+        {
+            ImmutableArray<MenuItem> items = [.. children.Select(child => (MenuItem)child.Visual)];
+            switch (owner)
+            {
+                case MenuBar bar: bar.Items = items; break;
+                case MenuItem item: item.Items = items; break;
+                case ContextMenu menu: menu.Items = items; break;
+            }
+        }, child => child.TypeId == "pd.menu-item");
+
+    private static DesignSlotDescriptor Panes() => new("panes", DesignLayoutKind.Ordered, null,
+        [new(TabHeader, "Tab header", typeof(string), "Pane"),
+         new(TabHeaderTemplate, "Header appearance", typeof(ControlTemplate), null),
+         new("is-closable", "Closable", typeof(bool), false), new("dock-role", "Dock role", typeof(DockRole), DockRole.Document)],
+        (_, _) => { }, child => child.TypeId is not ("pd.menu-item" or "pd.context-menu" or "pd.grid-splitter"));
 
     private static DesignControlDescriptor Make<T>(string id, string name, string category, Size2D size,
         PropertyDefinition[] specific, ImmutableArray<DesignSlotDescriptor> slots = default,
@@ -160,6 +240,7 @@ internal static class BuiltInDesignControls
             result.Add(entry with { HandlerEventArgsType = entry.Id switch
             {
                 "activated" => typeof(ActivationEventArgs),
+                "activating" => typeof(ActivatingEventArgs),
                 "checked-changed" => typeof(ValueChangedEventArgs<bool>),
                 "value-changed" => typeof(ValueChangedEventArgs<double>),
                 "text-changed" => typeof(ValueChangedEventArgs<string>),
@@ -207,12 +288,14 @@ internal static class BuiltInDesignControls
 
     private static DesignSlotDescriptor Tabs() =>
         new("tabs", DesignLayoutKind.Ordered, null, [new(TabHeader, "Tab header", typeof(string), "Tab"),
-                new(TabHeaderTemplate, "Header appearance", typeof(ControlTemplate), null)],
+                new(TabHeaderTemplate, "Header appearance", typeof(ControlTemplate), null),
+                new("is-closable", "Closable", typeof(bool), false)],
             (parent, children) => ((TabControl)parent).Items = children.Select(child =>
                 new TabItem(child.Child.Element.Id.ToString("N"),
                     child.Child.Properties.TryGetValue(TabHeader, out var header) ? (string)header.LiteralValue! : "Tab",
                     child.Visual)
                 {
+                    IsClosable = child.Child.Properties.GetValueOrDefault("is-closable")?.LiteralValue is true,
                     HeaderTemplate = child.Child.Properties.TryGetValue(TabHeaderTemplate, out var template)
                         ? (ControlTemplate?)template.LiteralValue : null
                 }).ToImmutableArray());

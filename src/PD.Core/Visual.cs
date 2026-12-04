@@ -255,7 +255,11 @@ public partial class Visual : PropertyObject
             {
                 for (int index = detaching.Count - 1; index >= 0; index--)
                 {
+                    try { detaching[index].UpdateBindingAttachment(attached: false); }
+                    catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
                     try { detaching[index].OnDetachedFromTree(tree); }
+                    catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                    try { detaching[index].RuntimeAttachmentChanged?.Invoke(false); }
                     catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
                 }
             }
@@ -264,6 +268,10 @@ public partial class Visual : PropertyObject
                 foreach (Visual visual in attaching)
                 {
                     try { visual.OnAttachedToTree(tree); }
+                    catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                    try { visual.UpdateBindingAttachment(attached: true); }
+                    catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
+                    try { visual.RuntimeAttachmentChanged?.Invoke(true); }
                     catch (Exception exception) { CallbackFailures.Record(ref failure, exception); }
                 }
             }
@@ -292,8 +300,15 @@ public partial class Visual : PropertyObject
     internal override void OnEffectivePropertyChanged(PropertyDefinition property)
     {
         PropertyEffects effects = property.Effects;
+        if (property == OpacityProperty) { PresentationOpacity = Opacity; }
+        if (property == TranslationProperty || property == ScaleProperty || property == RotationRadiansProperty)
+        {
+            UpdatePresentationComponents();
+        }
         bool compose = property == VisibilityProperty || property == ZIndexProperty ||
-            property == LocalTransformProperty || property == ClipProperty || property == ClipToBoundsProperty;
+            property == LocalTransformProperty || property == ClipProperty || property == ClipToBoundsProperty ||
+            property == OpacityProperty || property == TranslationProperty || property == ScaleProperty ||
+            property == RotationRadiansProperty;
         if (!compose && (effects & PropertyEffects.Render) != 0)
         {
             RecordingRevision++;

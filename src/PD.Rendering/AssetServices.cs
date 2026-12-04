@@ -41,6 +41,11 @@ public sealed class AssetServices
 
     public FontCollection CreateFontCollection(ReadOnlySpan<FontFace> applicationFaces = default,
         bool includeSystemFonts = false) => new(_fontProvider, applicationFaces, includeSystemFonts);
+
+    /// <summary>Can expose installed families for explicit selection while leaving per-character system fallback disabled.</summary>
+    public FontCollection CreateFontCollection(ReadOnlySpan<FontFace> applicationFaces,
+        bool includeSystemFonts, bool automaticSystemFallback) =>
+        new(_fontProvider, applicationFaces, includeSystemFonts, automaticSystemFallback);
 }
 
 internal static class AssetInput

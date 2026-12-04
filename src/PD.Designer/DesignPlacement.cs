@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using PD.Controls;
 using PD.Core;
 using PD.Geometry;
 using PD.Layout;
@@ -6,7 +7,8 @@ using PD.Layout;
 namespace PD.Designer;
 
 internal sealed record DesignDrop(DesignChildSite Site, ImmutableDictionary<string, DesignValue> Properties,
-    LayoutElement? Parent, Rect2D Preview);
+    LayoutElement? Parent, Rect2D Preview, Rect2D? Footprint, string Label,
+    ImmutableDictionary<string, DesignValue> InitialProperties, LineSegment2D[] Guides);
 
 internal static class DesignPlacement
 {
@@ -18,13 +20,17 @@ internal static class DesignPlacement
         var viewport = design.Snapshot.ViewportSize;
         var artboard = new Rect2D(0, 0, viewport.Width, viewport.Height);
         if (!Contains(artboard, point)) { return null; }
-        if (document.Window.Content is null)
-        {
-            return new(new(document.Window.Id, "content", 0), BuiltInDesignControls.EmptyValues, null, artboard);
-        }
-
         var descriptor = session.Registry.Get(typeId);
         DesignElement probe = moving is { } id ? design.Model.Get(id).Element : BuiltInDesignControls.Empty(typeId);
+        if (document.Window.Content is null)
+        {
+            var slot = DesignValues.WindowSlot;
+            return Accepts(slot, null, descriptor, probe)
+                ? Create(new(document.Window.Id, slot.Id, 0), slot, null, artboard, artboard, "Window content",
+                    BuiltInDesignControls.EmptyValues, [])
+                : null;
+        }
+
         for (Visual? hit = design.Snapshot.HitTest(point)?.Visual; hit is not null; hit = hit.Parent)
         {
             if (!design.Ids.TryGetValue(hit, out Guid parentId) || hit is not LayoutElement parent ||
@@ -45,7 +51,7 @@ internal static class DesignPlacement
             }
             foreach (DesignSlotDescriptor slot in slots)
             {
-                if (slot.Accepts?.Invoke(probe) == false) { continue; }
+                if (!Accepts(slot, parent, descriptor, probe)) { continue; }
                 DesignChild[] children = [.. element.Children.Where(child => child.SlotId == slot.Id && child.Element.Id != moving)];
                 if (children.Length >= slot.Capacity) { continue; }
                 var index = children.Length;
@@ -53,20 +59,24 @@ internal static class DesignPlacement
                 if (parent is Border border) { content = Inset(content, new(border.BorderThickness)); }
                 if (!Contains(placement.LocalBounds, local)) { continue; }
                 var preview = content;
+                var room = content;
+                string label = $"{parentDescriptor.DisplayName} / {SlotName(slot.Id)}";
                 var properties = BuiltInDesignControls.EmptyValues;
+                LineSegment2D[] guides = [];
 
                 switch (slot.Layout)
                 {
                     case DesignLayoutKind.Canvas:
-                        var pointInContent = new Point2D(local.X - content.X, local.Y - content.Y);
                         Size2D size = descriptor.InitialCanvasSize ?? new(100, 30);
                         if (moving is { } source && design.Snapshot.TryGetPlacement(design.Visuals[source], out var sourcePlacement))
                         {
                             size = new(sourcePlacement.LocalBounds.Width, sourcePlacement.LocalBounds.Height);
                         }
-                        var rectangle = new Rect2D(pointInContent.X + content.X, pointInContent.Y + content.Y, size.Width, size.Height);
+                        var rectangle = new Rect2D(local.X, local.Y, size.Width, size.Height);
                         var snap = Snap(design, parent, children, rectangle, options, bypass, zoom, displayScale, content);
                         preview = new(rectangle.X + snap.Delta.X, rectangle.Y + snap.Delta.Y, rectangle.Width, rectangle.Height);
+                        guides = snap.Guides;
+                        room = preview;
                         properties = BuiltInDesignControls.Values(
                             (BuiltInDesignControls.Left, new DesignLiteral<double>(preview.X - content.X)),
                             (BuiltInDesignControls.Top, new DesignLiteral<double>(preview.Y - content.Y)));
@@ -85,9 +95,13 @@ internal static class DesignPlacement
                                 leading = start;
                                 break;
                             }
-                            leading = end;
+                            leading = end + stack.Spacing;
                         }
                         preview = horizontal ? new(leading, content.Y, 1, content.Height) : new(content.X, leading, content.Width, 1);
+                        room = horizontal
+                            ? new(leading, content.Y, Math.Max(0, content.Right - leading), content.Height)
+                            : new(content.X, leading, content.Width, Math.Max(0, content.Bottom - leading));
+                        label += $" / Position {index + 1}";
                         break;
                     case DesignLayoutKind.Grid when parent is GridPanel grid:
                         if (!grid.TryGetTrackLayout(design.Snapshot, out var tracks)) { continue; }
@@ -100,30 +114,141 @@ internal static class DesignPlacement
                         {
                             continue;
                         }
+                        if (moving is null && descriptor.RuntimeType == typeof(GridSplitter))
+                        {
+                            bool columns = grid.Columns.Length >= 2;
+                            if (columns && column == tracks.ColumnWidths.Length - 1) { left -= tracks.ColumnWidths[--column]; }
+                            if (!columns && row == tracks.RowHeights.Length - 1) { top -= tracks.RowHeights[--row]; }
+                        }
                         preview = new(tracks.ContentBounds.X + left, tracks.ContentBounds.Y + top,
                             Sum(tracks.ColumnWidths, column, columnSpan), Sum(tracks.RowHeights, row, rowSpan));
+                        room = preview;
                         properties = BuiltInDesignControls.Values((BuiltInDesignControls.Row, new DesignLiteral<int>(row)),
                             (BuiltInDesignControls.Column, new DesignLiteral<int>(column)));
+                        label = $"{parentDescriptor.DisplayName} / Row {row + 1}, column {column + 1}";
                         break;
                     case DesignLayoutKind.Dock when parent is DockPanel dock:
                         var free = RemainingDock(design, dock, children, content);
                         if (!Contains(free, local)) { continue; }
                         var dockPreview = DockPreview(free, local, dock.LastChildFill);
                         preview = dockPreview.Bounds;
+                        room = free;
                         if (dockPreview.Side is { } side)
                         {
                             if (dock.LastChildFill && index > 0) { index--; }
                             properties = BuiltInDesignControls.Values((BuiltInDesignControls.Dock, new DesignLiteral<DockSide>(side)));
                         }
+                        label = $"{parentDescriptor.DisplayName} / {dockPreview.Side?.ToString() ?? "Remaining space"}";
                         break;
                     case DesignLayoutKind.Single when splitTarget is { } pane:
                         preview = pane.Bounds;
+                        room = preview;
                         break;
                 }
-                return new(new(parentId, slot.Id, index), properties, parent, preview);
+                return Create(new(parentId, slot.Id, index), slot, parent, preview, room, label, properties, guides);
             }
         }
         return null;
+
+        DesignDrop Create(DesignChildSite site, DesignSlotDescriptor slot, LayoutElement? parent, Rect2D region,
+            Rect2D room, string label, ImmutableDictionary<string, DesignValue> properties, LineSegment2D[] guides)
+        {
+            var initial = moving is null && session.Registry.IsBuiltIn
+                ? StarterProperties(descriptor, slot, parent, properties, room) : BuiltInDesignControls.EmptyValues;
+            var footprint = Footprint(room, slot.Layout == DesignLayoutKind.Dock ? region : room, initial);
+            if (slot.Id == "context-menu") { label += " (attached)"; }
+            return new(site, properties, parent, region, footprint, label, initial, guides);
+        }
+    }
+
+    internal static bool Accepts(DesignSlotDescriptor slot, LayoutElement? owner, DesignControlDescriptor descriptor,
+        DesignElement child) => owner is not MenuItem { Kind: MenuItemKind.Separator } &&
+        slot.Accepts?.Invoke(child) != false && (descriptor.RuntimeType switch
+        {
+            var type when type == typeof(ContextMenu) => slot.Id == "context-menu",
+            var type when type == typeof(MenuItem) => slot.Id == "items" && owner is MenuBar or MenuItem or ContextMenu,
+            var type when type == typeof(GridSplitter) => owner is GridPanel grid && slot.Layout == DesignLayoutKind.Grid &&
+                (grid.Columns.Length >= 2 || grid.Rows.Length >= 2),
+            _ => true
+        });
+
+    internal static string? PlacementHint(DesignControlDescriptor descriptor) => descriptor.TypeId switch
+    {
+        "pd.menu-item" => "Place in a menu bar, context menu, or another menu item's Items slot.",
+        "pd.context-menu" => "Select its owner in Hierarchy and use the Context menu slot.",
+        "pd.grid-splitter" => "Place in a GridPanel with at least two rows or columns.",
+        "pd.window-title-bar" => "Place at the top of the window. Set window chrome to Custom for caption actions.",
+        _ => null
+    };
+
+    internal static string SlotName(string id) => id switch
+    {
+        "context-menu" => "Context menu", "first" => "First pane", "second" => "Second pane",
+        "tabs" => "Tabs", "panes" => "Panes", "items" => "Items", "children" => "Children", "content" => "Content", _ => id
+    };
+
+    internal static ImmutableDictionary<string, DesignValue> StarterProperties(DesignControlDescriptor descriptor,
+        DesignSlotDescriptor slot, LayoutElement? owner, ImmutableDictionary<string, DesignValue> placement,
+        Rect2D? room = null)
+    {
+        var result = BuiltInDesignControls.EmptyValues;
+        if (descriptor.RuntimeType == typeof(GridSplitter) && owner is GridPanel grid)
+        {
+            bool columns = grid.Columns.Length >= 2;
+            string axis = columns ? BuiltInDesignControls.Column : BuiltInDesignControls.Row;
+            int track = placement.GetValueOrDefault(axis)?.LiteralValue is int index ? index : 0;
+            return BuiltInDesignControls.Values(
+                ("axis", new DesignLiteral<GridResizeAxis>(columns ? GridResizeAxis.Columns : GridResizeAxis.Rows)),
+                ("track-index", new DesignLiteral<int>(track)),
+                (columns ? BuiltInDesignControls.Width : BuiltInDesignControls.Height, new DesignLiteral<double?>(12)),
+                (columns ? "horizontal-alignment" : "vertical-alignment", new DesignLiteral<LayoutAlignment>(LayoutAlignment.End)));
+        }
+        if (slot.Layout == DesignLayoutKind.Canvas || slot.Id is "context-menu" or "tabs" or "panes" ||
+            descriptor.RuntimeType == typeof(MenuItem) || descriptor.InitialCanvasSize is not { } size) { return result; }
+
+        bool container = descriptor.Category == "Layout" || descriptor.RuntimeType == typeof(WorkspaceHost) ||
+            descriptor.RuntimeType == typeof(TabControl);
+        bool strip = descriptor.RuntimeType == typeof(MenuBar) || descriptor.RuntimeType == typeof(ToolBar) ||
+            descriptor.RuntimeType == typeof(StatusBar) || descriptor.RuntimeType == typeof(WindowTitleBar);
+        var side = placement.GetValueOrDefault(BuiltInDesignControls.Dock)?.LiteralValue as DockSide?;
+        if (slot.Layout == DesignLayoutKind.Dock && side is null && owner is DockPanel { LastChildFill: false }) { side = DockSide.Left; }
+        bool verticalEdge = side is DockSide.Left or DockSide.Right;
+        bool horizontalEdge = side is DockSide.Top or DockSide.Bottom;
+        bool horizontalStack = slot.Layout == DesignLayoutKind.Stack && owner is StackPanel { Orientation: Orientation.Horizontal };
+        bool verticalStack = slot.Layout == DesignLayoutKind.Stack && !horizontalStack;
+        if (verticalEdge || horizontalStack || !container && !strip)
+        {
+            Add(BuiltInDesignControls.Width, size.Width, room?.Width);
+        }
+        if (horizontalEdge || verticalStack || !container && (!strip || !verticalEdge))
+        {
+            Add(BuiltInDesignControls.Height, size.Height, room?.Height);
+        }
+        if (side is DockSide.Right or DockSide.Bottom)
+        {
+            // The first child can occupy the fill slot until a sibling is added. Keep its previewed edge.
+            result = result.Add(side == DockSide.Right ? "horizontal-alignment" : "vertical-alignment",
+                new DesignLiteral<LayoutAlignment>(LayoutAlignment.End));
+        }
+        return result;
+
+        void Add(string property, double preferred, double? available)
+        {
+            if (descriptor.Properties.Any(item => item.Id == property))
+            {
+                result = result.Add(property, new DesignLiteral<double?>(available is > 0 ? Math.Min(preferred, available.Value) : preferred));
+            }
+        }
+    }
+
+    private static Rect2D? Footprint(Rect2D room, Rect2D region, ImmutableDictionary<string, DesignValue> values)
+    {
+        if (values.IsEmpty) { return null; }
+        double width = values.GetValueOrDefault(BuiltInDesignControls.Width)?.LiteralValue as double? ?? region.Width;
+        double height = values.GetValueOrDefault(BuiltInDesignControls.Height)?.LiteralValue as double? ?? region.Height;
+        bool right = region.X > room.X || values.GetValueOrDefault("horizontal-alignment")?.LiteralValue is LayoutAlignment.End;
+        bool bottom = region.Y > room.Y || values.GetValueOrDefault("vertical-alignment")?.LiteralValue is LayoutAlignment.End;
+        return new(right ? region.Right - width : region.X, bottom ? region.Bottom - height : region.Y, width, height);
     }
 
     private static (string Slot, Rect2D Bounds)? FindSplitPane(VisualSnapshot snapshot, PD.Controls.SplitView split,
@@ -148,7 +273,7 @@ internal static class DesignPlacement
         return null;
     }
 
-    private static bool IsDescendant(DesignModel model, Guid node, Guid? ancestor)
+    internal static bool IsDescendant(DesignModel model, Guid node, Guid? ancestor)
     {
         if (ancestor is null) { return false; }
         while (model.Nodes.TryGetValue(node, out var parent))

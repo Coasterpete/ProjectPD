@@ -4,7 +4,12 @@ public readonly record struct PropertyValueLayer(bool HasValue, object? Value);
 
 public readonly record struct PropertyValueInspection(object? EffectiveValue,
     PropertyValueSource EffectiveSource, PropertyValueLayer Local, PropertyValueLayer Style,
-    PropertyValueLayer Theme, PropertyValueLayer Inherited, object? RegisteredDefault);
+    PropertyValueLayer Theme, PropertyValueLayer Inherited, object? RegisteredDefault)
+{
+    public bool HasBinding { get; init; }
+    public PropertyValueLayer Bound { get; init; }
+    public PropertyValueLayer Animated { get; init; }
+}
 
 public abstract partial class PropertyObject
 {
@@ -37,7 +42,7 @@ public abstract partial class PropertyObject
                     ancestor = PropertyBatch.StyleParentOf(ancestor))
                 {
                     if (!property.TargetType.IsInstanceOfType(ancestor)) { continue; }
-                    EffectiveValue candidate = ((PropertyObject)ancestor).ReadEffective(property);
+                    EffectiveValue candidate = ancestor.ReadUnanimated(property);
                     if (candidate.Source != PropertyValueSource.Default)
                     {
                         inherited = new(true, candidate.Value);
@@ -46,7 +51,12 @@ public abstract partial class PropertyObject
                 }
             }
         }
-        return new(effective.Value, effective.Source, local, style, theme, inherited, property.DefaultValue);
+        return new(effective.Value, effective.Source, local, style, theme, inherited, property.DefaultValue)
+        {
+            HasBinding = _bindings?.ContainsKey(property) == true,
+            Bound = ReadOverlay(property, PropertyValueSource.Binding, out var bound) ? new(true, bound) : default,
+            Animated = ReadOverlay(property, PropertyValueSource.Animation, out var animated) ? new(true, animated) : default
+        };
     }
 
     public bool TrySetLocalValue(PropertyDefinition property, object? value, out string? validationError)

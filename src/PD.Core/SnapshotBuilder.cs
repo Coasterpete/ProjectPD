@@ -49,7 +49,7 @@ internal sealed class SnapshotBuilder(LayoutState? layout, VisualSnapshot? previ
                 arrangedBounds = localBounds;
             }
 
-            Affine2D local = visual.LocalTransform;
+            Affine2D local = visual.ReadPresentationTransform();
             Affine2D translated = SnapshotTransform.Compose(translation,
                 parent?.Placement.LocalToViewport ?? Affine2D.Identity);
             Affine2D world = SnapshotTransform.Compose(local, translated);
@@ -115,6 +115,7 @@ internal sealed class SnapshotBuilder(LayoutState? layout, VisualSnapshot? previ
         if (node.Clip is { } clip) { drawing.PushClip(clip); states++; }
 
         Visual visual = node.Visual;
+        if (visual.PresentationOpacity != 1) { drawing.PushOpacity(visual.PresentationOpacity); states++; }
         Rect2D bounds = node.Placement.LocalBounds;
         if (visual.Recording is not { } recording || recording.Revision != visual.RecordingRevision ||
             recording.Bounds != bounds)

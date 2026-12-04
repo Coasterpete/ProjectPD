@@ -1,13 +1,17 @@
 using System.Collections.Immutable;
 using PD.Controls;
+using PD.Designer;
 using PD.Layout;
+using PD.Platform;
 using PD.Rendering;
+using PD.Serialization;
 using PD.Themes;
 
 namespace PD.Designer.App;
 
 internal sealed partial class DesignerWorkspace
 {
+    private ControlTheme? _shellTheme;
     private static WorkspaceLayout DefaultWorkspace() =>
         new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 154), Star(1, 600)),
             new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
@@ -92,7 +96,7 @@ internal sealed partial class DesignerWorkspace
             Snap = _snap.IsChecked,
             Guides = _guides.IsChecked,
             Rulers = _surface.ShowRulers,
-            GridSpacing = _surface.Options.GridSpacing
+            GridSpacing = _surface.Options.GridSpacing, ArtboardGrid = _surface.ArtboardGrid
         };
         try { _preferences.Write(_preferencesPath); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -103,8 +107,34 @@ internal sealed partial class DesignerWorkspace
 
     private void ToggleShellTheme()
     {
-        _preferences = _preferences with { Dark = !_preferences.Dark };
+        _preferences = _preferences with { Dark = !_preferences.Dark, ShellThemePath = null };
+        _shellTheme = null;
         ApplyShellTheme(Root);
+    }
+
+    private ControlTheme ReadShellTheme(string path)
+    {
+        using Stream stream = File.OpenRead(path);
+        var document = new DesignDocumentCodec(_registry, _appearance.Assets).Read(stream);
+        Guid? id = document.ThemeId ?? document.ResourceLibrary.Values.Where(item => item.Kind == DesignResourceKind.Theme)
+            .OrderBy(item => item.Id).Select(item => (Guid?)item.Id).FirstOrDefault();
+        if (document.Window.Content is not null || !document.Features.IsEmpty || id is not Guid themeId)
+        {
+            throw new IOException("Choose a resource-only form with a Designer theme.");
+        }
+        return (ControlTheme)new DesignResources(document, _registry).Get(themeId);
+    }
+
+    private void ChooseShellTheme()
+    {
+        if (_owner is null || _dialogs is null) { return; }
+        string? path = _dialogs.ShowOpenFile(_owner, new("Choose a Designer theme", InitialDirectory(),
+            Filters: [new("ProjectPD resource forms", "*.pdform")]));
+        if (path is null) { return; }
+        _shellTheme = ReadShellTheme(path);
+        _preferences = _preferences with { ShellThemePath = path };
+        ApplyShellTheme(Root);
+        Report("Applied Designer theme " + Path.GetFileName(path));
     }
 
     private void NumericDisplay()
@@ -127,8 +157,9 @@ internal sealed partial class DesignerWorkspace
 
     private void ApplyShellTheme(ControlRoot root)
     {
-        root.Background = _preferences.Dark ? new SolidBrush(new(31, 35, 41)) : null;
-        Styling.SetTheme(root, _preferences.Dark ? _appearance.DarkTheme : _appearance.Theme);
+        var reference = _preferences.Dark ? _appearance.DarkTheme : _appearance.LightTheme;
+        Styling.SetTheme(root, _shellTheme is { } custom ? reference.WithOverlay(custom) : reference);
+        _surface?.SetWorkspacePaint(_preferences.Dark ? new(18, 24, 33) : new(222, 229, 239));
     }
 
     private void ShowDesignerOutput()

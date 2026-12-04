@@ -18,13 +18,15 @@ using PD.Rendering.Vector;
 
 namespace PD.Serialization;
 
-internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = false)
+internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false)
 {
     private sealed record Field(string Name, PropertyInfo Property);
     private sealed record Shape(Type Type, string Tag, Field[] Fields,
         Func<object?[], object> Read, Func<string[], object?[], string>? Construct = null);
 
-    private static readonly Dictionary<Type, Shape> Shapes = CreateShapes();
+    private static readonly Dictionary<Type, Shape> Shapes = CreateShapes(false);
+    private static readonly Dictionary<Type, Shape> PhaseCShapes = CreateShapes(true);
+    private static readonly Dictionary<Type, Shape> PhaseDShapes = CreateShapes(true, phaseD: true);
     private static readonly Dictionary<Type, string> Tags = new()
     {
         [typeof(string)] = "string", [typeof(bool)] = "bool",
@@ -52,10 +54,18 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         [typeof(AppearanceScale)] = "design-appearance-scale", [typeof(StyleStates)] = "design-style-states",
         [typeof(DesignResourceKind)] = "design-resource-kind", [typeof(EasingKind)] = "design-easing-kind",
         [typeof(EasingDirection)] = "design-easing-direction", [typeof(ScalarBoundary)] = "design-scalar-boundary",
-        [typeof(TimelineInterpolation)] = "design-timeline-interpolation"
+        [typeof(TimelineInterpolation)] = "design-timeline-interpolation",
+        [typeof(BindingMode)] = "phase-binding-mode", [typeof(BindingUpdateTrigger)] = "phase-update-trigger",
+        [typeof(ShortcutKeyKind)] = "phase-shortcut-key-kind", [typeof(Key)] = "phase-key",
+        [typeof(KeyModifiers)] = "phase-key-modifiers", [typeof(TransitionTriggers)] = "phase-transition-triggers",
+        [typeof(WindowCaptionAction)] = "phase-caption-action", [typeof(WindowStartupPlacement)] = "phase-window-placement",
+        [typeof(WindowChromeHitRole)] = "phase-chrome-role", [typeof(MenuItemKind)] = "phase-menu-kind",
+        [typeof(DockRole)] = "phase-dock-role", [typeof(GridResizeAxis)] = "phase-grid-resize-axis",
+        [typeof(TimeSpan)] = "phase-duration", [typeof(GridPattern)] = "v5-grid-pattern",
+        [typeof(NumericNotation)] = "v5-numeric-notation"
     };
 
-    private static readonly Dictionary<string, Type> Types = Tags.Concat(Shapes.Values.Select(
+    private static readonly Dictionary<string, Type> Types = Tags.Concat(PhaseCShapes.Values.Select(
         shape => new KeyValuePair<Type, string>(shape.Type, shape.Tag))).ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal);
 
     private int _entries;
@@ -64,7 +74,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
     {
         if (Nullable.GetUnderlyingType(type) is { } raw) { return "nullable:" + Tag(raw, path); }
         string tag = Tags.TryGetValue(type, out var known) ? known :
-            Shapes.TryGetValue(type, out var shape) ? shape.Tag : throw Unsupported(path, type.Name);
+            PhaseCShapes.TryGetValue(type, out var shape) ? shape.Tag : throw Unsupported(path, type.Name);
         CheckVersion(tag, path);
         return tag;
     }
@@ -104,6 +114,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
             return Guid.TryParseExact(FormatRules.ReadText(json, path), "D", out Guid id) ? id : throw Unsupported(path, "GUID");
         }
         if (type == typeof(StyleStates)) { return (StyleStates)json.GetInt32(); }
+        if (type == typeof(TransitionTriggers)) { return (TransitionTriggers)json.GetInt32(); }
+        if (type == typeof(KeyModifiers)) { return (KeyModifiers)json.GetInt32(); }
+        if (type == typeof(TimeSpan)) { return TimeSpan.FromTicks(json.GetInt64()); }
         switch (Type.GetTypeCode(type))
         {
             case TypeCode.String: return FormatRules.ReadText(json, path);
@@ -173,6 +186,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
             case DesignValue design: WriteEnvelope(json, design, path); return;
             case Guid id: json.WriteStringValue(id); return;
             case StyleStates states: json.WriteNumberValue((int)states); return;
+            case TransitionTriggers triggers: json.WriteNumberValue((int)triggers); return;
+            case KeyModifiers modifiers: json.WriteNumberValue((int)modifiers); return;
+            case TimeSpan duration: json.WriteNumberValue(duration.Ticks); return;
             case EasingFunction { Kind: EasingKind.Custom }: throw Unsupported(path, "custom easing callback");
             case string str: json.WriteStringValue(FormatRules.CheckText(str, path)); return;
             case bool boolean: json.WriteBooleanValue(boolean); return;
@@ -229,6 +245,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
             case bool boolean: return boolean ? "true" : "false";
             case Guid id: return $"new global::System.Guid(\"{id:D}\")";
             case StyleStates states: return $"({TypeName(type)}){(int)states}";
+            case TransitionTriggers triggers: return $"({TypeName(type)}){(int)triggers}";
+            case KeyModifiers modifiers: return $"({TypeName(type)}){(int)modifiers}";
+            case TimeSpan duration: return $"global::System.TimeSpan.FromTicks({duration.Ticks}L)";
             case EasingFunction { Kind: EasingKind.Custom }: throw Unsupported(path, "custom easing callback");
             case double number: return Double(Finite(number, path));
             case Enum member: return TypeName(type) + "." + EnumName(member, path);
@@ -254,7 +273,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
             }
             return "[" + string.Join(", ", items) + "]";
         }
-        var shape = ShapeFor(value.GetType(), path);
+        var shape = value is FontDescription { Variations.IsEmpty: false } or TextFormat { Tracking: not 0 } or
+            SharedRegionBoundary or SharedRegionJoin or FontVariation
+            ? PhaseCShapes[value.GetType()] : ShapeFor(value.GetType(), path);
         Count(1, path);
         var values = shape.Fields.Select(field => field.Property.GetValue(value)).ToArray();
         var args = shape.Fields.Select((field, i) => Source(field.Property.PropertyType, values[i], path + "." + field.Name, asset)).ToArray();
@@ -347,6 +368,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
     private void CheckVersion(string tag, string path)
     {
         if (!advanced && tag.StartsWith("design-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
+        if (!phaseB && tag.StartsWith("phase-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
+        if (!phaseC && tag.StartsWith("v4-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
+        if (!phaseD && tag.StartsWith("v5-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
     }
 
     private static string EnumName(Enum value, string path) =>
@@ -356,8 +380,62 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
     private static double Finite(double value, string path) => double.IsFinite(value) ? value :
         throw FormatRules.Fail("PD1005", path, "A binary64 value must be finite.");
 
-    private static Shape ShapeFor(Type type, string path) =>
-        Shapes.TryGetValue(type, out var shape) ? shape : throw Unsupported(path, type.Name);
+    private Shape ShapeFor(Type type, string path)
+    {
+        if (!(phaseC && phaseD ? PhaseDShapes : phaseC ? PhaseCShapes : Shapes).TryGetValue(type, out var shape))
+        {
+            throw Unsupported(path, type.Name);
+        }
+        if (shape.Tag.StartsWith("v5-", StringComparison.Ordinal)) { CheckVersion(shape.Tag, path); }
+        return shape;
+    }
+
+    internal static bool UsesVersion5(object? value) => value switch
+    {
+        GridAppearance or PlotPresentationOptions or NumericPresentation or GridPattern or NumericNotation => true,
+        DesignValue authored => authored.LiteralType == typeof(GridAppearance) || authored.LiteralType == typeof(PlotPresentationOptions) ||
+            authored.LiteralType == typeof(NumericPresentation) || UsesVersion5(authored.LiteralValue),
+        DesignStyle style => style.Setters.Any(setter => UsesVersion5(setter.Value)),
+        DesignTheme theme => theme.ReferenceDark.HasValue,
+        DesignFormFeatures features => features.Bindings.Any(binding => UsesVersion5(binding.FallbackValue) ||
+            UsesVersion5(binding.NullValue) || UsesVersion5(binding.SampleValue)) ||
+            features.Commands.Any(command => UsesVersion5(command.Parameter)) ||
+            features.Shortcuts.Any(shortcut => UsesVersion5(shortcut.Parameter)) ||
+            features.Inspections.Any(inspection => inspection.SampleRows.Any(row => UsesVersion5(row.SampleValue))) ||
+            features.Transitions.Any(transition => (transition.Options.Triggers &
+                (TransitionTriggers.Focus | TransitionTriggers.Selection | TransitionTriggers.Expanded)) != 0),
+        _ => false
+    };
+
+    internal static bool UsesVersion4(object? value, int depth = 0)
+    {
+        if (value is null) { return false; }
+        if (depth > FormatRules.MaximumJsonDepth) { throw FormatRules.Limit("$", "typed value depth"); }
+        return value switch
+        {
+            DesignValue authored => UsesVersion4(authored.LiteralValue, depth + 1),
+            FontDescription font => !font.Variations.IsEmpty,
+            TextFormat text => text.Tracking != 0 || !text.Font.Variations.IsEmpty,
+            DesignFont font => !font.Variations.IsEmpty,
+            DesignTypography text => text.Tracking != 0 || UsesVersion4(text.Font, depth + 1),
+            DesignVectorArtwork art => UsesVersion4(art.Root, depth + 1),
+            DesignVectorNode node => !node.IsVisible || node.IsLocked || node.TransformOrigin != default ||
+                node is DesignVectorGroup group && group.Children.Any(child => UsesVersion4(child, depth + 1)),
+            DesignGraph graph => graph.SharedRegions is not null || graph.View.SharedRegionDisplay is not null || graph.Series.OfType<DesignGraphSeries.Scalar>()
+                .Any(series => UsesVersion4(series.Function, depth + 1)),
+            DesignTimeline timeline => timeline.SharedRegions is not null || timeline.View.SharedRegionDisplay is not null,
+            DesignScalarFunction.Restriction or DesignScalarFunction.Remap => true,
+            DesignScalarFunction.Segment segment => UsesVersion4(segment.Function, depth + 1),
+            DesignScalarFunction.Piecewise pieces => pieces.Segments.Any(piece => UsesVersion4(piece, depth + 1)),
+            DesignStyle style => style.Setters.Any(setter => UsesVersion4(setter.Value, depth + 1)),
+            DesignFormFeatures features => features.Bindings.Any(binding => UsesVersion4(binding.FallbackValue, depth + 1) ||
+                UsesVersion4(binding.NullValue, depth + 1) || UsesVersion4(binding.SampleValue, depth + 1)) ||
+                features.Commands.Any(command => UsesVersion4(command.Parameter, depth + 1)) ||
+                features.Shortcuts.Any(shortcut => UsesVersion4(shortcut.Parameter, depth + 1)) ||
+                features.Inspections.Any(inspection => inspection.SampleRows.Any(row => UsesVersion4(row.SampleValue, depth + 1))),
+            _ => false
+        };
+    }
 
     private static DesignAuthoringException Unsupported(string path, string value) =>
         FormatRules.Fail("PD1005", path, $"Unsupported value '{value}'. Use a registered ProjectPD value or asset.");

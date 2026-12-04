@@ -21,7 +21,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
     private readonly ToolBar _toolbar = new() { Height = 38 };
     private readonly Dictionary<string, LayoutElement> _toolbarGroups = new(StringComparer.Ordinal);
     private readonly Queue<string> _output = new();
-    private readonly DesignControlRegistry _registry = DesignControlRegistry.CreateBuiltIn();
+    private readonly DesignControlRegistry _registry = DesignControlRegistry.CreateApplicationCatalog();
     private readonly StackPanel _toolbox = new() { Spacing = 2, Padding = new(5, 0, 5, 5) };
     private readonly ScrollViewer _toolScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly TextBox _search = new() { Height = 28, AccessibleName = "Search toolbox", Margin = new(4) };
@@ -56,7 +56,12 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _preferences = WorkspacePreferences.Read(preferencesPath, out var preferenceError);
         _files = new(new(_registry, appearance.Assets));
         _exporter = new(_registry, _files);
-        Root = new() { TextServices = appearance.Text, AccessibleName = "ProjectPD visual designer" };
+        Root = new() { TextServices = appearance.Text, AccessibleName = "PD Designer" };
+        if (_preferences.ShellThemePath is string themePath)
+        {
+            try { _shellTheme = ReadShellTheme(themePath); }
+            catch (Exception error) when (IsFileFailure(error)) { preferenceError = "Could not load the Designer theme. " + error.Message; }
+        }
         ApplyShellTheme(Root);
         var enumTypes = _registry.Search().SelectMany(item => item.Properties)
             .Select(item => item.Property.ValueType).Where(type => type.IsEnum)
@@ -94,7 +99,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _undo = new(() => Replay(undo: true), () => Designing && _session.CanUndo);
         _redo = new(() => Replay(undo: false), () => Designing && _session.CanRedo);
         _delete = new(() => Apply(new DesignEdit.Delete(_session.SelectedIds)), CanEditSelection);
-        _duplicate = new(() => Apply(new DesignEdit.Duplicate(_session.SelectedIds)),
+        _duplicate = new(() => Apply(_surface.CreateDuplicateEdit()),
             () => CanEditSelection() && !_session.SelectedIds.Contains(_session.Document.Window.Content?.Id ?? Guid.Empty));
 
         var layout = new DockPanel();
@@ -107,7 +112,11 @@ internal sealed partial class DesignerWorkspace : IDisposable
                 new() { Header = "File", AccessKey = Key.F, Items = FileMenu() },
                 new() { Header = "Edit", AccessKey = Key.E, Items =
                     [Menu("Undo", _undo, new(Key.Z, KeyModifiers.Control)), Menu("Redo", _redo, new(Key.Y, KeyModifiers.Control)),
-                     Menu("Delete", _delete), Menu("Duplicate", _duplicate)] },
+                     Menu("Delete", _delete), Menu("Duplicate", _duplicate, new(Key.D, KeyModifiers.Control)),
+                     new MenuItem { Header = "Align selection", Items =
+                     [AlignMenu("Left edges", CanvasAlignment.Left), AlignMenu("Horizontal centers", CanvasAlignment.HorizontalCenter),
+                      AlignMenu("Right edges", CanvasAlignment.Right), AlignMenu("Top edges", CanvasAlignment.Top),
+                      AlignMenu("Vertical centers", CanvasAlignment.VerticalCenter), AlignMenu("Bottom edges", CanvasAlignment.Bottom)] }] },
                 new() { Header = "View", AccessKey = Key.V, Items =
                     [Menu("Zoom in", () => Zoom(1.25)), Menu("Zoom out", () => Zoom(0.8)),
                      Menu("Fit to view", Fit), Menu("Grid options", GridOptions),
@@ -117,7 +126,8 @@ internal sealed partial class DesignerWorkspace : IDisposable
                      Menu("Artboard background…", ChooseArtboardBackground),
                      Menu("Toolbox", () => TogglePane("toolbox")), Menu("Hierarchy", () => TogglePane("hierarchy")),
                      Menu("Inspector", () => TogglePane("inspector")), Menu("Customize toolbar…", CustomizeToolbar),
-                     Menu("Switch light or dark appearance", ToggleShellTheme), Menu("Reset workspace", ResetWorkspace),
+                     Menu("Switch light or dark appearance", ToggleShellTheme),
+                     Menu("Load Designer theme…", () => FileCommand(ChooseShellTheme)), Menu("Reset workspace", ResetWorkspace),
                      Menu("Designer output…", ShowDesignerOutput)] },
                 new() { Header = "Design", AccessKey = Key.D, Items = [Menu("Switch design or preview", SwitchMode)] },
                 new() { Header = "Resources", Items =
@@ -132,11 +142,17 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _grid = Toggle("Grid", _preferences.Grid, state => _surface.Options = _surface.Options with { ShowGrid = state });
         _snap = Toggle("Snap", _preferences.Snap, state => _surface.Options = _surface.Options with { SnapToGrid = state });
         _guides = Toggle("Align", _preferences.Guides, state => _surface.Options = _surface.Options with { SnapToAlignment = state });
-        AddToolbarGroup("Edit", AddCommand("new", ActionButton("New", new(NewDesign))),
-            AddCommand("undo", ActionButton("Undo", _undo)), AddCommand("redo", ActionButton("Redo", _redo)),
-            AddCommand("delete", ActionButton("Delete", _delete)), AddCommand("duplicate", ActionButton("Duplicate", _duplicate)));
-        AddToolbarGroup("Zoom", AddCommand("zoom-out", ActionButton("-", new(() => Zoom(0.8)), 32)),
-            AddCommand("zoom-in", ActionButton("+", new(() => Zoom(1.25)), 32)), AddCommand("fit", ActionButton("Fit", new(Fit))));
+        foreach (var toggle in new[] { _grid, _snap, _guides }) { Styling.SetClasses(toggle, ["toolbar-toggle"]); }
+        Styling.SetClasses(_modeButton, ["icon-button"]);
+        ToolTipService.SetText(_guides, "Snap to nearby edges and centers while dragging.");
+        AddToolbarGroup("Edit", AddCommand("new", ToolbarButton("New design", ToolbarGlyph.New, new(NewDesign))),
+            AddCommand("undo", ToolbarButton("Undo", ToolbarGlyph.Undo, _undo)),
+            AddCommand("redo", ToolbarButton("Redo", ToolbarGlyph.Redo, _redo)),
+            AddCommand("delete", ToolbarButton("Delete selection", ToolbarGlyph.Delete, _delete)),
+            AddCommand("duplicate", ToolbarButton("Duplicate selection", ToolbarGlyph.Duplicate, _duplicate)));
+        AddToolbarGroup("Zoom", AddCommand("zoom-out", ToolbarButton("Zoom out", ToolbarGlyph.ZoomOut, new(() => Zoom(0.8)))),
+            AddCommand("zoom-in", ToolbarButton("Zoom in", ToolbarGlyph.ZoomIn, new(() => Zoom(1.25)))),
+            AddCommand("fit", ToolbarButton("Fit to view", ToolbarGlyph.Fit, new(Fit))));
         AddToolbarGroup("Guides", AddCommand("grid", _grid), AddCommand("snap", _snap), AddCommand("align", _guides));
         AddToolbarGroup("Preview", AddCommand("mode", _modeButton));
         InstallToolbar(_preferences.Toolbar);
@@ -232,18 +248,24 @@ internal sealed partial class DesignerWorkspace : IDisposable
 
     private void InstallNewDesign(bool open)
     {
-        var document = new DesignDocument(Guid.NewGuid(),
-            new(Guid.NewGuid(), "MainWindow", new(740, 550), null, ImmutableDictionary<string, DesignValue>.Empty),
-            _appearance.CreateResources());
-        InstallDocument(document, open, null, null);
-        Report(open ? "New design. Drag a container or control to the artboard." : "Design closed. Choose New or Open.");
+        LeaveAuthoredProject();
+        InstallDocument(CreateNewForm("MainWindow"), open, null, null);
+        Report(open ? "Drag controls onto the Canvas. Drag empty space to select several controls." : "Design closed. Choose New or Open.");
     }
 
-    private void InstallDocument(DesignDocument document, bool open, string? path, string? fileHash)
+    internal DesignDocument CreateNewForm(string name) => new(Guid.NewGuid(),
+        new(Guid.NewGuid(), name, new(740, 550), BuiltInDesignControls.Empty("pd.canvas") with { Id = Guid.NewGuid() },
+            BuiltInDesignControls.EmptyValues), _appearance.CreateResources());
+
+    private void InstallDocument(DesignDocument document, bool open, string? path, string? fileHash,
+        ProjectTab? retained = null, bool inProject = false)
     {
-        string? contentHash = fileHash is null ? null : _files.ContentIdentity(document);
-        var candidate = new DesignerSession(_dispatcher, _registry, document, new(_appearance.Text, _appearance.Theme));
-        var surface = new DesignerSurface(candidate) { DisplayScale = _scale };
+        string? contentHash = fileHash is null || inProject ? null : _files.ContentIdentity(document);
+        var preview = new DesignerPreviewServices(_appearance.Text, _appearance.Theme);
+        var candidate = retained?.Session ?? (inProject && _applicationProject?.Library is { } library
+            ? new DesignerSession(_dispatcher, _registry, document, preview, library)
+            : new DesignerSession(_dispatcher, _registry, document, preview));
+        var surface = retained?.Surface ?? new DesignerSurface(candidate) { DisplayScale = _scale };
         surface.Options = surface.Options with
         {
             ShowGrid = _grid.IsChecked, SnapToGrid = _snap.IsChecked, SnapToAlignment = _guides.IsChecked,
@@ -251,11 +273,11 @@ internal sealed partial class DesignerWorkspace : IDisposable
         };
         surface.ShowRulers = _surface?.ShowRulers ?? _preferences.Rulers;
         surface.ShowLayoutGuides = _surface?.ShowLayoutGuides ?? true;
-        surface.ConfigureGrid(_preferences.MinorGrid, _preferences.MajorGridInterval);
+        surface.ArtboardGrid = _surface?.ArtboardGrid ?? _preferences.ArtboardGrid ?? GridAppearance.Artboard;
         var previous = _session;
         if (_surface is not null)
         {
-            _surface.TrySetMode(DesignerMode.Design, out _);
+            if (!inProject) { _surface.TrySetMode(DesignerMode.Design, out _); }
             _surface.RemoveHandler(InputEvents.KeyPressed, SurfaceKey);
         }
         if (previous is not null) { previous.Changed -= SessionChanged; }
@@ -263,24 +285,35 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _rename.Visibility = Visibility.Collapsed;
         _moveId = null;
         _session = candidate;
+        ObserveSource(candidate);
         _surface = surface;
+        surface.SetWorkspacePaint(_preferences.Dark ? new(51, 57, 67) : new(218, 221, 225));
         InitializeFileState(open, path, fileHash, contentHash);
+        if (retained is not null) { _savedContent = retained.Saved; }
         _surface.AddHandler(InputEvents.KeyPressed, SurfaceKey);
-        _surface.InteractionFinished += (_, _) =>
+        if (retained is null) { _surface.InteractionFinished += (_, _) =>
         {
             if (_surface.LastInteractionError is { } error) { Report(error); }
             else { Report("Design interaction complete"); }
-        };
+        }; }
         _session.Changed += SessionChanged;
         _inspector.Source = null;
-        _surfaceHost.Child = open ? _surface : null;
-        previous?.Dispose();
+        if (inProject)
+        {
+            _projectArtboard.Child = _surface;
+            _surfaceHost.Child = _projectDocumentShell;
+        }
+        else { _surfaceHost.Child = open ? _surface : null; }
+        if (previous is not null && (!_projectOpenTabs.Values.Any(tab => tab.Session == previous)) && previous != candidate)
+        {
+            previous.Dispose();
+        }
         _treeRevision = -1;
-        if (open) { _session.TrySelect([document.Window.Id]); }
+        if (open && retained is null) { _session.TrySelect([document.Window.Id]); }
         Refresh();
         _dispatcher.Post(() =>
         {
-            if (open && !_disposed && _session.Document.Id == document.Id) { _surface.FitToView(); }
+            if (open && retained is null && !_disposed && _session.Document.Id == document.Id) { _surface.FitToView(); }
         });
     }
 
@@ -308,9 +341,10 @@ internal sealed partial class DesignerWorkspace : IDisposable
                 row.AddChild(new TextBlock { Text = descriptor.DisplayName, VerticalAlignment = LayoutAlignment.Center });
                 var button = new Button
                 {
-                    Height = 25, Content = row, AccessibleName = descriptor.DisplayName,
-                    Background = _tool?.TypeId == descriptor.TypeId ? DesignerAppearance.Chosen : DesignerAppearance.Paper
+                    Height = 27, Content = row, AccessibleName = descriptor.DisplayName
                 };
+                Styling.SetClasses(button, _tool?.TypeId == descriptor.TypeId ? ["toolbox-item", "tool-selected"] : ["toolbox-item"]);
+                if (DesignPlacement.PlacementHint(descriptor) is { } hint) { ToolTipService.SetText(button, hint); }
                 button.AddHandler(InputEvents.PointerPressed, (_, args) =>
                 {
                     if (!Designing || args.ChangedButton != PointerButton.Primary) { return; }
@@ -350,15 +384,16 @@ internal sealed partial class DesignerWorkspace : IDisposable
     private void ChooseTool(DesignControlDescriptor descriptor)
     {
         if (!Designing) { return; }
-        if (_tool is { } current && _tools.TryGetValue(current.TypeId, out var previous)) { previous.Background = DesignerAppearance.Paper; }
+        if (_tool is { } current && _tools.TryGetValue(current.TypeId, out var previous)) { Styling.SetClasses(previous, ["toolbox-item"]); }
         _tool = descriptor;
-        if (_tools.TryGetValue(descriptor.TypeId, out var button)) { button.Background = DesignerAppearance.Chosen; }
-        Report("Toolbox selected " + descriptor.DisplayName);
+        if (_tools.TryGetValue(descriptor.TypeId, out var button)) { Styling.SetClasses(button, ["toolbox-item", "tool-selected"]); }
+        Report(DesignPlacement.PlacementHint(descriptor) ?? $"Drag {descriptor.DisplayName} onto the artboard, or place it from Hierarchy.");
         UpdateHierarchyMenu();
     }
 
     private void SessionChanged(object? sender, EventArgs args)
     {
+        ObserveSource(_session);
         if (_queued || _disposed) { return; }
         _queued = true;
         _dispatcher.Post(() =>
@@ -474,42 +509,63 @@ internal sealed partial class DesignerWorkspace : IDisposable
                 menu.Add(Menu("Duplicate", _duplicate));
                 menu.Add(Menu("Delete", _delete));
             }
-            foreach (var slot in DestinationSlots(target))
+            if (_moveId is { } moving && moving != target &&
+                _session.Realization.Model.Nodes.TryGetValue(moving, out var moveNode) &&
+                !DesignPlacement.IsDescendant(_session.Realization.Model, target, moving))
             {
-                if (_moveId is { } moving && moving != target)
+                foreach (var slot in DestinationSlots(target, _registry.Get(moveNode.Element.TypeId), moveNode.Element, moving))
                 {
-                    menu.Add(Menu(slot.Occupied ? $"Move here and replace {slot.Site.SlotId}" : $"Move here ({slot.Site.SlotId})",
+                    string name = DesignPlacement.SlotName(slot.Site.SlotId);
+                    menu.Add(Menu(slot.Occupied ? $"Move here and replace {name}" : $"Move here ({name})",
                         () =>
                         {
                             if (Apply(new DesignEdit.MoveTo(moving, slot.Site, slot.Occupied))) { _moveId = null; }
                         }));
                 }
-                if (_tool is { } tool)
+            }
+            if (_tool is { } tool)
+            {
+                var slots = DestinationSlots(target, tool, BuiltInDesignControls.Empty(tool.TypeId)).ToArray();
+                if (slots.Length == 0)
                 {
-                    menu.Add(Menu(slot.Occupied ? $"Replace {slot.Site.SlotId} with {tool.DisplayName}" : $"Place {tool.DisplayName} in {slot.Site.SlotId}",
-                        () => Apply(new DesignEdit.Place(tool.TypeId, slot.Site, ImmutableDictionary<string, DesignValue>.Empty, slot.Occupied))));
+                    menu.Add(new MenuItem { Header = $"No compatible slot for {tool.DisplayName}", IsEnabled = false });
+                }
+                foreach (var slot in slots)
+                {
+                    string name = DesignPlacement.SlotName(slot.Site.SlotId);
+                    menu.Add(Menu(slot.Occupied ? $"Replace {name} with {tool.DisplayName}" : $"Place {tool.DisplayName} in {name}",
+                        () => Apply(new DesignEdit.Place(tool.TypeId, slot.Site,
+                            DesignPlacement.StarterProperties(tool, slot.Descriptor, slot.Owner, BuiltInDesignControls.EmptyValues),
+                            slot.Occupied))));
                 }
             }
         }
         _hierarchyMenu.Items = menu.ToImmutable();
     }
 
-    private IEnumerable<(DesignChildSite Site, bool Occupied)> DestinationSlots(Guid target)
+    private IEnumerable<(DesignChildSite Site, bool Occupied, DesignSlotDescriptor Descriptor, LayoutElement? Owner)>
+        DestinationSlots(Guid target, DesignControlDescriptor tool, DesignElement child, Guid? moving = null)
     {
         var window = _session.Document.Window;
         if (target == window.Id)
         {
-            yield return (new(target, "content", 0), window.Content is not null);
+            var slot = DesignValues.WindowSlot;
+            if (DesignPlacement.Accepts(slot, null, tool, child))
+            {
+                yield return (new(target, slot.Id, 0), window.Content is not null && window.Content.Id != moving, slot, null);
+            }
             yield break;
         }
-        if (Find(target)?.Element is not { } element || !_registry.TryGet(element.TypeId, out var descriptor)) { yield break; }
-        foreach (var slot in descriptor!.Slots)
+        var design = _session.Realization;
+        if (!design.Model.Nodes.TryGetValue(target, out var node) || !design.Visuals.TryGetValue(target, out var owner)) { yield break; }
+        foreach (var slot in _registry.Get(node.Element.TypeId).Slots)
         {
-            int children = element.Children.Count(child => child.SlotId == slot.Id && child.Element.Id != _moveId);
+            if (!DesignPlacement.Accepts(slot, owner, tool, child)) { continue; }
+            int children = node.Element.Children.Count(item => item.SlotId == slot.Id && item.Element.Id != moving);
             bool occupied = children == slot.Capacity;
             if (!occupied || slot.Capacity == 1)
             {
-                yield return (new(target, slot.Id, occupied ? 0 : children), occupied);
+                yield return (new(target, slot.Id, occupied ? 0 : children), occupied, slot, owner);
             }
         }
     }
@@ -580,23 +636,21 @@ internal sealed partial class DesignerWorkspace : IDisposable
 
     private void GridOptions()
     {
-        var fields = new StackPanel { Spacing = 5 };
-        var spacing = Editor("Grid spacing in logical units", Number(_surface.Options.GridSpacing), fields);
-        var interval = Editor("Minor divisions per major line", _preferences.MajorGridInterval.ToString(CultureInfo.InvariantCulture), fields);
-        var minor = Toggle("Show minor lines", _preferences.MinorGrid, _ => { });
-        fields.AddChild(minor);
-        ShowPanel("Grid options", new(420, 215), fields, ("Apply", () => RunAuthoring(() =>
+        var settings = new StackPanel { Spacing = 5 };
+        var snapping = Editor("Snap spacing in logical units", Number(_surface.Options.GridSpacing), settings);
+        var (panel, read) = AppearanceEditors.Grid(_surface.ArtboardGrid);
+        settings.AddChild(panel);
+        ShowPanel("Artboard grid and snapping", new(460, 590), new ScrollViewer
         {
-            double distance = ReadNumber(spacing.Text);
-            int every = int.Parse(interval.Text, CultureInfo.InvariantCulture);
-            if (distance is < 1 or > 256 || every is < 2 or > 20)
-            {
-                throw new FormatException("Use grid spacing from 1 to 256 and 2 to 20 divisions per major line.");
-            }
-            _surface.Options = _surface.Options with { GridSpacing = distance };
-            _surface.ConfigureGrid(minor.IsChecked, every);
-            _preferences = _preferences with { MinorGrid = minor.IsChecked, MajorGridInterval = every };
-            Report(FormattableString.Invariant($"Grid spacing {distance} logical units"));
+            Content = settings, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        }, ("Apply", () => RunAuthoring(() =>
+        {
+            double distance = ReadNumber(snapping.Text);
+            if (distance is < 1 or > 256) { throw new FormatException("Use snap spacing from 1 to 256 logical units."); }
+            var grid = read();
+            if (distance != _surface.Options.GridSpacing) { _surface.Options = _surface.Options with { GridSpacing = distance }; }
+            _surface.ArtboardGrid = grid;
+            Report("Updated artboard grid and snapping.");
         })), ("Cancel", null));
     }
 
@@ -626,6 +680,12 @@ internal sealed partial class DesignerWorkspace : IDisposable
 
     private bool CanEditSelection() => Designing && !_session.SelectedIds.IsEmpty &&
         !_session.SelectedIds.Contains(_session.Document.Window.Id);
+
+    private MenuItem AlignMenu(string text, CanvasAlignment alignment) => Menu(text, () =>
+    {
+        if (_surface.CreateAlignmentEdit(alignment) is { } edit) { Apply(edit); }
+        else { Report("Select two or more controls in the same Canvas to align to the last selected control."); }
+    });
 
     private void Zoom(double factor)
     {
@@ -792,6 +852,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _inspector.Source = null;
         _surfaceHost.Child = null;
         _session.Dispose();
+        foreach (var tab in _projectOpenTabs.Values.Where(tab => tab.Session != _session)) { tab.Session.Dispose(); }
     }
 
     private LayoutElement AddCommand(string id, LayoutElement visual) { _commands.Add(id, visual); return visual; }
@@ -822,6 +883,36 @@ internal sealed partial class DesignerWorkspace : IDisposable
 
     private static Button ActionButton(string title, DesignerCommand command, double? width = null) =>
         new() { Content = Label(title), Command = command, Height = 28, Width = width };
+
+    private static Button ToolbarButton(string title, ToolbarGlyph glyph, DesignerCommand command)
+    {
+        var button = new Button { Content = new GlyphIcon(ToolbarMarks[glyph]), AccessibleName = title,
+            Command = command, Height = 30, Width = 34 };
+        Styling.SetClasses(button, ["icon-button"]);
+        ToolTipService.SetText(button, title);
+        return button;
+    }
+
+    private enum ToolbarGlyph { New, Undo, Redo, Delete, Duplicate, ZoomIn, ZoomOut, Fit }
+
+    private static readonly IReadOnlyDictionary<ToolbarGlyph, StrokeGlyph> ToolbarMarks = new Dictionary<ToolbarGlyph, StrokeGlyph>
+    {
+        [ToolbarGlyph.New] = new(StrokeGlyph.Closed(new(4, 2), new(11, 2), new(14, 5), new(14, 16), new(4, 16)),
+            StrokeGlyph.Open(new(7, 9), new(11, 9)), StrokeGlyph.Open(new(9, 7), new(9, 11))),
+        [ToolbarGlyph.Undo] = StrokeGlyph.Undo,
+        [ToolbarGlyph.Redo] = StrokeGlyph.Redo,
+        [ToolbarGlyph.Delete] = new(StrokeGlyph.Open(new(5, 6), new(6, 16), new(12, 16), new(13, 6)),
+            StrokeGlyph.Open(new(3, 5), new(15, 5)), StrokeGlyph.Open(new(7, 5), new(7, 3), new(11, 3), new(11, 5))),
+        [ToolbarGlyph.Duplicate] = new(StrokeGlyph.Closed(new(6, 6), new(16, 6), new(16, 16), new(6, 16)),
+            StrokeGlyph.Open(new(3, 13), new(3, 3), new(13, 3))),
+        [ToolbarGlyph.ZoomIn] = new(StrokeGlyph.Circle(7, 7, 5), StrokeGlyph.Open(new(11, 11), new(16, 16)),
+            StrokeGlyph.Open(new(5, 7), new(9, 7)), StrokeGlyph.Open(new(7, 5), new(7, 9))),
+        [ToolbarGlyph.ZoomOut] = new(StrokeGlyph.Circle(7, 7, 5), StrokeGlyph.Open(new(11, 11), new(16, 16)),
+            StrokeGlyph.Open(new(5, 7), new(9, 7))),
+        [ToolbarGlyph.Fit] = new(StrokeGlyph.Open(new(3, 7), new(3, 3), new(7, 3)),
+            StrokeGlyph.Open(new(11, 3), new(15, 3), new(15, 7)), StrokeGlyph.Open(new(15, 11), new(15, 15), new(11, 15)),
+            StrokeGlyph.Open(new(7, 15), new(3, 15), new(3, 11)))
+    };
 
     private static ToggleButton Toggle(string text, bool initial, Action<bool> change)
     {

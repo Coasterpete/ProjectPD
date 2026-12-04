@@ -32,9 +32,11 @@ internal abstract record DrawingCommand
     internal sealed record ImageDraw(RasterImage Image, ImagePixelRect Source, Rect2D Destination,
         ImageFilter Filter, double Opacity) : DrawingCommand;
     internal sealed record VectorDraw(VectorAsset Asset, Rect2D Destination, VectorFit Fit, double Opacity) : DrawingCommand;
+    internal sealed record GridDraw(Rect2D Viewport, GridAppearance Appearance) : DrawingCommand;
     internal sealed record Transform(Affine2D LocalToParent) : DrawingCommand;
     internal sealed record ClipRectangle(Rect2D Bounds) : DrawingCommand;
     internal sealed record ClipPath(Path2D Shape) : DrawingCommand;
+    internal sealed record OpacityGroup(double Opacity) : DrawingCommand;
     internal sealed record Restore : DrawingCommand
     {
         internal static readonly Restore Instance = new();

@@ -5,6 +5,7 @@ using PD.Input;
 using PD.Layout;
 using PD.Platform;
 using PD.Rendering;
+using PD.Rendering.Text;
 using PD.Themes;
 
 namespace PD.Designer;
@@ -32,16 +33,19 @@ public sealed partial class DesignerSurface : LayoutElement
     private Size2D _surfaceSize;
     private bool _showRulers;
     private bool _showLayoutGuides;
-    private bool _minorGrid = true;
-    private int _majorGridInterval = 5;
+    private GridAppearance _artboardGrid = GridAppearance.Artboard;
 
-    internal void ConfigureGrid(bool minor, int majorInterval)
+    public GridAppearance ArtboardGrid
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(majorInterval, 2);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(majorInterval, 20);
-        _minorGrid = minor;
-        _majorGridInterval = majorInterval;
-        _layer.InvalidateRender();
+        get { _session.VerifyLive(); return _artboardGrid; }
+        set
+        {
+            _session.VerifyLive();
+            if (value is not { IsValid: true }) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value == _artboardGrid) { return; }
+            _artboardGrid = value;
+            _layer.InvalidateRender();
+        }
     }
 
     internal bool ShowRulers
@@ -111,7 +115,7 @@ public sealed partial class DesignerSurface : LayoutElement
             if (value == _options) { return; }
             CancelGesture();
             _options = value;
-            if (_preview is { } preview) { preview.Background = new SolidBrush(value.Background); }
+            if (_preview is { } preview) { preview.SetFallbackBackground(value.Background); }
             else { _layer.InvalidateRender(); }
         }
     }
@@ -242,8 +246,16 @@ public sealed partial class DesignerSurface : LayoutElement
         ArrangeChild(_adornments, bounds);
     }
 
-    protected override void OnRender(DrawingContext context, Rect2D localBounds) =>
-        context.FillRectangle(localBounds, new SolidBrush(new(218, 221, 225)));
+    private SolidBrush _workspacePaint = new(new(218, 221, 225));
+
+    internal void SetWorkspacePaint(ColorRgba32 paint)
+    {
+        if (_workspacePaint.Color == paint) { return; }
+        _workspacePaint = new(paint);
+        InvalidateRender();
+    }
+
+    protected override void OnRender(DrawingContext context, Rect2D localBounds) => context.FillRectangle(localBounds, _workspacePaint);
 
     protected override void OnAttachedToTree(VisualTree tree)
     {
@@ -262,6 +274,7 @@ public sealed partial class DesignerSurface : LayoutElement
         _session.Changed -= SessionChanged;
         _gesture = null;
         _draft = null;
+        _marquee = null;
         if (_preview is { } preview)
         {
             InteractionDispatch.Current.Enqueue(() =>
@@ -337,7 +350,7 @@ public sealed partial class DesignerSurface : LayoutElement
 
     private Affine2D Camera => new(_view.Zoom, 0, 0, _view.Zoom, _view.Pan.X, _view.Pan.Y);
 
-    private Artboard NewArtboard() => new(this, _session.Realization.Snapshot.Commands)
+    private Artboard NewArtboard() => new(this, _session.Realization)
     {
         ClipToBounds = true,
         LocalTransform = Camera,
@@ -354,35 +367,69 @@ public sealed partial class DesignerSurface : LayoutElement
         return snapshot is not null && snapshot.TryGetPlacement(_layer, out var placement) && placement.IsVisible ? snapshot : null;
     }
 
-    private sealed class Artboard(DesignerSurface owner, DrawingCommandList commands) : LayoutElement
+    internal static string? EmptyContentHint(LayoutElement visual) => visual switch
     {
-        protected override void OnRender(DrawingContext context, Rect2D bounds)
-        {
-            context.FillRectangle(bounds, new SolidBrush(owner.Options.Background));
-            if (owner.Options.ShowGrid)
-            {
-                double density = Math.Max(4 / owner.View.Zoom, Math.Max(bounds.Width, bounds.Height) / 512);
-                var stroke = new StrokeStyle(0.5 / owner.View.Zoom);
-                if (owner._minorGrid) { DrawGrid(owner.Options.GridSpacing, new SolidBrush(new(224, 226, 231))); }
-                DrawGrid(owner.Options.GridSpacing * owner._majorGridInterval, new SolidBrush(new(183, 194, 206)));
+        GraphEditor { Series.IsEmpty: true } => "Assign a graph resource",
+        TimelineEditor { Channels.IsEmpty: true } => "Assign a timeline resource",
+        PropertyGrid { Source: null } => "Declare an inspection source",
+        TreeView { Items.IsEmpty: true } => "Add sample tree items",
+        MenuBar { Items.IsEmpty: true } => "Add a menu item",
+        ToolBar { Items.IsEmpty: true } => "Add toolbar items",
+        StatusBar { Items.IsEmpty: true } => "Add status bar items",
+        WindowTitleBar { Content: null } => "Add title bar content",
+        WorkspaceHost { Panes.IsEmpty: true } => "Add a workspace pane",
+        TabControl { Items.IsEmpty: true } => "Add a tab",
+        ImageView { Source: null } => "Assign an image resource",
+        VectorView { Source: null } => "Assign a vector resource",
+        _ => null
+    };
 
-                void DrawGrid(double spacing, SolidBrush brush)
+    private sealed class Artboard : LayoutElement
+    {
+        private static readonly SolidBrush HintPaper = new(new(239, 246, 250, 220));
+        private static readonly SolidBrush HintInk = new(new(65, 86, 107));
+        private readonly DesignerSurface _owner;
+        private readonly DrawingCommandList _commands;
+        private readonly (VisualPlacement Placement, string Text)[] _hints;
+
+        internal Artboard(DesignerSurface owner, DesignRealization realization)
+        {
+            _owner = owner;
+            _commands = realization.Snapshot.Commands;
+            var hints = new List<(VisualPlacement, string)>();
+            foreach (var visual in realization.Visuals.Values)
+            {
+                if (EmptyContentHint(visual) is { } hint && realization.Snapshot.TryGetPlacement(visual, out var placement) &&
+                    placement.IsVisible && placement.LocalBounds is { Width: > 0, Height: > 0 })
                 {
-                    spacing = Math.Max(1, Math.Ceiling(density / spacing)) * spacing;
-                    if (!double.IsFinite(spacing)) { return; }
-                    for (int i = 1; i <= 512 && i * spacing < bounds.Width; i++)
-                    {
-                        double x = i * spacing;
-                        context.DrawLine(new(new(x, 0), new(x, bounds.Height)), brush, stroke);
-                    }
-                    for (int i = 1; i <= 512 && i * spacing < bounds.Height; i++)
-                    {
-                        double y = i * spacing;
-                        context.DrawLine(new(new(0, y), new(bounds.Width, y)), brush, stroke);
-                    }
+                    hints.Add((placement, hint));
                 }
             }
-            context.DrawCommands(commands);
+            _hints = [.. hints];
+        }
+
+        protected override void OnRender(DrawingContext context, Rect2D bounds)
+        {
+            var owner = _owner;
+            context.FillRectangle(bounds, new SolidBrush(owner.Options.Background));
+            if (owner.Options.ShowGrid) { context.DrawGrid(bounds, owner._artboardGrid); }
+            context.DrawCommands(_commands);
+            if (owner._session.Services.TextServices is { } services)
+            {
+                foreach (var (placement, hint) in _hints)
+                {
+                    Rect2D area = placement.LocalBounds;
+                    TextLayout text = services.Engine.Layout(hint, services.Fonts, services.DefaultFormat, default);
+                    Rect2D ink = text.Measurement.InkBounds;
+                    if (area.Width < ink.Width + 12 || area.Height < ink.Height + 8) { continue; }
+                    var badge = new Rect2D(area.X + (area.Width - ink.Width) / 2 - 6,
+                        area.Y + (area.Height - ink.Height) / 2 - 4, ink.Width + 12, ink.Height + 8);
+                    context.PushTransform(placement.LocalToViewport);
+                    context.FillRectangle(badge, HintPaper);
+                    context.DrawText(text, new(badge.X + 6 - ink.X, badge.Y + 4 - ink.Y), HintInk);
+                    context.Pop();
+                }
+            }
             if (owner.ShowRulers)
             {
                 var ruler = new SolidBrush(new(221, 228, 234));
@@ -406,14 +453,23 @@ public sealed partial class DesignerSurface : LayoutElement
     private sealed class PreviewMount : ContentControl
     {
         private LayoutElement[] _owned;
+        private readonly bool _hasReferenceBackground;
 
         internal PreviewMount(DesignerPreviewServices services, ColorRgba32 color, LayoutElement[] owned)
         {
             _owned = owned;
             ClipToBounds = true;
-            Background = new SolidBrush(color);
+            DrawingBrush? brush = null;
+            _hasReferenceBackground = services.Theme?.Resources.TryGet(ReferenceControlThemes.Window, out brush) == true;
+            Background = _hasReferenceBackground ? brush : new SolidBrush(color);
+            if (services.Theme?.Resources.TryGet(ReferenceControlThemes.Text, out var ink) == true) { Foreground = ink; }
             TextServices = services.TextServices;
             Styling.SetTheme(this, services.Theme);
+        }
+
+        internal void SetFallbackBackground(ColorRgba32 color)
+        {
+            if (!_hasReferenceBackground) { Background = new SolidBrush(color); }
         }
 
         internal void Release()

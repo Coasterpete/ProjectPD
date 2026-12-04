@@ -103,6 +103,8 @@ internal sealed partial class Win32Window(
 
         ThrowPendingCallbackFailure();
         VerifyLiveAssociation(hwnd);
+        if (options.StartupPlacement != WindowStartupPlacement.Default) { CenterWindow(hwnd, options, initial); }
+        if (options.Icon is { } icon) { SetNativeIcon(hwnd, icon); }
         uint effectiveDpi = ReadWindowDpi(hwnd);
         const uint sizingFlags = SwpNoMove | SwpNoZOrder | SwpNoActivate;
         // Changing the bounds can move the window onto a different monitor again.
@@ -407,6 +409,11 @@ internal sealed partial class Win32Window(
             }
 
             _handle = 0;
+            if (_nativeIcon != 0)
+            {
+                NativeMethods.DestroyIcon(_nativeIcon);
+                _nativeIcon = 0;
+            }
         }
     }
 
@@ -438,6 +445,7 @@ internal sealed partial class Win32Window(
                 case WmSize when window is { _contract: not null, _destroying: false }:
                     window._pendingSize = true;
                     window.ProcessPendingGeometry(hwnd);
+                    window._contract?.ObservePresentationActivity();
                     return 0;
                 case WmDpiChanged when window is { _destroying: false }:
                     // Initial creation uses GetDpiForWindow after Win32 has settled the placement.
@@ -462,8 +470,8 @@ internal sealed partial class Win32Window(
                     return 0;
                 case WmEraseBackground when window?._rendering is not null:
                     return 1;
-                case WmWindowPosChanged when window?._rendering is not null:
-                case WmShowWindow when window?._rendering is not null:
+                case WmWindowPosChanged when window is { _contract: not null, _destroying: false }:
+                case WmShowWindow when window is { _contract: not null, _destroying: false }:
                     window!._windowPositionDepth++;
                     nint positioned;
                     try
@@ -475,6 +483,7 @@ internal sealed partial class Win32Window(
                         window._windowPositionDepth--;
                     }
                     window.ObserveRenderingTarget(hwnd);
+                    window._contract?.ObservePresentationActivity();
                     return positioned;
                 case WmClose when window?._contract is not null:
                     if (!window._destroying)

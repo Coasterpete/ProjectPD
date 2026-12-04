@@ -102,6 +102,8 @@ public abstract partial class Control : LayoutElement, IAccessibleVisual
         ChromeLayout, IsExtent);
     public static readonly Property<double> CornerRadiusProperty = Appearance<Control, double>(nameof(CornerRadius), 0,
         validate: IsExtent);
+    public static readonly Property<double> ShadowDepthProperty = Appearance<Control, double>(nameof(ShadowDepth), 0,
+        validate: value => double.IsFinite(value) && value is >= 0 and <= 24);
     public static readonly Property<double> FocusThicknessProperty = Appearance<Control, double>(nameof(FocusThickness), 0,
         ChromeLayout, IsExtent);
     public static readonly Property<TextFormat?> TextFormatProperty = Appearance<Control, TextFormat?>(nameof(TextFormat),
@@ -152,6 +154,7 @@ public abstract partial class Control : LayoutElement, IAccessibleVisual
     public DrawingBrush? IndicatorBrush { get => GetValue(IndicatorBrushProperty); set => SetValue(IndicatorBrushProperty, value); }
     public double BorderThickness { get => GetValue(BorderThicknessProperty); set => SetValue(BorderThicknessProperty, value); }
     public double CornerRadius { get => GetValue(CornerRadiusProperty); set => SetValue(CornerRadiusProperty, value); }
+    public double ShadowDepth { get => GetValue(ShadowDepthProperty); set => SetValue(ShadowDepthProperty, value); }
     public double FocusThickness { get => GetValue(FocusThicknessProperty); set => SetValue(FocusThicknessProperty, value); }
     public TextFormat? TextFormat { get => GetValue(TextFormatProperty); set => SetValue(TextFormatProperty, value); }
     public ControlTextServices? TextServices { get => GetValue(TextServicesProperty); set => SetValue(TextServicesProperty, value); }
@@ -335,7 +338,8 @@ public abstract partial class Control : LayoutElement, IAccessibleVisual
     internal static Property<T> Appearance<TOwner, T>(string name, T defaultValue,
         PropertyEffects effects = PropertyEffects.Render, Func<T, bool>? validate = null, bool inheritance = false)
         where TOwner : PropertyObject => Property<T>.Register<TOwner>(name, new(defaultValue, effects, validate,
-            PropertyValueOptions.Styleable | (inheritance ? PropertyValueOptions.Inherits : PropertyValueOptions.None)));
+            PropertyValueOptions.Styleable | (inheritance ? PropertyValueOptions.Inherits : PropertyValueOptions.None))
+        { IsAnimatable = typeof(T) == typeof(DrawingBrush) });
 
     internal static double? Remaining(double? constraint, double used) =>
         constraint is double value ? Math.Max(0, value - used) : null;
@@ -369,11 +373,24 @@ public abstract partial class Control : LayoutElement, IAccessibleVisual
         double radius = Radius(bounds, CornerRadius);
         if (Background is { } background)
         {
+            if (ShadowDepth > 0 && bounds.Width > 0 && bounds.Height > 0)
+            {
+                for (int layer = 3; layer >= 1; layer--)
+                {
+                    double spread = ShadowDepth * layer / 3;
+                    var shadow = new Rect2D(bounds.X - spread, bounds.Y - spread / 2,
+                        bounds.Width + 2 * spread, bounds.Height + 2 * spread);
+                    double rounded = Radius(shadow, radius + spread);
+                    context.FillRoundedRectangle(new(shadow, new(rounded, rounded)), ShadowPaint);
+                }
+            }
             if (radius > 0) { context.FillRoundedRectangle(new(bounds, new(radius, radius)), background); }
             else { context.FillRectangle(bounds, background); }
         }
         if (BorderBrush is { } border) { Stroke(context, bounds, border, BorderThickness, radius); }
     }
+
+    private static readonly DrawingBrush ShadowPaint = new SolidBrush(new(12, 21, 35, 18));
 
     private static void Stroke(DrawingContext context, Rect2D bounds, DrawingBrush brush, double thickness, double radius)
     {

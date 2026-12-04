@@ -88,9 +88,9 @@ public sealed class TextLayoutEngine
             _format = format;
             _constraints = constraints;
             FontDescription request = format.Font;
-            AddFace(request.Face ?? fonts.MatchFace(request.Family, request.Style));
+            AddFace(request.ShapingFace ?? fonts.MatchFace(request.Family, request.Style));
             foreach (string family in format.FallbackFamilies) { AddFace(fonts.MatchFace(family, request.Style)); }
-            if (_faces.Count == 0 && fonts.IncludeSystemFonts)
+            if (_faces.Count == 0 && fonts.AutomaticSystemFallback)
             {
                 foreach (Rune scalar in text.EnumerateRunes())
                 {
@@ -345,7 +345,41 @@ public sealed class TextLayoutEngine
                     }
                 }
             }
+            if (_format.Tracking != 0) { ApplyTracking(runs); }
             return runs;
+        }
+
+        private void ApplyTracking(List<RunDraft> runs)
+        {
+            // Cursive joins must stay contiguous. Only spacing clusters on a line receive tracking.
+            bool nextSpaces = false;
+            for (int i = runs.Count - 1; i >= 0; i--)
+            {
+                var run = runs[i];
+                bool spaces = run.Script is "Latn" or "Grek" or "Cyrl" or "Hebr" or "Hani" or "Hira" or "Kana" or "Hang" or "Zyyy";
+                double width = run.Width;
+                for (int j = run.Clusters.Length - 1; j >= 0; j--)
+                {
+                    var cluster = run.Clusters[j];
+                    double advance = 0;
+                    for (int k = cluster.FirstGlyph; k < cluster.FirstGlyph + cluster.GlyphCount; k++)
+                    {
+                        advance += run.Glyphs[k].Advance.X;
+                    }
+                    if (!(advance > 0)) { continue; }
+                    if (spaces && nextSpaces)
+                    {
+                        int index = cluster.FirstGlyph + cluster.GlyphCount - 1;
+                        var glyph = run.Glyphs[index];
+                        double change = Math.Max(-advance, _format.Tracking);
+                        run.Glyphs[index] = glyph with { Advance = new(glyph.Advance.X + change, glyph.Advance.Y) };
+                        width += change;
+                        if (!double.IsFinite(width)) { throw Limit("line advance"); }
+                    }
+                    nextSpaces = spaces;
+                }
+                runs[i] = run with { Width = width };
+            }
         }
 
         private void FontRuns(int lineStart, int lineEnd, int start, int end, string script, byte level,
@@ -367,7 +401,7 @@ public sealed class TextLayoutEngine
             }
 
             var candidates = new List<FontFace>();
-            if (_fonts.IncludeSystemFonts)
+            if (_fonts.AutomaticSystemFallback)
             {
                 foreach (ClusterDraft cluster in missing)
                 {

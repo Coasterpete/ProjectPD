@@ -74,6 +74,50 @@ internal sealed class DrawingConversion
     internal SKMatrix Matrix { get; }
     internal DeviceTransform Transform => _source;
     internal Point2D Origin => _origin;
+
+    internal GridAxis GridCoordinates(bool horizontal) => horizontal
+        ? new(this, _source.A, _source.C, _native.A, _native.C)
+        : new(this, _source.B, _source.D, _native.B, _native.D);
+
+    internal bool CertifyGrid(GridAxis x, GridAxis y)
+    {
+        ExactBinary error = x.Error + y.Error +
+            (_source.X - _native.X).Abs() + (_source.Y - _native.Y).Abs();
+        if (error > NumericalBudget ||
+            x.DeviceX + y.DeviceX + _native.X.Abs() > DeviceLimit ||
+            x.DeviceY + y.DeviceY + _native.Y.Abs() > DeviceLimit)
+        {
+            return false;
+        }
+        _positionError = error;
+        return true;
+    }
+
+    // At the zero origin, a point's residual is the sum of its two axis
+    // contributions and the translation residual. Bound their L1 norm and the
+    // native device range for every combination of the prepared coordinates.
+    internal struct GridAxis(DrawingConversion conversion, ExactBinary a, ExactBinary b,
+        ExactBinary nativeA, ExactBinary nativeB)
+    {
+        internal ExactBinary Error { get; private set; }
+        internal ExactBinary DeviceX { get; private set; }
+        internal ExactBinary DeviceY { get; private set; }
+
+        internal float Convert(ExactBinary coordinate)
+        {
+            if (!(coordinate.Abs() < DrawingReplay.LargeLocalAnchor))
+            {
+                throw conversion.Failure("grid coordinates", "The grid may require a rebased primitive.");
+            }
+            float value = conversion.Single(coordinate, "grid coordinate");
+            ExactBinary nx = nativeA * value, ny = nativeB * value;
+            Error = ExactBinary.Max(Error, (a * coordinate - nx).Abs() + (b * coordinate - ny).Abs());
+            DeviceX = ExactBinary.Max(DeviceX, nx.Abs());
+            DeviceY = ExactBinary.Max(DeviceY, ny.Abs());
+            return value;
+        }
+    }
+
     internal DrawingConversion ForBrush(DrawingBrush brush) => new(this, brush.GetType().Name);
 
     private DrawingConversion(DrawingConversion source, string shape)

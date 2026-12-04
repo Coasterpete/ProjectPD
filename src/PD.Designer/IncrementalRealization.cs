@@ -150,7 +150,14 @@ internal sealed partial class DesignRealization
         {
             return false;
         }
-        change = new(old.Id, start, before, after);
+        // The designer interleaves attached slots with children in authored order.
+        // Only the children slot is inserted into these panels' visual child collection.
+        int visualIndex = 0;
+        for (int index = 0; index < start; index++)
+        {
+            if (old.Children[index].SlotId == "children") { visualIndex++; }
+        }
+        change = new(old.Id, visualIndex, before, after);
         return true;
     }
 

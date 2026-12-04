@@ -11,7 +11,7 @@ public sealed class DrawingContext
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private readonly List<DrawingCommand> _commands = [];
-    private readonly Stack<Affine2D> _transforms = new();
+    private readonly Stack<(Affine2D Transform, bool Recorded)> _transforms = new();
     private Affine2D _localToScene = Affine2D.Identity;
     private bool _finished;
 
@@ -94,6 +94,18 @@ public sealed class DrawingContext
         _commands.Add(new VectorDraw(asset, destination, fit, AssetInput.Opacity(opacity, nameof(opacity))));
     }
 
+    /// <summary>Records a grid whose display density is resolved at the frame's physical scale.</summary>
+    public void DrawGrid(Rect2D viewport, GridAppearance appearance)
+    {
+        VerifyOpen();
+        ArgumentNullException.ThrowIfNull(appearance);
+        if (!appearance.IsValid) { throw new ArgumentOutOfRangeException(nameof(appearance)); }
+        if (viewport.Width > 0 && viewport.Height > 0 && appearance.Pattern != GridPattern.None && appearance.Opacity > 0)
+        {
+            _commands.Add(new GridDraw(viewport, appearance));
+        }
+    }
+
     public void PushTransform(Affine2D localToParent)
     {
         VerifyOpen();
@@ -114,6 +126,14 @@ public sealed class DrawingContext
         Push(new ClipPath(path), _localToScene);
     }
 
+    public void PushOpacity(double opacity)
+    {
+        VerifyOpen();
+        opacity = AssetInput.Opacity(opacity, nameof(opacity));
+        if (opacity == 1) { _transforms.Push((_localToScene, false)); }
+        else { Push(new OpacityGroup(opacity), _localToScene); }
+    }
+
     public void Pop()
     {
         VerifyOpen();
@@ -122,8 +142,9 @@ public sealed class DrawingContext
             throw new InvalidOperationException("The drawing state stack is empty.");
         }
 
-        _commands.Add(Restore.Instance);
-        _localToScene = _transforms.Pop();
+        var previous = _transforms.Pop();
+        if (previous.Recorded) { _commands.Add(Restore.Instance); }
+        _localToScene = previous.Transform;
     }
 
     /// <summary>Records a complete command list under the current drawing transform and clip.</summary>
@@ -186,7 +207,7 @@ public sealed class DrawingContext
         _commands.EnsureCapacity(checked(_commands.Count + 1));
         _transforms.EnsureCapacity(checked(_transforms.Count + 1));
         _commands.Add(command);
-        _transforms.Push(_localToScene);
+        _transforms.Push((_localToScene, true));
         _localToScene = next;
     }
 

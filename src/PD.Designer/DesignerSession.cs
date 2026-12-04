@@ -25,9 +25,19 @@ public sealed class DesignerSession : IDisposable
     private long _inspectionVersion;
     private bool _busy;
     private bool _disposed;
+    private DesignDocument? _sharedLibrary;
 
     public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
         DesignerPreviewServices previewServices, int historyCapacity = 100)
+        : this(dispatcher, registry, document, previewServices, historyCapacity, null) { }
+
+    public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+        DesignerPreviewServices previewServices, DesignDocument sharedLibrary, int historyCapacity = 100)
+        : this(dispatcher, registry, document, previewServices, historyCapacity,
+            sharedLibrary ?? throw new ArgumentNullException(nameof(sharedLibrary))) { }
+
+    private DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+        DesignerPreviewServices previewServices, int historyCapacity, DesignDocument? sharedLibrary)
     {
         Dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         VerifyAccess();
@@ -35,6 +45,7 @@ public sealed class DesignerSession : IDisposable
         Services = previewServices ?? throw new ArgumentNullException(nameof(previewServices));
         ArgumentNullException.ThrowIfNull(Services.TextServices);
         ArgumentNullException.ThrowIfNull(document);
+        _sharedLibrary = sharedLibrary;
         _history = new(historyCapacity);
         try
         {
@@ -182,7 +193,8 @@ public sealed class DesignerSession : IDisposable
         DesignRealization next;
         try
         {
-            if (!ForceFullRealization && previous.TryPatch(_state.Document, state.Document, Registry, Services, _created,
+            if (!ForceFullRealization && _sharedLibrary is null && state.Document.Features.IsEmpty &&
+                _state.Document.Features.IsEmpty && previous.TryPatch(_state.Document, state.Document, Registry, Services, _created,
                 out string? patch, out var cleanup))
             {
                 next = previous;
@@ -250,9 +262,29 @@ public sealed class DesignerSession : IDisposable
         return Build(_state.Document);
     }
 
+    internal DesignRealization PrepareSharedLibrary(DesignDocument? library)
+    {
+        VerifyEditable();
+        return DesignRealization.Build(_state.Document, Registry, Dispatcher, Services, _created, library);
+    }
+
+    internal void InstallSharedLibrary(DesignDocument? library, DesignRealization candidate)
+    {
+        VerifyEditable();
+        var previous = _realization;
+        _sharedLibrary = library;
+        _realization = candidate;
+        _revision++;
+        _inspectionVersion++;
+        try { previous.Dispose(); }
+        catch (Exception error) { RememberPublicationError(error); }
+    }
+
+    internal void PublishSharedLibrary() => Publish();
+
     private DesignRealization Build(DesignDocument document)
     {
-        try { return DesignRealization.Build(document, Registry, Dispatcher, Services, _created); }
+        try { return DesignRealization.Build(document, Registry, Dispatcher, Services, _created, _sharedLibrary); }
         catch (DesignRejection) { throw; }
         catch (Exception error)
         {

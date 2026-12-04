@@ -20,38 +20,40 @@ public sealed record ParametricGraphSeries(string Id, Curve2D Curve, PlotAppeara
 
 public sealed class GraphEditor : Control
 {
+    public static readonly Property<PlotPresentationOptions?> PlotAppearanceProperty = Appearance<GraphEditor, PlotPresentationOptions?>(
+        nameof(PlotAppearance), null, validate: value => value is null or { IsValid: true });
+    public static readonly Property<GridAppearance?> GridAppearanceProperty = Appearance<GraphEditor, GridAppearance?>(
+        nameof(GridAppearance), null, validate: value => value is null or { IsValid: true });
     public static readonly Property<bool> ShowGridProperty = Appearance<GraphEditor, bool>(nameof(ShowGrid), true);
     public static readonly Property<bool> ShowAxisLabelsProperty = Appearance<GraphEditor, bool>(nameof(ShowAxisLabels), true);
     public static readonly Property<string> HorizontalUnitProperty = Appearance<GraphEditor, string>(
         nameof(HorizontalUnit), "", validate: value => value is not null);
     public static readonly Property<string> VerticalUnitProperty = Appearance<GraphEditor, string>(
         nameof(VerticalUnit), "", validate: value => value is not null);
+    public static readonly Property<double?> PositionProperty = Property<double?>.Register<GraphEditor>(
+        nameof(Position), new(null, PropertyEffects.Render, value => value is null || double.IsFinite(value.Value))
+        { IsAnimatable = true });
 
     private readonly PlotSurface<ImmutableArray<GraphSeries>> _surface;
+    private readonly SharedRegionPlot _shared;
     private readonly ConditionalWeakTable<Curve2D, Path2D> _paths = new();
     private ImmutableArray<GraphSeries> _series = [];
     private PlotViewport _view = new(new(0, 1), new(0, 1));
     private GraphPointSelection? _selection;
     private string? _selectedSeries;
-    private double? _position;
-
     public double? Position
     {
-        get { VerifyAccess(); return _position; }
-        set
-        {
-            VerifyAccess();
-            if (value is double position && !double.IsFinite(position)) { throw new ArgumentOutOfRangeException(nameof(value)); }
-            if (_position != value) { _position = value; InvalidateRender(); }
-        }
+        get => GetValue(PositionProperty);
+        set => SetValue(PositionProperty, value);
     }
 
     public GraphEditor()
     {
         Focusable = true;
+        _shared = new(this, () => _view, SetViewport, () => EditSink);
         _surface = new(this, () => _view, SetViewport, () => _series, SetSeries, () => EditSink,
             Choose, (series, point) => _selection is { } selected ? Move(series, selected, point) : series,
-            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Move graph point");
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Move graph point", () => SharedRegions is null);
         _surface.Connect();
         AddHandler(InputEvents.KeyPressed, KeyPress);
     }
@@ -60,6 +62,11 @@ public sealed class GraphEditor : Control
     public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
+    public PlotPresentationOptions? PlotAppearance { get => GetValue(PlotAppearanceProperty); set => SetValue(PlotAppearanceProperty, value); }
+    public GridAppearance? GridAppearance { get => GetValue(GridAppearanceProperty); set => SetValue(GridAppearanceProperty, value); }
+    public string? SelectedSharedChannelId { get => _shared.SelectedChannelId; set => _shared.SelectChannel(value); }
+    public string? SelectedSharedBoundaryId { get => _shared.SelectedBoundaryId; set => _shared.SelectBoundary(value); }
+    public ImmutableHashSet<string> HiddenSharedChannels { get => _shared.HiddenChannels; set => _shared.HideChannels(value); }
     private PlotAxisAppearance? _axisAppearance;
 
     public PlotAxisAppearance? AxisAppearance
@@ -70,10 +77,49 @@ public sealed class GraphEditor : Control
 
     public IEditSink? EditSink { get; set; }
 
+    public SharedRegionModel? SharedRegions
+    {
+        get { VerifyAccess(); return _shared.Model; }
+        set { VerifyAccess(); _surface.Cancel(); _shared.Install(value); }
+    }
+
+    public ImmutableArray<PlotAppearance> SharedRegionStyles
+    {
+        get { VerifyAccess(); return _shared.Styles; }
+        set
+        {
+            VerifyAccess();
+            if (value.IsDefault || value.Any(style => style.Brush is null || style.Stroke is null))
+            {
+                throw new ArgumentException("Supply initialized channel appearances.", nameof(value));
+            }
+            _shared.Styles = value;
+            InvalidateRender();
+        }
+    }
+
+    public string? SharedRegionEditError => _shared.Error;
+    public event EventHandler<ValueChangedEventArgs<SharedRegionModel?>>? SharedRegionEditCommitted
+    {
+        add => _shared.EditCommitted += value;
+        remove => _shared.EditCommitted -= value;
+    }
+    public event EventHandler<ValueChangedEventArgs<string?>>? SharedRegionErrorChanged
+    {
+        add => _shared.ErrorChanged += value;
+        remove => _shared.ErrorChanged -= value;
+    }
+
+    public bool TryMoveSharedBoundary(string boundaryId, double coordinate)
+    {
+        VerifyAccess();
+        return _shared.TryMove(boundaryId, coordinate);
+    }
+
     public PlotViewport Viewport
     {
         get { VerifyAccess(); return _view; }
-        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); SetViewport(value); }
+        set { VerifyAccess(); PlotFrame.Validate(value); _surface.Cancel(); _shared.Cancel(); SetViewport(value); }
     }
 
     public ImmutableArray<GraphSeries> Series
@@ -162,19 +208,30 @@ public sealed class GraphEditor : Control
 
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Graph;
     protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
-    internal override object? CaptureInteractionState() => _surface.Recording;
+    internal override object? CaptureInteractionState() =>
+        SharedRegions is null ? _surface.Recording : _shared.Recording;
 
     protected override void OnDetachedFromTree(VisualTree tree)
     {
-        try { _surface.Cancel(); }
+        try { _shared.Cancel(); _surface.Cancel(); }
         finally { base.OnDetachedFromTree(tree); }
     }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
+        if (SharedRegions is not null)
+        {
+            _shared.ConfigurePresentation(PlotAppearance, GridAppearance);
+            _shared.Draw(context, bounds, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance, Position);
+            return;
+        }
+        _surface.ReferencePresentation = PlotAppearance;
+        _surface.GridAppearance = GridAppearance;
         var frame = _surface.Record(bounds);
         if (!frame.IsUsable) { return; }
         _surface.Axes(frame, context, ShowGrid, ShowAxisLabels, HorizontalUnit, VerticalUnit, AxisAppearance);
+        _surface.DrawLegend(frame, context, _series.Select(series =>
+            (series.Id, series.Id, series.Appearance.Brush, _selectedSeries == series.Id, false)));
         if (!frame.TryTransform(out var transform))
         {
             if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
@@ -186,7 +243,7 @@ public sealed class GraphEditor : Control
         {
             var appearance = series.Appearance;
             var stroke = appearance.Stroke;
-            if (_surface.Presentation is not null && _selectedSeries == series.Id && stroke.Width <= double.MaxValue / 1.5)
+            if ((_surface.Presentation is not null || PlotAppearance is not null) && _selectedSeries == series.Id && stroke.Width <= double.MaxValue / 1.5)
             {
                 appearance = appearance with { Stroke = new(stroke.Width * 1.5, stroke.Cap, stroke.Join, stroke.MiterLimit) };
             }
@@ -218,12 +275,18 @@ public sealed class GraphEditor : Control
     internal void SetPlotPresentation(PlotPresentation presentation)
     {
         _surface.Presentation = presentation;
+        _shared.Presentation = presentation;
         InvalidateRender();
     }
 
-    internal void ZoomPlot(double factor) { _surface.Cancel(); _surface.ZoomBy(factor); }
+    internal void ZoomPlot(double factor)
+    {
+        if (SharedRegions is not null) { _shared.Zoom(factor); }
+        else { _surface.Cancel(); _surface.ZoomBy(factor); }
+    }
     internal bool ReadPlotPoint(Point2D local, out Point2D point)
     {
+        if (SharedRegions is not null) { return _shared.TryRead(local, out point); }
         point = default;
         if (!_surface.TryGetPresented(out var frame) || !frame.Contains(local)) { return false; }
         point = frame.ToGraph(local);

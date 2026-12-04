@@ -97,6 +97,14 @@ The Designer saves workspace layout, toolbar groups, grid settings, numeric form
 
 ## Build and test
 
+The M6 Phase B application host composes the existing windowing, input and renderer APIs. Runtime applications can bind typed properties to ordinary C# models, register commands and scoped shortcuts, observe collections, and run property animations. [Application workflow](docs/M5DesignerTutorial.md#author-a-multi-window-project) · [Phase B architecture](docs/M6PhaseB.md)
+
+M6 Phase C adds a replaceable dark reference workspace in **PD Designer**, editable typography and embedded variable-face instances, bounded vector operations, spline refinement, synchronized graph and timeline channels, and guided inspection of generated C#. PD Designer reads `.pdform` versions 1–4 and version 1 `.pdproject` manifests. The writer chooses the lowest version required by the authored data. [Phase C architecture and verification](docs/M6PhaseC.md) · [Form version 4](docs/PdformV4.md)
+
+M6 Phase D adds light and dark runtime reference themes, a dot-grid artboard with independent snapping, an authorable runtime grid overlay, and adaptive graph and timeline presentation. New applications use the light reference by default. PD Designer keeps its own dark default. New appearance values use `.pdform` v5 when needed. Build locates the ProjectPD source checkout for newly exported projects in the checkout and for ordinary Designer-driven development. [Phase D completion report](docs/M6PhaseD.md) · [Form version 5](docs/PdformV5.md)
+
+Final M6 reduces managed allocations for dense combined grid replay on Windows. Use the current Release builds for either x64 or x86 and reuse the documented output locations during qualification. [Efficiency measurements, launch instructions, and artifact retention](docs/M6Efficiency.md)
+
 Install the .NET 10 SDK and make the owner-built
 `QuantumDynamix.Mathematics` package available from a local NuGet source.
 `PD.Geometry` pins `[0.1.0-phaseb.1]`. From the QuantumDynamixLib checkout,

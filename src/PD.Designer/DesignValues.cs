@@ -25,7 +25,8 @@ internal static class DesignValues
         typeof(Thickness), typeof(Affine2D), typeof(Point2D), typeof(Vector2D), typeof(Size2D),
         typeof(Rect2D), typeof(Path2D), typeof(Curve2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
         typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>),
-        typeof(ImmutableArray<string>), typeof(ControlTemplate), typeof(ControlIcon), typeof(FontFace), typeof(FontDescription)
+        typeof(ImmutableArray<string>), typeof(ControlTemplate), typeof(ControlIcon), typeof(FontFace), typeof(FontDescription),
+        typeof(TimeSpan), typeof(GridAppearance), typeof(NumericPresentation), typeof(PlotPresentationOptions)
     ];
 
     internal static readonly DesignSlotDescriptor WindowSlot = new(
@@ -50,7 +51,7 @@ internal static class DesignValues
         "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static", "string", "struct",
         "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
         "using", "virtual", "void", "volatile", "while", "__arglist", "__makeref", "__reftype", "__refvalue",
-        "InitializeComponent", "CreateWindow", "CreateContent", "CreateWindowOptions", "ConnectWindowEvents",
+        "InitializeComponent", "CreateWindow", "CreateContent", "CreateWindowOptions", "ConnectWindowEvents", "ConnectApplication",
         "Window", "Content", "Resources",
         "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ReferenceEquals", "ToString", "Finalize"
     };
@@ -99,6 +100,9 @@ internal static class DesignValues
                 Enum choice => !Enum.IsDefined(choice.GetType(), choice) && !choice.GetType().IsDefined(typeof(FlagsAttribute), false),
                 ImmutableArray<GridTrack> tracks => tracks.IsDefault,
                 ImmutableArray<SelectionItem> items => items.IsDefault || items.Any(item => item?.Text is null),
+                GridAppearance grid => !grid.IsValid,
+                NumericPresentation number => !number.IsValid,
+                PlotPresentationOptions plot => !plot.IsValid,
                 _ => false
             })
         {

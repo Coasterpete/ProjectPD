@@ -1,4 +1,6 @@
 using PD.Controls;
+using PD.Core;
+using System.Collections.Immutable;
 using PD.Designer;
 using PD.Geometry;
 using PD.Layout;
@@ -11,7 +13,7 @@ namespace PD.Serialization;
 
 internal sealed partial class ValueCodec
 {
-    private static Dictionary<Type, Shape> CreateShapes()
+    private static Dictionary<Type, Shape> CreateShapes(bool phaseC, bool phaseD = false)
     {
         var shapes = new Dictionary<Type, Shape>();
         Add<Point2D>("point", "X Y");
@@ -22,6 +24,9 @@ internal sealed partial class ValueCodec
         Add<Affine2D>("affine", "M11 M12 M21 M22 OffsetX OffsetY");
         Add<Thickness>("thickness", "Left Top Right Bottom");
         Add<ColorRgba32>("rgba", "Red Green Blue Alpha");
+        Add<GridAppearance>("v5-grid-appearance", "Pattern HorizontalSpacing VerticalSpacing Origin Offset HorizontalMajorInterval VerticalMajorInterval HorizontalSubdivisions VerticalSubdivisions ShowHorizontal ShowVertical ShowMinor MajorColor MinorColor Opacity LineThickness DotDiameter CrossSize MajorEmphasis MinimumSpacingPixels ClipToViewport");
+        Add<NumericPresentation>("v5-numeric-presentation", "Notation Precision Unit");
+        Add<PlotPresentationOptions>("v5-plot-presentation", "HorizontalNumbers VerticalNumbers HorizontalTitle VerticalTitle ShowMinorGrid ShowLegend ShowRegionHeaders ShadeRegions ShowCoordinates MajorGridColor MinorGridColor RegionColor");
         Add<SolidBrush>("solid", "Color");
         Add<GradientStop>("gradient-stop", "Offset Color");
         Add<LinearGradientBrush>("linear-gradient", "Start End Stops",
@@ -126,6 +131,83 @@ internal sealed partial class ValueCodec
         Add<AppearanceVariant>("design-runtime-variant", "Required Excluded Layers");
         Add<ControlAppearanceDefinition>("design-runtime-appearance", "ContentInsets Variants ReplaceDefaultBackground ReplaceDefaultFocus");
         Add<VectorControlIcon>("design-runtime-icon", "Source");
+        Add<DesignFormFeatures>("phase-form", "Sources Converters Bindings Commands Shortcuts Transitions Inspections CaptionButtons Workspaces Trees SharedResourceIds StartupPlacement IconResourceId",
+            a => new()
+            {
+                Sources = (ImmutableArray<DesignBindingSourceDescriptor>)a[0]!,
+                Converters = (ImmutableArray<DesignConverterDescriptor>)a[1]!,
+                Bindings = (ImmutableArray<DesignBinding>)a[2]!, Commands = (ImmutableArray<DesignCommand>)a[3]!,
+                Shortcuts = (ImmutableArray<DesignShortcut>)a[4]!, Transitions = (ImmutableArray<DesignTransition>)a[5]!,
+                Inspections = (ImmutableArray<DesignInspectionConnection>)a[6]!,
+                CaptionButtons = (ImmutableArray<DesignCaptionButton>)a[7]!, Workspaces = (ImmutableArray<DesignWorkspace>)a[8]!,
+                Trees = (ImmutableArray<DesignTree>)a[9]!, SharedResourceIds = (ImmutableArray<Guid>)a[10]!,
+                StartupPlacement = (WindowStartupPlacement)a[11]!, IconResourceId = (Guid?)a[12]
+            });
+        Add<DesignBindingSourceDescriptor>("phase-source", "Id ValueTag CanWrite");
+        Add<DesignConverterDescriptor>("phase-converter", "Id SourceValueTag TargetValueTag CanConvertBack");
+        Add<DesignBinding>("phase-binding", "TargetId PropertyId SourceId Mode UpdateTrigger ConverterId FallbackValue NullValue SampleValue");
+        Add<DesignCommand>("phase-command", "TargetId CommandId Parameter");
+        Add<DesignShortcut>("phase-shortcut", "ScopeId CommandId Gesture Parameter AllowRepeat AllowInTextEditor");
+        Add<ShortcutGesture>("phase-gesture", "Key Modifiers KeyKind");
+        Add<DesignTransition>("phase-transition", "TargetId PropertyId Options");
+        Add<TransitionOptions>("phase-transition-options", "Duration Triggers Easing",
+            a => new((TimeSpan)a[0]!, (TransitionTriggers)a[1]!) { Easing = (EasingFunction?)a[2] },
+            (a, _) => $"new global::PD.Controls.TransitionOptions({a[0]}, {a[1]}) {{ Easing = {a[2]} }}");
+        Add<DesignInspectionRow>("phase-inspection-row", "Id Label SampleValue");
+        Add<DesignInspectionConnection>("phase-inspection", "TargetId SourceId SampleRows");
+        Add<DesignCaptionButton>("phase-caption-button", "TargetId Action");
+        Add<DesignWorkspace>("phase-workspace", "TargetId Layout");
+        Add<WorkspaceLayout>("phase-workspace-layout", "Root HiddenPaneIds");
+        Add<DockGroup>("group", "Id Role PaneIds SelectedPaneId");
+        Add<DockSplit>("split", "Id Definition First Second");
+        Add<DesignTree>("phase-tree", "TargetId Roots");
+        Add<DesignTreeItem>("phase-tree-item", "Id Text Children IconResourceId");
+        if (phaseC)
+        {
+            Add<FontVariation>("v4-font-coordinate", "Tag Value");
+            Add<FontDescription>("font-description", "Family Size Style Face Variations", a =>
+            {
+                var basis = ReadFont(a);
+                var variations = (ImmutableArray<FontVariation>)a[4]!;
+                return variations.IsEmpty ? basis : new(basis.Face ??
+                    throw new ArgumentException("Variation coordinates require an embedded font face."), basis.Size, variations);
+            }, (a, v) => v[3] is null ? $"new {TypeName(typeof(FontDescription))}({a[0]}, {a[1]}, {a[2]})" :
+                $"new {TypeName(typeof(FontDescription))}({a[3]}, {a[1]}, {a[4]})");
+            Add<TextFormat>("text-format", "Font FallbackFamilies Direction Alignment Language LineSpacingMultiplier Kerning StandardLigatures Tracking",
+                a => new((FontDescription)a[0]!, (string[])a[1]!, (TextDirection)a[2]!, (TextAlignment)a[3]!,
+                    (string?)a[4], (double)a[5]!, (bool)a[6]!, (bool)a[7]!, (double)a[8]!));
+            Add<DesignFont>("design-font", "Face Size Variations", a => new((DesignValue)a[0]!, (double)a[1]!)
+                { Variations = (ImmutableArray<FontVariation>)a[2]! });
+            Add<DesignTypography>("design-typography", "Font FallbackFamilies Direction Alignment Language LineSpacingMultiplier Kerning StandardLigatures Tracking",
+                a => new((DesignValue)a[0]!, (ImmutableArray<string>)a[1]!, (TextDirection)a[2]!, (TextAlignment)a[3]!,
+                    (string?)a[4], (double)a[5]!, (bool)a[6]!, (bool)a[7]!) { Tracking = (double)a[8]! });
+            Add<DesignVectorGroup>("design-group", "Id Transform Opacity Clip Children IsVisible IsLocked TransformOrigin",
+                a => new((Guid)a[0]!, (Affine2D)a[1]!, (double)a[2]!, (VectorClip?)a[3], (ImmutableArray<DesignVectorNode>)a[4]!)
+                    { IsVisible = (bool)a[5]!, IsLocked = (bool)a[6]!, TransformOrigin = (Point2D)a[7]! });
+            Add<DesignVectorShape>("design-shape", "Id Transform Opacity Clip Geometry Fill Stroke StrokeStyle IsVisible IsLocked TransformOrigin",
+                a => new((Guid)a[0]!, (Affine2D)a[1]!, (double)a[2]!, (VectorClip?)a[3], (VectorGeometry)a[4]!,
+                    (DesignVectorPaint?)a[5], (DesignVectorPaint?)a[6], (StrokeStyle?)a[7])
+                    { IsVisible = (bool)a[8]!, IsLocked = (bool)a[9]!, TransformOrigin = (Point2D)a[10]! });
+            Add<SharedRegionBoundary>("v4-boundary", "Id Coordinate");
+            Add<SharedRegionJoin>("v4-join", "BoundaryId LinkValue ValueTolerance SlopeTolerance");
+            Add<DesignPlotDisplay>("v4-plot-display", "HorizontalUnit VerticalUnit ShowGrid ShowLabels");
+            Add<DesignPlotView>("design-plot-view", "Viewport GridBrush LabelBrush GridStroke Position SharedRegionDisplay",
+                a => new((PlotViewport)a[0]!, (DesignValue?)a[1], (DesignValue?)a[2], (StrokeStyle?)a[3], (double?)a[4])
+                    { SharedRegionDisplay = (DesignPlotDisplay?)a[5] });
+            Add<DesignSharedRegionChannel>("v4-channel", "Id Name Appearance Functions Joins");
+            Add<DesignSharedRegions>("v4-shared-regions", "Boundaries Channels");
+            Add<DesignScalarFunction.Restriction>("v4-scalar-restriction", "Function Domain");
+            Add<DesignScalarFunction.Remap>("v4-scalar-remap", "Function SourceDomain Domain");
+            Add<DesignGraph>("design-graph", "View Series SharedRegions", a =>
+                new((DesignPlotView)a[0]!, (ImmutableArray<DesignGraphSeries>)a[1]!) { SharedRegions = (DesignSharedRegions?)a[2] });
+            Add<DesignTimeline>("design-timeline", "View Channels SharedRegions", a =>
+                new((DesignPlotView)a[0]!, (ImmutableArray<DesignTimelineChannel>)a[1]!) { SharedRegions = (DesignSharedRegions?)a[2] });
+        }
+        if (phaseD)
+        {
+            Add<DesignTheme>("design-theme", "PaletteIds StyleIds ReferenceDark", a =>
+                new((ImmutableArray<Guid>)a[0]!, (ImmutableArray<Guid>)a[1]!) { ReferenceDark = (bool?)a[2] });
+        }
         return shapes;
 
         void Add<T>(string tag, string properties, Func<object?[], T>? read = null,
@@ -138,9 +220,9 @@ internal sealed partial class ValueCodec
             {
                 var constructor = typeof(T).GetConstructor(fields.Select(f => f.Property.PropertyType).ToArray())
                     ?? throw new InvalidOperationException($"Missing registered constructor for {typeof(T).Name}.");
-                shapes.Add(typeof(T), new(typeof(T), tag, fields, constructor.Invoke, construct));
+                shapes[typeof(T)] = new(typeof(T), tag, fields, constructor.Invoke, construct);
             }
-            else { shapes.Add(typeof(T), new(typeof(T), tag, fields, a => read(a), construct)); }
+            else { shapes[typeof(T)] = new(typeof(T), tag, fields, a => read(a), construct); }
         }
     }
 

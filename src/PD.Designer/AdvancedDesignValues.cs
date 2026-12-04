@@ -12,7 +12,7 @@ namespace PD.Designer;
 public enum DesignResourceKind
 {
     Color, Brush, Font, Typography, RasterImage, VectorArtwork, Icon,
-    Appearance, Style, Theme, Graph, Timeline
+    Appearance, Style, Theme, Graph, Timeline, GridAppearance
 }
 
 public sealed record DesignResource(
@@ -24,7 +24,12 @@ public enum DesignResourceOwnerKind { Window, Element, ChildSlot, Resource }
 public sealed record DesignResourceUse(DesignResourceOwnerKind OwnerKind, Guid OwnerId, string Path);
 
 public sealed record DesignVectorArtwork(Rect2D Viewport, DesignVectorGroup Root);
-public abstract record DesignVectorNode(Guid Id, Affine2D Transform, double Opacity, VectorClip? Clip);
+public abstract record DesignVectorNode(Guid Id, Affine2D Transform, double Opacity, VectorClip? Clip)
+{
+    public bool IsVisible { get; init; } = true;
+    public bool IsLocked { get; init; }
+    public Point2D TransformOrigin { get; init; }
+}
 public sealed record DesignVectorGroup(
     Guid Id, Affine2D Transform, double Opacity, VectorClip? Clip,
     ImmutableArray<DesignVectorNode> Children) : DesignVectorNode(Id, Transform, Opacity, Clip);
@@ -40,11 +45,17 @@ public sealed record DesignSolidBrush(DesignValue Color);
 public sealed record DesignGradientStop(double Offset, DesignValue Color);
 public sealed record DesignLinearBrush(Point2D Start, Point2D End, ImmutableArray<DesignGradientStop> Stops);
 public sealed record DesignRadialBrush(Point2D Center, double Radius, ImmutableArray<DesignGradientStop> Stops);
-public sealed record DesignFont(DesignValue Face, double Size);
+public sealed record DesignFont(DesignValue Face, double Size)
+{
+    public ImmutableArray<FontVariation> Variations { get; init; } = [];
+}
 public sealed record DesignTypography(
     DesignValue Font, ImmutableArray<string> FallbackFamilies, TextDirection Direction,
     TextAlignment Alignment, string? Language, double LineSpacingMultiplier,
-    bool Kerning, bool StandardLigatures);
+    bool Kerning, bool StandardLigatures)
+{
+    public double Tracking { get; init; }
+}
 
 public sealed record DesignAppearanceLayer(
     AppearanceSlot Slot, DesignValue Artwork, AppearanceTarget Target,
@@ -59,11 +70,18 @@ public sealed record DesignStyleSetter(string PropertyId, DesignValue Value);
 public sealed record DesignStyle(
     string TargetTypeId, string? StyleClass, StyleStates Required, StyleStates Excluded,
     ImmutableArray<DesignStyleSetter> Setters);
-public sealed record DesignTheme(ImmutableArray<Guid> PaletteIds, ImmutableArray<Guid> StyleIds);
+public sealed record DesignTheme(ImmutableArray<Guid> PaletteIds, ImmutableArray<Guid> StyleIds)
+{
+    public bool? ReferenceDark { get; init; }
+}
 
 public sealed record DesignPlotView(
     PlotViewport Viewport, DesignValue? GridBrush, DesignValue? LabelBrush,
-    StrokeStyle? GridStroke, double? Position);
+    StrokeStyle? GridStroke, double? Position)
+{
+    public DesignPlotDisplay? SharedRegionDisplay { get; init; }
+}
+public sealed record DesignPlotDisplay(string HorizontalUnit, string VerticalUnit, bool ShowGrid, bool ShowLabels);
 public sealed record DesignPlotStroke(DesignValue Brush, StrokeStyle Stroke);
 public abstract record DesignGraphSeries(string Id, DesignPlotStroke Appearance)
 {
@@ -84,6 +102,8 @@ public abstract record DesignScalarFunction
     public sealed record Piecewise(
         ImmutableArray<DesignScalarFunction> Segments, ScalarBoundary Boundary = ScalarBoundary.Reject,
         bool AllowDiscontinuities = false) : DesignScalarFunction;
+    public sealed record Restriction(DesignScalarFunction Function, ParameterInterval Domain) : DesignScalarFunction;
+    public sealed record Remap(DesignScalarFunction Function, ParameterInterval SourceDomain, ParameterInterval Domain) : DesignScalarFunction;
     public sealed record Keyframes(
         ImmutableArray<GraphKeyframe> Keys, TimelineInterpolation Interpolation,
         EasingFunction? Easing = null, ScalarBoundary Boundary = ScalarBoundary.Reject)
@@ -92,8 +112,18 @@ public abstract record DesignScalarFunction
         public new EasingFunction? Easing { get; init; } = Easing;
     }
 }
-public sealed record DesignGraph(DesignPlotView View, ImmutableArray<DesignGraphSeries> Series);
+public sealed record DesignSharedRegionChannel(string Id, string Name, DesignPlotStroke Appearance,
+    ImmutableArray<DesignScalarFunction> Functions, ImmutableArray<SharedRegionJoin> Joins);
+public sealed record DesignSharedRegions(ImmutableArray<SharedRegionBoundary> Boundaries,
+    ImmutableArray<DesignSharedRegionChannel> Channels);
+public sealed record DesignGraph(DesignPlotView View, ImmutableArray<DesignGraphSeries> Series)
+{
+    public DesignSharedRegions? SharedRegions { get; init; }
+}
 public sealed record DesignTimelineChannel(
     string Id, string Name, ImmutableArray<TimelineKey> Keys,
     ImmutableArray<TimelineRegion> Regions, DesignPlotStroke Appearance);
-public sealed record DesignTimeline(DesignPlotView View, ImmutableArray<DesignTimelineChannel> Channels);
+public sealed record DesignTimeline(DesignPlotView View, ImmutableArray<DesignTimelineChannel> Channels)
+{
+    public DesignSharedRegions? SharedRegions { get; init; }
+}

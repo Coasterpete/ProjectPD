@@ -31,6 +31,7 @@ public sealed class MenuItem : ButtonBase
     public static readonly Property<Key?> AccessKeyProperty = Property<Key?>.Register<MenuItem>(nameof(AccessKey), new(null));
     public static readonly Property<KeyGesture?> ShortcutProperty = Property<KeyGesture?>.Register<MenuItem>(nameof(Shortcut), new(null));
     private ImmutableArray<MenuItem> _items = [];
+    private string? _shortcutDisplayText;
 
     public MenuItem()
     {
@@ -45,6 +46,12 @@ public sealed class MenuItem : ButtonBase
     public string? RadioGroup { get; set; }
     public Key? AccessKey { get => GetValue(AccessKeyProperty); set => SetValue(AccessKeyProperty, value); }
     public KeyGesture? Shortcut { get => GetValue(ShortcutProperty); set => SetValue(ShortcutProperty, value); }
+    public string? ShortcutDisplayText
+    {
+        get { VerifyAccess(); return _shortcutDisplayText; }
+        set { VerifyAccess(); _shortcutDisplayText = value; InvalidateMeasure(); }
+    }
+    private string? ShortcutLabel => ShortcutDisplayText ?? (Shortcut is { } gesture ? MenuOwnership.Format(gesture) : null);
     public ImmutableArray<MenuItem> Items
     {
         get { VerifyAccess(); return _items; }
@@ -70,7 +77,7 @@ public sealed class MenuItem : ButtonBase
     {
         Size2D content = base.MeasureContent(available);
         Size2D header = TextSize(LayoutText(Header));
-        Size2D shortcut = Shortcut is { } gesture ? TextSize(LayoutText(MenuOwnership.Format(gesture))) : default;
+        Size2D shortcut = ShortcutLabel is { } label ? TextSize(LayoutText(label)) : default;
         double adornments = (Icon is null && Kind == MenuItemKind.Command ? 0 : 22) + (_items.IsEmpty ? 0 : 16);
         return new(Math.Max(content.Width, header.Width + shortcut.Width + adornments + (shortcut.Width > 0 ? 26 : 12)),
             Math.Max(content.Height, Math.Max(24, header.Height + 4)));
@@ -101,9 +108,8 @@ public sealed class MenuItem : ButtonBase
             left += 22;
         }
         Label(Header, left);
-        if (Shortcut is { } gesture)
+        if (ShortcutLabel is { } label)
         {
-            string label = MenuOwnership.Format(gesture);
             Label(label, bounds.Right - TextSize(LayoutText(label)).Width - (_items.IsEmpty ? 6 : 18));
         }
         if (!_items.IsEmpty && MenuOwner is not MenuBar) { Label("›", bounds.Right - 12); }
@@ -137,16 +143,24 @@ public sealed class MenuItem : ButtonBase
     internal override bool TryHandleActivation(ActivationOrigin origin)
     {
         if (!IsMenuEnabled) { return true; }
-        if (Session is { } session) { session.Activate(this); return true; }
+        if (Session is { } session) { session.Activate(this, activationChecked: true, origin); return true; }
         if (MenuOwner is MenuBar bar) { bar.Open(this); return true; }
         if (MenuOwner is MenuItem or ContextMenu) { return true; }
         return false;
     }
 
-    internal void ActivateMenuLeaf()
+    internal void ActivateMenuLeaf(bool activationChecked = false, ActivationOrigin origin = ActivationOrigin.Keyboard,
+        ControlRoot? root = null)
     {
         if (!IsMenuEnabled) { return; }
-        if (Kind == MenuItemKind.Check) { IsChecked = !IsChecked; }
+        object? owner = MenuOwner;
+        if (!activationChecked)
+        {
+            var args = new ActivatingEventArgs(origin);
+            if (!DeliverInput(ActivatingEvent, args, requireVisible: false, () => MenuOwner == owner) || args.Cancel ||
+                !IsMenuEnabled) { return; }
+        }
+        if (Kind == MenuItemKind.Check) { _ = EditValue(IsCheckedProperty, !IsChecked, BindingEditStage.Commit, out _); }
         if (Kind == MenuItemKind.Radio)
         {
             ImmutableArray<MenuItem> siblings = MenuOwner switch
@@ -166,7 +180,9 @@ public sealed class MenuItem : ButtonBase
             }
             ApplyEdits(edits);
         }
-        if (Command is { } command && command.CanExecute(CommandParameter)) { command.Execute(CommandParameter); }
+        if (MenuOwner != owner || !IsMenuEnabled) { return; }
+        if (Command is { } command) { ControlRoot.Execute(root ?? Root, command, CommandParameter); }
+        if (MenuOwner == owner) { RaiseEvent(ActivatedEvent, new ActivationEventArgs(origin)); }
     }
 }
 

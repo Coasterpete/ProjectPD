@@ -55,6 +55,15 @@ internal sealed partial class DesignerWorkspace
         pane.AddChild(tree);
         pane.AddChild(Commands(("Show or hide", () => LayerFlag(true)), ("Lock or unlock", () => LayerFlag(false))));
         pane.AddChild(Commands(("Move earlier", () => MoveLayer(-1)), ("Move later", () => MoveLayer(1))));
+        pane.AddChild(Commands(("Ungroup", Ungroup), ("Align left", () => Align(false, false)),
+            ("Align top", () => Align(true, false))));
+        pane.AddChild(Commands(("Distribute X", () => Align(false, true)), ("Distribute Y", () => Align(true, true))));
+        var boolean = EnumChoices(PathBooleanOperation.Union);
+        pane.AddChild(Label("Boolean operation on two selected layers"));
+        pane.AddChild(boolean.Control);
+        pane.AddChild(Commands(("Create Boolean result", () => RunAuthoring(Combine, status)),
+            ("Create stroke outline", () => RunAuthoring(Outline, status))));
+        pane.AddChild(ActionButton("Join open paths", new(() => RunAuthoring(JoinPaths, status))));
         var pointX = Editor("Selected point X", "", pane);
         var pointY = Editor("Selected point Y", "", pane);
         surface.PointSelectionChanged += ReadPoint;
@@ -135,13 +144,13 @@ internal sealed partial class DesignerWorkspace
 
             TreeItem Item(DesignVectorNode node) => node switch
             {
-                DesignVectorGroup group => new(group.Id.ToString("D"), State(group.Id, "Group"), [.. group.Children.Select(Item)]),
-                DesignVectorShape shape => new(shape.Id.ToString("D"), State(shape.Id, NameOf(shape))),
+                DesignVectorGroup group => new(group.Id.ToString("D"), State(group, "Group"), [.. group.Children.Select(Item)]),
+                DesignVectorShape shape => new(shape.Id.ToString("D"), State(shape, NameOf(shape))),
                 _ => throw new DesignRejection("Unknown vector node.")
             };
 
-            string State(Guid id, string name) => name + (surface.IsHidden(id) ? " · hidden" : "") +
-                (surface.IsLocked(id) ? " · locked" : "");
+            static string State(DesignVectorNode node, string name) => name + (!node.IsVisible ? " · hidden" : "") +
+                (node.IsLocked ? " · locked" : "");
         }
 
         void SynchronizeSelection()
@@ -164,9 +173,10 @@ internal sealed partial class DesignerWorkspace
             var transform = Editor("Affine m11, m12, m21, m22, x, y",
                 Csv(selected.Transform.M11, selected.Transform.M12, selected.Transform.M21, selected.Transform.M22,
                     selected.Transform.OffsetX, selected.Transform.OffsetY), fields);
-            var rotation = Editor("Rotate (degrees around local origin)", "0", fields);
+            var pivot = Editor("Transform origin X, Y", Csv(selected.TransformOrigin.X, selected.TransformOrigin.Y), fields);
+            var rotation = Editor("Rotate around transform origin (degrees)", "0", fields);
             var clipChoice = ResourceChoices(resource => resource.Kind is DesignResourceKind.VectorArtwork or DesignResourceKind.Icon);
-            fields.AddChild(Label("Clip from first path in resource")); fields.AddChild(clipChoice.Control);
+            fields.AddChild(Label("Clip from artwork paths")); fields.AddChild(clipChoice.Control);
             var clearClip = Toggle("Clear clipping", false, _ => { });
             fields.AddChild(clearClip);
             Action? editShape = null;
@@ -217,19 +227,26 @@ internal sealed partial class DesignerWorkspace
             {
                 var values = Numbers(transform.Text, 6);
                 var map = new Affine2D(values[0], values[1], values[2], values[3], values[4], values[5]);
+                var coordinates = Numbers(pivot.Text, 2);
+                var origin = new Point2D(coordinates[0], coordinates[1]);
                 double degrees = ReadNumber(rotation.Text);
-                if (degrees != 0) { map = Affine2D.CreateRotation(degrees / 180 * Math.PI).Then(map); }
+                if (degrees != 0)
+                {
+                    map = Affine2D.CreateTranslation(-origin.X, -origin.Y).Then(Affine2D.CreateRotation(degrees / 180 * Math.PI))
+                        .Then(Affine2D.CreateTranslation(origin.X, origin.Y)).Then(map);
+                }
+                if (!map.TryInvert(out _)) { throw new DesignRejection("Choose a numerically invertible transform."); }
                 VectorClip? clip = clearClip.IsChecked ? null : selected.Clip;
                 if (clipChoice.Selected() is Guid clipId)
                 {
                     var clipAsset = (VectorAsset)_session.Realization.Model.Resources.Get(clipId);
-                    clip = FirstClip(clipAsset.Root, Affine2D.Identity) ?? throw new DesignRejection("The clip resource needs a path.");
+                    clip = CompoundClip(clipAsset.Root);
                 }
                 double alpha = ReadNumber(opacity.Text);
                 Replace(id, node => node switch
                 {
-                    DesignVectorGroup group => group with { Opacity = alpha, Transform = map, Clip = clip },
-                    DesignVectorShape shape => applyShape(shape) with { Opacity = alpha, Transform = map, Clip = clip },
+                    DesignVectorGroup group => group with { Opacity = alpha, Transform = map, Clip = clip, TransformOrigin = origin },
+                    DesignVectorShape shape => applyShape(shape) with { Opacity = alpha, Transform = map, Clip = clip, TransformOrigin = origin },
                     _ => node
                 });
             }, status))));
@@ -262,8 +279,11 @@ internal sealed partial class DesignerWorkspace
 
         void LayerFlag(bool visibility)
         {
-            surface.ToggleLayer(surface.Selected.LastOrDefault(), visibility);
-            RefreshTree();
+            Guid id = surface.Selected.LastOrDefault();
+            if (id != artwork.Root.Id && id != Guid.Empty)
+            {
+                Replace(id, node => visibility ? node with { IsVisible = !node.IsVisible } : node with { IsLocked = !node.IsLocked });
+            }
         }
 
         void MoveLayer(int delta)
@@ -302,6 +322,124 @@ internal sealed partial class DesignerWorkspace
             int start = indices[0].index;
             Replace(parent.Id, _ => parent with { Children = parent.Children.RemoveRange(start, indices.Length).Insert(start, group) });
             surface.Select([id]);
+        }
+
+        void Ungroup()
+        {
+            Guid id = surface.Selected.LastOrDefault();
+            var parent = ParentOf(id);
+            if (parent is null || !surface.CanEditLayer(id) || parent.Children.First(child => child.Id == id) is not DesignVectorGroup group)
+            {
+                status.Text = "Select an editable group to ungroup.";
+                return;
+            }
+            if (group.Clip is not null || group.Opacity != 1)
+            {
+                status.Text = "Clear the group's clip and set opacity to 1 before ungrouping. These settings apply to its composite.";
+                return;
+            }
+            RunAuthoring(() =>
+            {
+                int index = parent.Children.IndexOf(group);
+                Replace(parent.Id, _ => parent with { Children = parent.Children.RemoveAt(index).InsertRange(index,
+                    group.Children.Select(child => VectorWorkspaceSurface.Transform(child, group.Transform))) });
+                surface.Select([.. group.Children.Select(child => child.Id)]);
+            }, status);
+        }
+
+        void Align(bool vertical, bool distribute) => RunAuthoring(() =>
+        {
+            var ids = surface.Selected;
+            var parent = ParentOf(ids.LastOrDefault());
+            if (ids.Length < (distribute ? 3 : 2) || parent is null || !ids.All(surface.CanEditLayer) ||
+                !ids.All(id => parent.Children.Any(child => child.Id == id)))
+            {
+                throw new DesignRejection(distribute ? "Select at least three editable siblings to distribute." :
+                    "Select at least two editable siblings to align.");
+            }
+            var items = parent.Children.Where(child => ids.Contains(child.Id)).Select(child =>
+            {
+                var rect = VectorWorkspaceSurface.Bounds(child);
+                Point2D[] corners = [new(rect.X, rect.Y), new(rect.Right, rect.Y), new(rect.X, rect.Bottom), new(rect.Right, rect.Bottom)];
+                var positions = corners.Select(child.Transform.Transform).Select(point => vertical ? point.Y : point.X).ToArray();
+                return (child, Start: positions.Min(), End: positions.Max());
+            }).OrderBy(item => item.Start).ToArray();
+            double gap = distribute ? (items[^1].End - items[0].Start - items.Sum(item => item.End - item.Start)) / (items.Length - 1) : 0;
+            double position = items[0].Start;
+            var moved = new Dictionary<Guid, DesignVectorNode>();
+            foreach (var item in items)
+            {
+                double offset = position - item.Start;
+                moved.Add(item.child.Id, VectorWorkspaceSurface.Transform(item.child, vertical
+                    ? Affine2D.CreateTranslation(0, offset) : Affine2D.CreateTranslation(offset, 0)));
+                if (distribute) { position += item.End - item.Start + gap; }
+            }
+            Replace(parent.Id, _ => parent with { Children = [.. parent.Children.Select(child => moved.GetValueOrDefault(child.Id, child))] });
+        }, status);
+
+        void Combine()
+        {
+            var ids = surface.Selected;
+            var parent = ParentOf(ids.LastOrDefault());
+            if (ids.Length != 2 || !ids.All(surface.CanEditLayer) || parent is null ||
+                parent.Children.FirstOrDefault(child => child.Id == ids[0]) is not DesignVectorShape first ||
+                parent.Children.FirstOrDefault(child => child.Id == ids[1]) is not DesignVectorShape second)
+            {
+                throw new DesignRejection("Select two editable sibling shapes. Subtraction uses selection order.");
+            }
+            Path2D path = RectilinearPathOperations.Combine(Operand(first), Operand(second), boolean.Selected());
+            if (path.Contours.Count == 0) { status.Text = "The Boolean result is empty."; return; }
+            var result = new DesignVectorShape(Guid.NewGuid(), Affine2D.Identity, 1, null, new VectorGeometry.Path(path),
+                first.Fill ?? second.Fill ?? new(new DesignLiteral<DrawingBrush>(new SolidBrush(new(80, 139, 211))),
+                    Affine2D.Identity, 1, VectorGradientInterpolation.PremultipliedSrgb), null, null);
+            Replace(parent.Id, _ => parent with { Children = parent.Children.Add(result) });
+            surface.Select([result.Id]);
+        }
+
+        void JoinPaths()
+        {
+            var ids = surface.Selected;
+            var parent = ParentOf(ids.LastOrDefault());
+            if (ids.Length != 2 || parent is null || !ids.All(surface.CanEditLayer) ||
+                parent.Children.FirstOrDefault(child => child.Id == ids[0]) is not DesignVectorShape first ||
+                parent.Children.FirstOrDefault(child => child.Id == ids[1]) is not DesignVectorShape second ||
+                first.Transform != second.Transform || first.Geometry is not VectorGeometry.Path firstPath ||
+                second.Geometry is not VectorGeometry.Path secondPath || firstPath.Shape.Contours.Count != 1 || secondPath.Shape.Contours.Count != 1)
+            {
+                throw new DesignRejection("Select two open sibling paths with one contour and the same transform, in joining order.");
+            }
+            var a = firstPath.Shape.Contours[0]; var b = secondPath.Shape.Contours[0];
+            if (a.IsClosed || b.IsClosed || a.Segments.Count == 0 || b.Segments.Count == 0 || a.Segments[^1].End != b.Start)
+            {
+                throw new DesignRejection("The first path must end exactly at the start of the second path.");
+            }
+            var path = new Path2D([new(a.Start, [.. a.Segments, .. b.Segments])], firstPath.Shape.FillRule);
+            var result = first with { Id = Guid.NewGuid(), Geometry = new VectorGeometry.Path(path) };
+            Replace(parent.Id, _ => parent with { Children = parent.Children.Add(result) });
+            surface.Select([result.Id]);
+        }
+
+        void Outline()
+        {
+            Guid id = surface.Selected.LastOrDefault();
+            var parent = ParentOf(id);
+            if (parent is null || !surface.CanEditLayer(id) || parent.Children.First(child => child.Id == id) is not
+                DesignVectorShape { Stroke: { } paint, StrokeStyle: { } stroke } shape || stroke.Cap == StrokeCap.Round)
+            {
+                throw new DesignRejection("Select an editable straight stroke with butt or square caps.");
+            }
+            LineSegment2D line = shape.Geometry switch
+            {
+                VectorGeometry.Line straight => straight.Shape,
+                VectorGeometry.Path path when path.Shape.Contours.Count == 1 && path.Shape.Contours[0] is { IsClosed: false } contour &&
+                    contour.Segments.Count == 1 && contour.Segments[0] is LinePathSegment2D end => new(contour.Start, end.End),
+                _ => throw new DesignRejection("Stroke expansion supports a single straight segment.")
+            };
+            var pathResult = RectilinearPathOperations.OutlineStraightStroke(line, stroke.Width, stroke.Cap == StrokeCap.Square, out double error);
+            var result = shape with { Id = Guid.NewGuid(), Geometry = new VectorGeometry.Path(pathResult), Fill = paint, Stroke = null, StrokeStyle = null };
+            Replace(parent.Id, _ => parent with { Children = parent.Children.Add(result) });
+            surface.Select([result.Id]);
+            status.Text = FormattableString.Invariant($"Created a straight outline. Maximum local coordinate error {error:G4}.");
         }
 
         void Duplicate()
@@ -391,6 +529,16 @@ internal sealed partial class DesignerWorkspace
         fields.AddChild(ActionButton("Split interval, preserve shape", new(() => RunAuthoring(() =>
             apply(VectorAuthoring.EditSegment(node, Index(contour), Index(segment), (start, selected) =>
                 VectorAuthoring.Split(start, selected, ReadNumber(parameter.Text)))), status))));
+        fields.AddChild(Commands(("Insert knot", () => Refine(false)), ("Elevate degree", () => Refine(true)),
+            ("Inspect continuity", () => RunAuthoring(() =>
+            {
+                var (selected, start) = Current();
+                Curve2D curve = selected is CurvePathSegment2D advanced ? advanced.Curve : new SegmentCurve2D(start, selected);
+                double at = ReadNumber(parameter.Text);
+                var left = curve.Evaluate(at, 3, EvaluationSide.Left);
+                var right = curve.Evaluate(at, 3, EvaluationSide.Right);
+                status.Text = FormattableString.Invariant($"Guaranteed order {curve.ContinuityAt(at)}. Left position {left.Position}, right position {right.Position}. Available sided derivative orders {left.DerivativeOrder} and {right.DerivativeOrder}.");
+            }, status))));
         var point = Editor("Point index (one-based)", "2", fields);
         fields.AddChild(ActionButton("Insert point (shape edit)", new(() => EditPoint(true))));
         fields.AddChild(ActionButton("Remove point (shape edit)", new(() => EditPoint(false))));
@@ -401,6 +549,26 @@ internal sealed partial class DesignerWorkspace
             int index = Index(segment);
             return (item.Segments[index], index > 0 ? item.Segments[index - 1].End : item.Start);
         }
+
+        void Refine(bool elevate) => RunAuthoring(() =>
+        {
+            double error = 0;
+            apply(VectorAuthoring.EditSegment(node, Index(contour), Index(segment), (start, selected) =>
+            {
+                var spline = selected switch
+                {
+                    CurvePathSegment2D { Curve: SplineCurve2D curve } => curve,
+                    QuadraticBezierSegment2D q when elevate => new(SplineDefinition.Clamped(3, 2), [start, q.Control, q.End]),
+                    CubicBezierSegment2D c when elevate => new(SplineDefinition.Clamped(4, 3), [start, c.Control1, c.Control2, c.End]),
+                    RationalQuadraticBezierSegment2D r when elevate => new(SplineDefinition.Clamped(3, 2, [1, r.Weight, 1]), [start, r.Control, r.End]),
+                    _ => throw new DesignRejection("Choose a supported spline segment for this refinement.")
+                };
+                var result = elevate ? SplineRefinement.ElevateDegree(spline, out error) :
+                    SplineRefinement.InsertKnot(spline, ReadNumber(parameter.Text), out error);
+                return [new CurvePathSegment2D(result)];
+            }));
+            status.Text = FormattableString.Invariant($"Maximum coordinate error from storing the refined coefficients: {error:G4}.");
+        }, status);
 
         void EditPoint(bool insert) => RunAuthoring(() =>
         {
@@ -465,15 +633,46 @@ internal sealed partial class DesignerWorkspace
         }
     }
 
-    private static VectorClip? FirstClip(VectorNode node, Affine2D parent)
+    private static Path2D Operand(DesignVectorShape shape)
     {
-        var transform = node.Transform.Then(parent);
-        return node switch
+        if (shape.Clip is not null) { throw new DesignRejection("Use the closed path geometry before clipping as an operand."); }
+        var transform = shape.Transform;
+        var path = shape.Geometry switch
         {
-            VectorShape { Geometry: VectorGeometry.Path path } => new VectorClip(path.Shape, transform),
-            VectorGroup group => group.Children.Select(child => FirstClip(child, transform)).FirstOrDefault(clip => clip is not null),
-            _ => null
+            VectorGeometry.Path value => value.Shape,
+            VectorGeometry.Rectangle value => RectanglePath(value.Bounds),
+            _ => throw new DesignRejection("Use rectangles or closed paths made of axis-aligned lines.")
         };
+        return new([.. path.Contours.Select(contour => new PathContour2D(transform.Transform(contour.Start),
+            [.. contour.Segments.Select(segment => segment is LinePathSegment2D ? new LinePathSegment2D(transform.Transform(segment.End)) :
+                throw new DesignRejection("Convert only existing straight-edged paths with this operation."))], contour.IsClosed))], path.FillRule);
+
+        static Path2D RectanglePath(Rect2D rect) => new([new(new(rect.X, rect.Y),
+            [new LinePathSegment2D(new(rect.Right, rect.Y)), new LinePathSegment2D(new(rect.Right, rect.Bottom)),
+                new LinePathSegment2D(new(rect.X, rect.Bottom))], true)]);
+    }
+
+    private static VectorClip CompoundClip(VectorNode root)
+    {
+        var paths = Paths(root, Affine2D.Identity).ToArray();
+        if (paths.Length == 0) { throw new DesignRejection("The clip artwork needs at least one visible path."); }
+        var first = paths[0];
+        if (paths.Any(value => value.ClipToLocal != first.ClipToLocal || value.Path.FillRule != first.Path.FillRule))
+        {
+            throw new DesignRejection("Compound clips require a common transform and fill rule. Combine the contours in one path.");
+        }
+        return new(new([.. paths.SelectMany(value => value.Path.Contours)], first.Path.FillRule), first.ClipToLocal);
+
+        static IEnumerable<VectorClip> Paths(VectorNode node, Affine2D parent)
+        {
+            if (node.Opacity == 0) { yield break; }
+            var transform = node.Transform.Then(parent);
+            if (node is VectorShape { Geometry: VectorGeometry.Path path }) { yield return new(path.Shape, transform); }
+            else if (node is VectorGroup group)
+            {
+                foreach (var clip in group.Children.SelectMany(child => Paths(child, transform))) { yield return clip; }
+            }
+        }
     }
 
     private static string NameOf(DesignVectorShape shape) => shape.Geometry is VectorGeometry.Path path
@@ -512,9 +711,9 @@ internal sealed partial class DesignerWorkspace
         return field;
     }
 
-    private static (ComboBox Control, Func<T> Selected) EnumChoices<T>(T value) where T : struct, Enum
+    private static (ComboBox Control, Func<T> Selected) EnumChoices<T>(T value, params T[] allowed) where T : struct, Enum
     {
-        var entries = Enum.GetValues<T>();
+        var entries = allowed.Length == 0 ? Enum.GetValues<T>() : allowed;
         var field = new ComboBox { Items = [.. entries.Select(entry => new SelectionItem(entry.ToString()))],
             SelectedIndex = Math.Max(0, Array.IndexOf(entries, value)) };
         return (field, () => entries[Math.Max(0, field.SelectedIndex)]);

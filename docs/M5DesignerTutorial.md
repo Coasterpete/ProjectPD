@@ -4,6 +4,8 @@
 
 Use a compatible ProjectPD checkout and a .NET 10 SDK. Follow the [repository build instructions](../README.md#build-and-test) to pack the approved QuantumDynamixLib Phase B source into a local feed. ProjectPD's runtime geometry project pins QuantumDynamix.Mathematics to 0.1.0-phaseb.1.
 
+If the checkout already has a Release build, launch PD Designer directly using the matching x64 or x86 .NET 10 runtime. [Current Designer and review application paths](M6Efficiency.md#launch-the-current-builds)
+
 ~~~powershell
 $env:ProjectPDRoot = (Resolve-Path 'C:/DEV1/ProjectPD').Path
 $env:RestoreAdditionalProjectSources = (Resolve-Path 'C:/DEV1/QuantumDynamixLib/artifacts/phase-b/feed').Path
@@ -78,13 +80,17 @@ The designer selects v2 automatically for advanced resources. **File → Readabl
 
 ## Customize the Designer and edit properties
 
-Use the **View** menu to show or hide the Toolbox, Hierarchy, and Inspector, customize toolbar groups, and change the shell between the reference light and dark appearances. Drag splitter edges to allocate space among panes and drag tabs to reorder or dock them. **Reset workspace** restores the pane and toolbar arrangement. Workspace preferences are stored for the current Windows user outside the form and generated project.
+Use the **View** menu to show or hide the Toolbox, Hierarchy, and Inspector, customize toolbar groups, or switch between the reference light and dark appearances. **Load Designer theme** uses a resource-only `.pdform` with a theme as a local shell preference. New preferences start with the dark reference appearance. Drag splitter edges to allocate space among panes and drag tabs to reorder or dock them. **Reset workspace** restores the pane and toolbar arrangement. Workspace preferences are stored for the current Windows user outside the form and generated project.
 
 The Inspector can group properties by category or sort them alphabetically. Use **Modified only** to find entries authored locally, including an explicit null or a value equal to a default. Hover over the name or source label to inspect value provenance. **Reset** removes a local assignment. Ctrl-select controls on the artboard to edit shared properties. A mixed selection shows **Mixed** and applies a valid change to the selection in one Undo operation.
 
 Use the component fields for sizes, insets, points, and transforms. They preserve the existing value of untouched components. **View → Numeric display** selects the display precision and input culture. Choose a round-trip format to see all stored digits or use a shorter format for inspection. Display changes neither commit nor round the authored data. The grid track editor lets you choose Auto, Fixed, or Star independently and update, reorder, add, or remove tracks before applying the list.
 
-Use **View → Grid options** to set minor spacing and the number of minor divisions between major lines. Show rulers or layout overlays from the same menu. Select a GridPanel or its content to see track boundaries and spacing in logical units. Dragging to a StackPanel, GridPanel, or DockPanel previews the layout placement before committing it.
+Use **View → Grid options** to choose the artboard pattern, origin, horizontal and vertical spacing, subdivisions, and colors. The snap spacing field controls placement and resizing independently of the visible grid. Show rulers or layout overlays from the same menu. Select a GridPanel or its content to see track boundaries and spacing in logical units. Dragging to a StackPanel, GridPanel, or DockPanel previews the layout placement before committing it.
+
+Place **Grid overlay** from the **Display** category to put a grid in the generated application. Edit **Grid Appearance** in the inspector. To share an appearance among several overlays or plots, create a **GridAppearance** in the resource library and apply it to the selected controls. Use **Plot Appearance** to configure the horizontal and vertical number formats, legend, headers, and shading separately from the grid. In a shared-region plot, click the legend to select a channel and Ctrl+click to toggle visibility. With the plot focused, use Ctrl+Left or Ctrl+Right to select a channel and Ctrl+Space to toggle it. [Appearance persistence](PdformV5.md)
+
+Set a Theme resource’s **Base appearance** to **Light reference**, **Dark reference**, or **Custom theme**, then apply it to the form. **View → Load Designer theme** changes the workspace’s own appearance. For standalone development, the generated `FormAppearance.cs` is application-owned and selects the initial theme through `ReferenceControlThemes`.
 
 ## Refine artwork and review plots
 
@@ -94,3 +100,24 @@ Use **View → Grid options** to set minor spacing and the number of minor divis
 - In graph and timeline workspaces, use the legend or list to choose a series or channel. Change the axis titles, numerical tick format, or minor grid under **Apply display options**. These options affect the authoring view. The authored units, plot elements, regions, and underlying values keep their existing persistence behavior.
 
 Open the Curve Review sample for a worked example of managed controls, reusable mathematical artwork, and independent C# export. [Curve Review workflow](../samples/PD.Samples.CurveReview/README.md)
+## Author a multi-window project
+
+Choose **Application → New authored project** to create a `.pdproject` and its startup form. Use **Application → Forms** to add, rename, duplicate, remove, and select the startup form. Use the document tabs to switch between open forms. **Save project** writes membership and settings. **Save All** also saves edited forms. Closing a tab leaves its form in the project. [Project format](PdprojectV1.md)
+
+Place application controls from the toolbox in a runtime layout. Use the menu-tree editor to add, reorder and nest menu items. Select a `WorkspaceHost` and open **Application → Declarations → Workspace layout** to arrange authored panes. For a binding, select a control and open **Binding**, then choose a property, declare a typed source ID, and select the mode and update trigger. JSON sample values appear in Designer. The exported application resolves source and converter IDs from its `FormConnections`. Command declarations resolve IDs from the application's `CommandRegistry`. [Form format](PdformV3.md)
+
+Choose **Export authored project** to generate the forms and `ProjectForms.g.cs` in the project's output folder. For an existing SDK-style project, import the generated `ProjectAssets.props` and reference the runtime projects or assemblies. Startup code constructs its `ApplicationHost`, registers connections and commands, and calls the generated factories. **Build** and **Run** are explicit actions. Use the .NET 10 SDK. New source-backed projects under the checkout locate it from their project file. Designer can also use the checkout it was launched from for external project folders. Standalone CLI builds from outside both can set `-p:ProjectPDRoot="C:\DEV1\ProjectPD"`. [Three-window fixture](../samples/PD.Samples.ApplicationReview/README.md)
+
+## Edit typography and shared regions
+
+1. Use **Resources → Import font face** for a TrueType or OpenType face. Open the font or a Typography resource to change the specimen text, choose an installed family and style, or select an embedded face. Imported variable faces show the axes that both native providers can realize. A blank coordinate uses the font's default. Typography resources apply tracking, line spacing, ligature and kerning switches, and an ordered fallback list.
+2. Assign the Typography resource to a control's text format. Use **Asset licenses** to record permission and notices for exported font data. **Create outlined artwork** copies positioned glyph paths from the specimen into a vector resource. For that command, every used font needs a recorded permission. [Typography architecture](M6PhaseC.md#typography-and-vector-operations)
+3. Create an empty Graph or Timeline resource and use **Shared regions** to install the five-channel distance example. Close and reopen the resource. Connect it to a selected GraphEditor or TimelineEditor. Drag an interior boundary to stretch the neighboring regions in every channel. An invalid move reports the channel and boundary when continuity prevents the change.
+4. Select a channel to edit its legend label, choose a named stroke brush, or change its stroke width. Select a region start to edit eased values or set Hermite values and local slopes. At an interior boundary, select **Left** or **Right** to inspect and edit that side's value. **Split region** retains each local function on the two subintervals. **Merge across boundary** retains both pieces inside one region. **Insert eased region** splits and replaces the selected channel's right-hand piece in one edit. Use **Inspect continuity** to see the two one-sided jets. The viewport and axis labels can describe distance, time, or any finite ordered mathematical domain.
+5. In the vector workspace, choose an open path to edit its points, split a mathematical segment, insert a spline knot, or elevate a supported Bézier span. Join compatible paths by selecting them in endpoint order. For Boolean operations, use two sibling rectangles or closed axis-aligned paths. The result is new editable artwork in the layer list. [Geometry scope and guarantees](M6PhaseC.md#typography-and-vector-operations)
+
+## Read the generated C# after an edit
+
+Select a control and choose **File → Readable generated source**. **Declaration** goes to the generated field or local construction line. Find the constructor, the property assignments, and the method that attaches the child to its owner. Change a property in the Inspector, reopen the source view, and use **Compare last edit** to see the changed assignments. **API reference** shows registered property types, handler signatures, and bindings or command IDs for the selection.
+
+An event declaration connects a delegate to a named method in your handwritten partial class. That method can call your application services or update your model. A binding connects a property to a registered typed source, and a command resolves through `ApplicationHost.Commands`. Use **Application → Build results** to inspect SDK diagnostics by file and line, then return to the matching generated declaration or handwritten source. [Phase B generated application example](M6PhaseBQualification.md#read-the-generated-c)

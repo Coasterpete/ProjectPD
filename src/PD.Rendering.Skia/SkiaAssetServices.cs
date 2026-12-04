@@ -7,7 +7,7 @@ using HB = HarfBuzzSharp;
 
 namespace PD.Rendering.Skia;
 
-public static class SkiaAssetServices
+public static partial class SkiaAssetServices
 {
     public static AssetServices Create() => new(new SkiaFontProvider(), new SkiaImageCodec());
 }
@@ -30,7 +30,12 @@ internal sealed class SkiaFontProvider : IFontProvider
         }
 
         using SKFontStyle style = typeface.FontStyle;
-        return new(ownedData, index, typeface.FamilyName, authoredStyle ?? PortableStyle(style));
+        var axes = typeface.VariationDesignParameters.ToDictionary(axis => axis.Tag);
+        return new(ownedData, index, typeface.FamilyName, authoredStyle ?? PortableStyle(style),
+            [.. shaping.VariationAxisInfos.Where(axis => axes.TryGetValue(axis.Tag, out var native) &&
+                axis.MinValue == native.Min && axis.DefaultValue == native.Default && axis.MaxValue == native.Max)
+                .Select(axis => new FontVariationAxis(new SKFourByteTag((uint)axis.Tag).ToString(),
+                    axis.MinValue, axis.DefaultValue, axis.MaxValue))]);
     }
 
     public IEnumerable<string> GetFamilies() => SKFontManager.Default.FontFamilies;
@@ -64,8 +69,15 @@ internal sealed class SkiaFontProvider : IFontProvider
     internal static SKTypeface Realize(FontFace face)
     {
         using SKData data = SKData.CreateCopy(face.Data);
-        return SKTypeface.FromData(data, face.Id.FaceIndex)
+        SKTypeface original = SKTypeface.FromData(data, face.Id.FaceIndex)
             ?? throw new InvalidOperationException("Skia could not realize the captured font.");
+        if (face.Coordinates.IsEmpty) { return original; }
+        using (original)
+        {
+            return original.Clone(face.Coordinates.Select(item => new SKFontVariationPositionCoordinate
+                { Axis = SKFourByteTag.Parse(item.Tag), Value = (float)item.Value }).ToArray())
+                ?? throw new AssetException(AssetFailure.UnsupportedFeature, "Skia could not realize the selected variation instance.");
+        }
     }
 
     private FontFace? Snapshot(SKTypeface? source)
@@ -107,7 +119,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 
     private sealed class Session : IFontSession
     {
-        private readonly Dictionary<FontFaceId, (HB.Font Font, uint Units)> _faces = [];
+        private readonly Dictionary<(FontFaceId, string), (HB.Font Font, uint Units)> _faces = [];
 
         public FontMetrics Metrics(FontFace face, double size)
         {
@@ -181,7 +193,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 
         private (HB.Font Font, uint Units) GetFont(FontFace face)
         {
-            if (_faces.TryGetValue(face.Id, out var cached)) { return cached; }
+            if (_faces.TryGetValue(face.InstanceKey, out var cached)) { return cached; }
 
             using HB.Face source = MakeFace(face.Data, face.Id.FaceIndex);
             var font = new HB.Font(source);
@@ -190,7 +202,12 @@ internal sealed class SkiaFontProvider : IFontProvider
                 font.SetFunctionsOpenType();
                 uint units = checked((uint)source.UnitsPerEm);
                 font.SetScale(checked((int)units), checked((int)units));
-                _faces.Add(face.Id, (font, units));
+                if (!face.Coordinates.IsEmpty)
+                {
+                    font.SetVariations(face.Coordinates.Select(item => new HB.Variation
+                        { Tag = HB.Tag.Parse(item.Tag), Value = (float)item.Value }).ToArray());
+                }
+                _faces.Add(face.InstanceKey, (font, units));
                 return (font, units);
             }
             catch

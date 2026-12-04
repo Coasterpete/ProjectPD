@@ -20,7 +20,7 @@ public sealed partial class TextBox
     {
         if (_composition is not { } draft || draft.EditVersion != _editVersion || !CanEdit) { return; }
         string text = NormalizeInput(update.Text);
-        if (text.Length > MaxLength - (Text.Length - draft.Replacement.Length)) { return; }
+        if (text.Length > MaxLength - (EditingText.Length - draft.Replacement.Length)) { return; }
         if (text != update.Text) { update = new(text, text.Length, []); }
         _composition = draft with { Update = update with { Caret = Math.Clamp(update.Caret, 0, text.Length) } };
         _revealCaret = true;

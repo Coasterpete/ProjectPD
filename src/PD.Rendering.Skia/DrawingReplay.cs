@@ -7,6 +7,10 @@ namespace PD.Rendering.Skia;
 
 internal static class DrawingReplay
 {
+    internal const double LargeLocalAnchor = 65_536;
+    internal const double LargePan = 1_048_576;
+    private const int MaximumOpacityGroups = 8;
+    private const long MaximumOpacityBytes = 128L * 1024 * 1024;
     internal static void Run(SKCanvas canvas, DrawingCommandList commands, Affine2D view, double scale)
     {
         using var gradients = new GradientShaders();
@@ -19,7 +23,9 @@ internal static class DrawingReplay
         GradientShaders gradients, PathReplayCache paths, AssetReplay assets)
     {
         DeviceTransform transform = DeviceTransform.From(Affine2D.CreateScale(scale, scale)).Prepend(view);
-        var stack = new Stack<(DeviceTransform Transform, int SaveCount)>();
+        var stack = new Stack<(DeviceTransform Transform, int SaveCount, long OpacityBytes)>();
+        long opacityBytes = 0;
+        int opacityGroups = 0;
         using var paint = new SKPaint { IsAntialias = true };
         int root = canvas.Save();
         try
@@ -29,16 +35,40 @@ internal static class DrawingReplay
                 switch (command)
                 {
                     case Transform push:
-                        stack.Push((transform, canvas.Save()));
+                        stack.Push((transform, canvas.Save(), 0));
                         transform = transform.Prepend(push.LocalToParent);
                         break;
                     case ClipRectangle or ClipPath:
-                        stack.Push((transform, canvas.Save()));
+                        stack.Push((transform, canvas.Save(), 0));
                         ReplayShape(canvas, command, transform, paint, gradients, paths);
                         break;
+                    case OpacityGroup group:
+                        SKRectI clip = canvas.DeviceClipBounds;
+                        if (group.Opacity == 1 || group.Opacity == 0 || clip.IsEmpty)
+                        {
+                            stack.Push((transform, canvas.Save(), 0));
+                            if (group.Opacity == 0) { canvas.ClipRect(SKRect.Empty); }
+                            break;
+                        }
+                        long bytes = checked((long)clip.Width * clip.Height * 4);
+                        if (opacityGroups == MaximumOpacityGroups || bytes > MaximumOpacityBytes - opacityBytes)
+                        {
+                            throw new InvalidOperationException("The frame exceeds the CPU opacity-group backing buffer limit.");
+                        }
+                        using (var composite = new SKPaint { Color = SKColors.White.WithAlpha(AssetReplay.Alpha(group.Opacity)) })
+                        {
+                            canvas.ResetMatrix();
+                            var bounds = new SKRect(clip.Left, clip.Top, clip.Right, clip.Bottom);
+                            stack.Push((transform, canvas.SaveLayer(bounds, composite), bytes));
+                        }
+                        opacityBytes += bytes;
+                        opacityGroups++;
+                        break;
                     case Restore:
-                        (transform, int saveCount) = stack.Pop();
+                        (transform, int saveCount, long released) = stack.Pop();
                         canvas.RestoreToCount(saveCount);
+                        opacityBytes -= released;
+                        if (released != 0) { opacityGroups--; }
                         break;
                     case TextDraw text:
                         assets.Text(canvas, text, transform);
@@ -51,6 +81,9 @@ internal static class DrawingReplay
                         break;
                     case ScalarPlot scalar:
                         assets.DrawScalar(canvas, scalar, transform, paint);
+                        break;
+                    case GridDraw grid:
+                        GridReplay.Draw(canvas, grid, transform, paint, gradients, paths);
                         break;
                     case Draw:
                         ReplayShape(canvas, command, transform, paint, gradients, paths);
@@ -80,8 +113,8 @@ internal static class DrawingReplay
         Point2D anchor = Anchor(command);
         // Native primitives derive data such as oval centers in float. Rebase large
         // local positions and large pans even when the submitted edges are exact.
-        if (Math.Abs(anchor.X) >= 65_536 || Math.Abs(anchor.Y) >= 65_536 ||
-            (anchor != default && (transform.X.Abs() > 1_048_576d || transform.Y.Abs() > 1_048_576d)))
+        if (Math.Abs(anchor.X) >= LargeLocalAnchor || Math.Abs(anchor.Y) >= LargeLocalAnchor ||
+            (anchor != default && (transform.X.Abs() > LargePan || transform.Y.Abs() > LargePan)))
         {
             Submit(canvas, command, transform, anchor, paint, gradients, paths, vector);
             return;
@@ -330,29 +363,39 @@ internal static class DrawingReplay
     {
         conversion.ApplyStroke(paint, style);
         SKMatrix matrix = conversion.Matrix;
-        double dx = (double)end.X - start.X;
-        double dy = (double)end.Y - start.Y;
-        double deviceLength = double.Hypot(matrix.ScaleX * dx + matrix.SkewX * dy, matrix.SkewY * dx + matrix.ScaleY * dy);
-        double determinant = (double)matrix.ScaleX * matrix.ScaleY - (double)matrix.SkewX * matrix.SkewY;
-        double deviceWidth = paint.StrokeWidth * Math.Abs(determinant) * double.Hypot(dx, dy) / deviceLength;
-        if (deviceWidth >= 0.5)
+        if (!NeedsLineOutline(matrix, start, end, paint.StrokeWidth))
         {
             canvas.SetMatrix(matrix);
             canvas.DrawLine(start, end, paint);
             return;
         }
 
+        using SKPath outline = BuildLineOutline(conversion, start, end, paint);
+        paint.Style = SKPaintStyle.Fill;
+        canvas.SetMatrix(matrix);
+        canvas.DrawPath(outline, paint);
+    }
+
+    internal static bool NeedsLineOutline(SKMatrix matrix, SKPoint start, SKPoint end, float strokeWidth)
+    {
+        double dx = (double)end.X - start.X;
+        double dy = (double)end.Y - start.Y;
+        double deviceLength = double.Hypot(matrix.ScaleX * dx + matrix.SkewX * dy, matrix.SkewY * dx + matrix.ScaleY * dy);
+        double determinant = (double)matrix.ScaleX * matrix.ScaleY - (double)matrix.SkewX * matrix.SkewY;
+        double deviceWidth = strokeWidth * Math.Abs(determinant) * double.Hypot(dx, dy) / deviceLength;
+        return !(deviceWidth >= 0.5);
+    }
+
+    internal static SKPath BuildLineOutline(DrawingConversion conversion, SKPoint start, SKPoint end, SKPaint paint)
+    {
         // Skia can substitute a hairline when a stroke projects to a fraction of a
         // pixel. Ask its stroker for the local shape before applying the canvas map.
         using var builder = new SKPathBuilder();
         builder.MoveTo(start);
         builder.LineTo(end);
         using SKPath centerline = builder.Detach();
-        using SKPath outline = paint.GetFillPath(centerline)
+        return paint.GetFillPath(centerline)
             ?? throw conversion.Failure("line outline", "Skia could not generate a filled outline.");
-        paint.Style = SKPaintStyle.Fill;
-        canvas.SetMatrix(matrix);
-        canvas.DrawPath(outline, paint);
     }
 
     internal static SKColor ToColor(ColorRgba32 color) => new(color.Red, color.Green, color.Blue, color.Alpha);

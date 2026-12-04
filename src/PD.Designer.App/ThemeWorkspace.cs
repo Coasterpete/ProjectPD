@@ -279,7 +279,8 @@ internal sealed partial class DesignerWorkspace
         var preview = new StackPanel { Spacing = 7, Padding = new(15) };
         var layout = new DockPanel();
         Dock(layout, DockSide.Left, fields);
-        layout.AddChild(preview);
+        var previewSurface = new Border { Child = preview };
+        layout.AddChild(previewSurface);
         preview.AddChild(new Button { Content = Label("Preview button"), Height = 38 });
         preview.AddChild(new ToggleButton { Content = Label("Toggle"), Height = 38 });
         preview.AddChild(new TextBox { Text = "Sample text", Height = 32 });
@@ -291,6 +292,13 @@ internal sealed partial class DesignerWorkspace
         var addPalette = ResourceChoices(resource => resource.Kind is not
             (DesignResourceKind.Style or DesignResourceKind.Theme or DesignResourceKind.Graph or DesignResourceKind.Timeline));
         var addStyle = ResourceChoices(resource => resource.Kind == DesignResourceKind.Style);
+        var foundation = new ComboBox { AccessibleName = "Application reference theme",
+            Items = [new("Custom theme"), new("Light reference"), new("Dark reference")],
+            SelectedIndex = draft.ReferenceDark is bool dark ? dark ? 2 : 1 : 0 };
+        foundation.SelectionChanged += (_, e) => Change(draft with
+            { ReferenceDark = e.NewValue == 0 ? null : e.NewValue == 2 });
+        fields.AddChild(Label("Base appearance"));
+        fields.AddChild(foundation);
         fields.AddChild(Label("Palette resources"));
         fields.AddChild(addPalette.Control);
         fields.AddChild(palette);
@@ -327,6 +335,7 @@ internal sealed partial class DesignerWorkspace
         {
             var theme = (ControlTheme)ResolveDraft(entry with { Value = new DesignLiteral<DesignTheme>(next) });
             Styling.SetTheme(preview, theme);
+            previewSurface.Background = theme.Resources.TryGet(ReferenceControlThemes.Window, out var brush) ? brush : null;
             draft = next;
             palette.Items = [.. draft.PaletteIds.Select(id => new SelectionItem(_session.Document.ResourceLibrary[id].Name))];
             styles.Items = [.. draft.StyleIds.Select(id => new SelectionItem(_session.Document.ResourceLibrary[id].Name))];

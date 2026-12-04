@@ -27,7 +27,8 @@ internal sealed partial class DesignerWorkspace
         [
             DesignResourceKind.Color, DesignResourceKind.Brush, DesignResourceKind.Typography,
             DesignResourceKind.VectorArtwork, DesignResourceKind.Icon, DesignResourceKind.Appearance,
-            DesignResourceKind.Style, DesignResourceKind.Theme, DesignResourceKind.Graph, DesignResourceKind.Timeline
+            DesignResourceKind.Style, DesignResourceKind.Theme, DesignResourceKind.Graph, DesignResourceKind.Timeline,
+            DesignResourceKind.GridAppearance
         ];
         choices.Items = [.. kinds.Select(kind => new SelectionItem(kind.ToString()))];
         choices.SelectedIndex = 0;
@@ -108,6 +109,7 @@ internal sealed partial class DesignerWorkspace
             case VectorAsset vector: return new VectorView { Source = vector };
             case RasterImage image: return new ImageView { Source = image };
             case TextFormat format: return new TextBlock { Text = "Typography preview", TextFormat = format };
+            case GridAppearance grid: return new GridLayer { GridAppearance = grid, Background = DesignerAppearance.Paper };
             case FontDescription font: return new TextBlock { Text = font.Family, TextFormat = new TextFormat(font) };
             case FontFace face: return new TextBlock { Text = face.Family, TextFormat = new TextFormat(new FontDescription(face, 18)) };
             case ControlTemplate appearance: return new Button { Template = appearance, Content = Label("Preview button"), Height = 45 };
@@ -146,6 +148,7 @@ internal sealed partial class DesignerWorkspace
             DesignResourceKind.Theme => new DesignLiteral<DesignTheme>(new([], [])),
             DesignResourceKind.Graph => new DesignLiteral<DesignGraph>(new(DefaultPlot(), [])),
             DesignResourceKind.Timeline => new DesignLiteral<DesignTimeline>(new(DefaultPlot(), [])),
+            DesignResourceKind.GridAppearance => new DesignLiteral<GridAppearance>(new()),
             _ => throw new InvalidOperationException("Use a local file to import this resource.")
         };
         if (Apply(new DesignEdit.SetResourceEntry(new(id, name, kind, value)))) { EditResource(id); }
@@ -179,8 +182,11 @@ internal sealed partial class DesignerWorkspace
                 break;
             case DesignResourceKind.Color:
             case DesignResourceKind.Brush:
-            case DesignResourceKind.Typography:
                 EditPaintOrType(entry);
+                break;
+            case DesignResourceKind.Font:
+            case DesignResourceKind.Typography:
+                EditTypography(entry);
                 break;
             case DesignResourceKind.Appearance:
                 OpenAppearanceWorkspace(entry);
@@ -192,6 +198,13 @@ internal sealed partial class DesignerWorkspace
             case DesignResourceKind.Graph:
             case DesignResourceKind.Timeline:
                 OpenPlotWorkspace(entry);
+                break;
+            case DesignResourceKind.GridAppearance:
+                var (gridFields, readGrid) = AppearanceEditors.Grid((GridAppearance)entry.Value.LiteralValue!);
+                ShowPanel(entry.Name, new(480, 570), new ScrollViewer { Content = gridFields,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+                    ("Apply", () => RunAuthoring(() => Apply(new DesignEdit.SetResourceEntry(entry with
+                    { Value = new DesignLiteral<GridAppearance>(readGrid()) })))), ("Cancel", null));
                 break;
             default:
                 ShowPanel(entry.Name, new(510, 370), ResourcePreview(entry) ?? Label(entry.Name), ("Close", null));
@@ -249,29 +262,6 @@ internal sealed partial class DesignerWorkspace
                     static ImmutableArray<DesignGradientStop> LiteralStops(IReadOnlyList<GradientStop> stops) =>
                         [.. stops.Select(stop => new DesignGradientStop(stop.Offset, new DesignLiteral<ColorRgba32>(stop.Color)))];
                 };
-                break;
-            case TextFormat format:
-                var family = Field("Font family", format.Font.Family);
-                var size = Field("Font size", Number(format.Font.Size));
-                var fonts = ResourceChoices(resource => resource.Kind == DesignResourceKind.Font &&
-                    _session.Realization.Model.Resources.Get(resource.Id) is FontDescription);
-                panel.AddChild(Label("Font family")); panel.AddChild(family);
-                panel.AddChild(Label("Font size")); panel.AddChild(size);
-                panel.AddChild(Label("Or choose a named font")); panel.AddChild(fonts.Control);
-                var sample = new TextBlock { Text = "The quick brown fox", TextFormat = format };
-                panel.AddChild(sample);
-                void Read()
-                {
-                    var font = new FontDescription(family.Text, ReadNumber(size.Text), format.Font.Style);
-                    pending = new DesignLiteral<DesignTypography>(new(
-                        fonts.Selected() is Guid id ? new DesignResourceIdReference(id) : new DesignLiteral<FontDescription>(font),
-                        [.. format.FallbackFamilies], format.Direction, format.Alignment, format.Language, format.LineSpacingMultiplier,
-                        format.Kerning, format.StandardLigatures));
-                    sample.TextFormat = new TextFormat(font);
-                }
-                BindEnter(family, () => RunAuthoring(Read));
-                BindEnter(size, () => RunAuthoring(Read));
-                fonts.Control.SelectionChanged += (_, _) => RunAuthoring(Read);
                 break;
         }
         ShowPanel(entry.Name, new(570, 620), new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
@@ -362,6 +352,9 @@ internal sealed partial class DesignerWorkspace
                 case DesignResourceKind.Graph when node.Element.TypeId == "pd.graph-editor":
                 case DesignResourceKind.Timeline when node.Element.TypeId == "pd.timeline-editor":
                     edits.Add(new DesignEdit.SetPlotResource(element, id));
+                    break;
+                case DesignResourceKind.GridAppearance when node.Element.TypeId is "pd.grid-layer" or "pd.graph-editor" or "pd.timeline-editor":
+                    edits.Add(new DesignEdit.SetProperty(element, "grid-appearance", reference));
                     break;
                 case DesignResourceKind.Appearance when node.Edge?.SlotId == "tabs":
                     edits.Add(new DesignEdit.SetSlotProperty(element, BuiltInDesignControls.TabHeaderTemplate, reference));
@@ -496,7 +489,7 @@ internal sealed partial class DesignerWorkspace
 
         var codec = new DesignDocumentCodec(_registry, _appearance.Assets);
         using var probe = new MemoryStream();
-        codec.Write(probe, library, DesignDocumentFormatVersion.Version2);
+        codec.Write(probe, library, FormatRules.LibraryVersion(library));
         using var json = JsonDocument.Parse(probe.ToArray());
         var licenses = ImmutableDictionary.CreateBuilder<string, DesignAssetLicense>(StringComparer.Ordinal);
         foreach (var asset in json.RootElement.GetProperty("assets").EnumerateObject())
@@ -508,7 +501,7 @@ internal sealed partial class DesignerWorkspace
             "pdform", [new("ProjectPD forms", "*.pdform")]));
         if (path is null) { return; }
         using var output = new MemoryStream();
-        codec.Write(output, library with { AssetLicenses = licenses.ToImmutable() }, DesignDocumentFormatVersion.Version2);
+        codec.Write(output, library with { AssetLicenses = licenses.ToImmutable() }, FormatRules.LibraryVersion(library));
         FilePublication.WriteNew(path, output.GetBuffer().AsSpan(0, (int)output.Length));
         Report("Exported library resource " + source.ResourceLibrary[id].Name);
     }

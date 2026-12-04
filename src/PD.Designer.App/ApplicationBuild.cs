@@ -32,7 +32,7 @@ internal static class ApplicationBuild
         string projectFolder = Path.GetDirectoryName(project)!;
         string output = Path.Combine(projectFolder, "bin", "ProjectPD-Designer", Guid.NewGuid().ToString("N"));
         _ = GeneratedPublication.SafePath(projectFolder, $"bin/ProjectPD-Designer/{Path.GetFileName(output)}");
-        string? projectRoot = FindProjectRoot();
+        string? projectRoot = FindProjectRoot(projectFolder);
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = projectFolder,
@@ -49,7 +49,7 @@ internal static class ApplicationBuild
         if (projectRoot is not null) { start.Environment["ProjectPDRoot"] = projectRoot; }
 
         cancellation.ThrowIfCancellationRequested();
-        using var process = Process.Start(start) ?? throw new IOException("Could not start the .NET SDK.");
+        using var process = StartSdk(start);
         using var registration = cancellation.Register(() =>
         {
             try { if (!process.HasExited) { process.Kill(entireProcessTree: true); } }
@@ -61,7 +61,11 @@ internal static class ApplicationBuild
         await process.WaitForExitAsync().ConfigureAwait(false);
         string outputText = await standard.ConfigureAwait(false) + await errors.ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
-        if (process.ExitCode != 0) { return new(process.ExitCode, outputText, null, null); }
+        if (process.ExitCode != 0)
+        {
+            return new(process.ExitCode, outputText + $"\nProject: {project}\n" +
+                (projectRoot is null ? "PD Designer could not locate a ProjectPD checkout." : $"Discovered ProjectPDRoot: {projectRoot}"), null, null);
+        }
 
         if (!Directory.Exists(output)) { return new(-1, outputText + "\nThe build supplied no isolated output directory.", null, null); }
         var candidates = Directory.EnumerateFiles(output, "*.runtimeconfig.json").Select(file =>
@@ -156,14 +160,37 @@ internal static class ApplicationBuild
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    private static string? FindProjectRoot()
+    private static Process StartSdk(ProcessStartInfo start)
     {
-        if (Environment.GetEnvironmentVariable("ProjectPDRoot") is { Length: > 0 } configured) { return configured; }
-        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        try { return Process.Start(start) ?? throw new IOException("The .NET SDK did not start."); }
+        catch (System.ComponentModel.Win32Exception error)
         {
-            if (File.Exists(Path.Combine(directory.FullName, "ProjectPD.slnx"))) { return directory.FullName; }
+            throw new IOException("Could not start dotnet. Install the .NET 10 SDK and make dotnet available on PATH.", error);
         }
-        return null;
+    }
+
+    private static string? FindProjectRoot(string projectFolder)
+    {
+        string? configured = Environment.GetEnvironmentVariable("ProjectPDRoot");
+        if (!string.IsNullOrWhiteSpace(configured) && Path.IsPathFullyQualified(configured) && IsCheckout(configured))
+        {
+            return Path.GetFullPath(configured);
+        }
+        return FindAbove(projectFolder) ?? FindAbove(AppContext.BaseDirectory);
+
+        static string? FindAbove(string start)
+        {
+            for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+            {
+                if (IsCheckout(directory.FullName)) { return directory.FullName; }
+            }
+            return null;
+        }
+
+        static bool IsCheckout(string directory) => File.Exists(Path.Combine(directory, "ProjectPD.slnx")) &&
+            File.Exists(Path.Combine(directory, "src", "PD.Controls", "PD.Controls.csproj")) &&
+            File.Exists(Path.Combine(directory, "src", "PD.Platform.Windows", "PD.Platform.Windows.csproj")) &&
+            File.Exists(Path.Combine(directory, "src", "PD.Rendering.Skia", "PD.Rendering.Skia.csproj"));
     }
 
     private static async Task<string> ReadOutput(StreamReader reader)

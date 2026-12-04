@@ -12,6 +12,8 @@ internal static class ScalarPlotCertificates
     {
         ScalarSpline or EasingFunction { Kind: not EasingKind.Custom } or PiecewiseScalarFunction.HermiteSpan => true,
         ScalarRegion region => HasImmutableEvaluation(region.Function),
+        ScalarDomainMap map => HasImmutableEvaluation(map.Function),
+        RiseHoldFallEnvelope => true,
         PiecewiseScalarFunction piecewise => piecewise.Segments.All(HasImmutableEvaluation),
         FunctionSegment segment => HasImmutableEvaluation(segment.Function),
         _ => false
@@ -21,12 +23,68 @@ internal static class ScalarPlotCertificates
     {
         ScalarSpline spline => Spline(spline),
         ScalarRegion region => Create(region.Function),
+        ScalarDomainMap map => Map(map),
+        RiseHoldFallEnvelope envelope => span => Envelope(envelope, span),
         PiecewiseScalarFunction piecewise => Piecewise(piecewise),
         FunctionSegment segment => Segment(segment),
         EasingFunction { Kind: not EasingKind.Custom } easing => span => Easing(easing, span),
         PiecewiseScalarFunction.HermiteSpan hermite => span => Hermite(hermite, span),
         _ => null
     };
+
+    internal static bool SupportsBound(IScalarFunction function) => function switch
+    {
+        ScalarSpline or RiseHoldFallEnvelope or EasingFunction { Kind: not EasingKind.Custom } or PiecewiseScalarFunction.HermiteSpan => true,
+        ScalarRegion region => SupportsBound(region.Function),
+        ScalarDomainMap map => SupportsBound(map.Function),
+        PiecewiseScalarFunction pieces => pieces.Segments.All(SupportsBound),
+        FunctionSegment { Function: EasingFunction { Kind: not EasingKind.Custom } } => true,
+        FunctionSegment { Scale: 0 } segment => HasImmutableEvaluation(segment),
+        _ => false
+    };
+
+    private static ScalarPlotErrorBound? Map(ScalarDomainMap map)
+    {
+        if (Create(map.Function) is not { } sourceBound) { return null; }
+        return span =>
+        {
+            double left = map.ToSource(span.Minimum), right = map.ToSource(span.Maximum);
+            if (left >= right) { return null; }
+            double? deviation = sourceBound(new(left, right));
+            if (deviation is not double bound) { return null; }
+            // Enclose the difference between the exact affine map and its rounded endpoints.
+            Interval a = MapPoint(span.Minimum), b = MapPoint(span.Maximum);
+            double coordinateError = Math.Max((a - left.AsInterval()).AbsoluteMaximum,
+                (b - right.AsInterval()).AbsoluteMaximum);
+            // Two source-coordinate roundings can occur between the endpoints: the normalized
+            // binary64 ratio and the fused multiply-add. Include an absolute guard in source units.
+            double scale = Math.Max(map.SourceDomain.Width,
+                Math.Max(Math.Abs(map.SourceDomain.Minimum), Math.Abs(map.SourceDomain.Maximum)));
+            coordinateError = (coordinateError.AsInterval() + Math.ScaleB(scale, -48).AsInterval() +
+                Math.ScaleB(double.Epsilon, 4).AsInterval()).High;
+            double first = map.Function.Evaluate(left, EvaluationSide.Right).Value;
+            double last = map.Function.Evaluate(right, EvaluationSide.Left).Value;
+            Interval drift = IntervalInput.Difference(last, first).AbsoluteMaximum.AsInterval() * coordinateError.AsInterval();
+            double upper = (bound.AsInterval() + drift.DividePositive(IntervalInput.Difference(right, left))).High;
+            return double.IsFinite(upper) ? upper : null;
+        };
+
+        Interval MapPoint(double point) => map.SourceDomain.Minimum.AsInterval() +
+            IntervalInput.Difference(map.SourceDomain.Maximum, map.SourceDomain.Minimum) *
+            IntervalInput.Ratio(map.Domain.Minimum, map.Domain.Maximum, point);
+    }
+
+    private static double? Envelope(RiseHoldFallEnvelope envelope, ParameterInterval span)
+    {
+        if (span.Minimum >= envelope.RiseEnd && span.Maximum <= envelope.FallStart) { return 0; }
+        Interval width = span.Maximum <= envelope.RiseEnd ? envelope.RiseEnd.AsInterval() :
+            IntervalInput.Difference(1, envelope.FallStart);
+        return Chord(envelope, span, 26.25, IntervalInput.Difference(span.Maximum, span.Minimum).DividePositive(width), 1, At);
+
+        Interval At(double point) => point < envelope.RiseEnd
+            ? Shoulder(IntervalInput.Ratio(0, envelope.RiseEnd, point)) : point <= envelope.FallStart
+                ? Interval.One : Shoulder((Interval.One - IntervalInput.Ratio(envelope.FallStart, 1, point)).Unit());
+    }
 
     private static ScalarPlotErrorBound Spline(ScalarSpline spline)
     {

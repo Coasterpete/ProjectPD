@@ -34,11 +34,11 @@ internal sealed partial class DesignerWorkspace
     private readonly TextBox _propertySearch = new() { AccessibleName = "Search properties", Height = 26 };
     private readonly ComboBox _propertyView = new() { AccessibleName = "Property view", Height = 26,
         Items = [new("Categorized"), new("Alphabetical")], SelectedIndex = 0 };
-    private readonly ToggleButton _modifiedProperties = new() { AccessibleName = "Show authored properties only",
+    private readonly CheckBox _modifiedProperties = new() { AccessibleName = "Show authored properties only",
         Content = new TextBlock { Text = "Modified only" } };
-    private readonly ToggleButton _advancedProperties = new() { AccessibleName = "Include advanced properties", IsChecked = true,
+    private readonly CheckBox _advancedProperties = new() { AccessibleName = "Include advanced properties", IsChecked = true,
         Content = new TextBlock { Text = "Include advanced" } };
-    private readonly StackPanel _propertyFilters = new() { Orientation = Orientation.Horizontal };
+    private readonly StackPanel _propertyFilters = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new(0, 3, 0, 3) };
     private FilteredInspection? _propertySource;
     private Guid _inspectedId;
     private long _inspectedVersion = -1;
@@ -90,7 +90,7 @@ internal sealed partial class DesignerWorkspace
             owner.Closing += (_, args) =>
             {
                 if (_closeAllowed) { return; }
-                if (!_modalOpen && !_fileBusy && !IsDirty) { return; }
+                if (!_modalOpen && !_fileBusy && !HasDirtyWork) { return; }
                 args.Cancel = true;
                 if (!_modalOpen && !_fileBusy)
                 {
@@ -122,12 +122,52 @@ internal sealed partial class DesignerWorkspace
 
     private ImmutableArray<MenuItem> ApplicationMenu() =>
     [
+        Menu("New authored project…", () => FileCommand(NewAuthoredProject)),
+        Menu("Open authored project…", () => FileCommand(OpenAuthoredProject)),
+        Menu("Save project", () => FileCommand(() => SaveAuthoredProject(false))),
+        Menu("Save All", () => FileCommand(() => SaveAuthoredProject(true))),
+        new MenuItem { Header = "Forms", Items =
+        [
+            Menu("Add form…", () => FileCommand(AddProjectForm)),
+            Menu("Rename form…", () => FileCommand(RenameProjectForm)),
+            Menu("Duplicate form…", () => FileCommand(DuplicateProjectForm)),
+            Menu("Open form…", () => FileCommand(ChooseProjectForm)),
+            Menu("Close tab", () => FileCommand(CloseProjectForm)),
+            Menu("Remove form", () => FileCommand(RemoveProjectForm)),
+            Menu("Set startup form", () => FileCommand(SetProjectStartup))
+        ] },
+        Menu("Export authored project", () => FileCommand(ExportAuthoredProject)),
+        new MenuItem { Header = "Shared resources", Items =
+        [
+            Menu("Choose or replace library…", () => FileCommand(ReplaceProjectLibrary)),
+            Menu("Enable for current form", () => FileCommand(EnableSharedResources)),
+            Menu("Undo library change", () => FileCommand(() => MoveLibraryHistory(true))),
+            Menu("Redo library change", () => FileCommand(() => MoveLibraryHistory(false)))
+        ] },
+        new MenuItem { Header = "Declarations", Items =
+        [
+            Menu("Binding…", () => FileCommand(EditBinding)),
+            Menu("Command and shortcut…", () => FileCommand(EditCommand)),
+            Menu("Transition…", () => FileCommand(EditTransition)),
+            Menu("Window behavior…", () => FileCommand(EditWindowBehavior)),
+            Menu("Caption action…", () => FileCommand(EditCaptionAction)),
+            Menu("Inspection source…", () => FileCommand(EditInspectionSource)),
+            Menu("Menu tree…", () => FileCommand(EditMenuTree)),
+            Menu("Workspace layout…", () => FileCommand(EditWorkspaceLayout)),
+            Menu("Sample tree…", () => FileCommand(EditSampleTree))
+        ] },
+        new MenuItem { Header = "Project C# style", Items =
+        [
+            Menu("Readable", () => FileCommand(() => SetProjectSourceStyle(DesignSourceStyle.Readable))),
+            Menu("Fully qualified", () => FileCommand(() => SetProjectSourceStyle(DesignSourceStyle.FullyQualified)))
+        ] },
+        new MenuItem { Kind = MenuItemKind.Separator },
         Menu("Create application project…", () => FileCommand(() => ExportApplication(newProject: true))),
         Menu("Select application project…", () => FileCommand(SelectProject)),
         Menu("Build…", () => FileCommand(ChooseBuild)),
         Menu("Build results…", () => FileCommand(() =>
         {
-            if (_buildOutput is { } output) { ShowText("Build results", output); }
+            if (_buildOutput is { } output) { ShowBuildResults(output); }
         })),
         Menu("Cancel build", () => _buildCancellation?.Cancel()),
         Menu("Run", () => FileCommand(RunApplication))
@@ -150,8 +190,8 @@ internal sealed partial class DesignerWorkspace
 
     private void RefreshDocumentTitle()
     {
-        string title = !_documentOpen ? "ProjectPD Designer" :
-            $"{(IsDirty ? "*" : "")}{(_documentPath is null ? _session.Document.Window.Name : Path.GetFileName(_documentPath))} — ProjectPD Designer";
+        string title = !_documentOpen ? "PD Designer" :
+            $"{(IsDirty ? "*" : "")}{(_documentPath is null ? _session.Document.Window.Name : Path.GetFileName(_documentPath))} — PD Designer";
         if (_owner is not null && title != _documentTitle)
         {
             _owner.Title = title;
@@ -174,13 +214,18 @@ internal sealed partial class DesignerWorkspace
 
     private void ReplaceIfConfirmed(Action replace)
     {
-        if (!IsDirty) { replace(); return; }
+        if (!HasDirtyWork) { replace(); return; }
         var text = new TextBlock
         {
-            Text = "Save changes to the current design before continuing?", Wrap = PD.Rendering.Text.TextWrap.Word
+            Text = _applicationProject is null ? "Save changes to the current design before continuing?" :
+                "Save project and form changes before continuing?", Wrap = PD.Rendering.Text.TextWrap.Word
         };
         ShowPanel("Unsaved design", new(470, 125), text,
-            ("Save", () => FileCommand(() => { if (SaveDesign(false)) { replace(); } })),
+            ("Save", () => FileCommand(() =>
+            {
+                if (_applicationProject is not null) { SaveAuthoredProject(true); replace(); }
+                else if (SaveDesign(false)) { replace(); }
+            })),
             ("Discard", () => FileCommand(replace)), ("Cancel", null));
     }
 
@@ -202,6 +247,7 @@ internal sealed partial class DesignerWorkspace
                 }
                 loaded = _files.Open(path);
             }
+            LeaveAuthoredProject();
             InstallDocument(loaded.Document, open: true, Path.GetFullPath(path), loaded.Fingerprint);
             Report("Opened " + Path.GetFileName(path));
         });
@@ -216,6 +262,7 @@ internal sealed partial class DesignerWorkspace
     private bool SaveDesign(bool saveAs)
     {
         if (!_documentOpen) { Report("Open or create a design first."); return false; }
+        if (_applicationProject is not null && !saveAs) { SaveAuthoredProject(true); return true; }
         string? path = saveAs ? null : _documentPath;
         if (path is null)
         {
@@ -249,14 +296,7 @@ internal sealed partial class DesignerWorkspace
     private void ShowGeneratedSource(CSharpFormSourceStyle style)
     {
         if (!_documentOpen) { Report("Open or create a design first."); return; }
-        var generated = _exporter.Generate(_session.Document, _sourceNamespace, style: style);
-        var file = generated.Files.First(file => file.RelativePath.EndsWith(".g.cs", StringComparison.Ordinal));
-        Guid element = _session.SelectedIds.LastOrDefault();
-        string title = generated.Declarations.TryGetValue(element, out var selected)
-            ? $"{file.RelativePath} — selected declaration at line {selected.Line}" : file.RelativePath;
-        string source = Encoding.UTF8.GetString(file.Bytes.AsSpan());
-        ShowText(title, source, selected?.Line ?? 1);
-        Report("Generated " + file.RelativePath);
+        InspectGeneratedSource(style);
     }
 
     private void ExportApplication(bool newProject)
@@ -493,7 +533,7 @@ internal sealed partial class DesignerWorkspace
                     }
                     else { Report(failure ?? (result is { ExitCode: 0 } ? "Build was superseded." : "Build failed.")); }
                     _buildOutput = failure is null ? result?.Output : failure + "\n" + result?.Output;
-                    if (!_modalOpen && _buildOutput is { Length: > 0 }) { ShowText("Build results", _buildOutput); }
+                    if (!_modalOpen && _buildOutput is { Length: > 0 }) { ShowBuildResults(_buildOutput); }
                 });
             }
             catch (InvalidOperationException) { cancellation.Dispose(); }
@@ -570,7 +610,8 @@ internal sealed partial class DesignerWorkspace
         if (_backend is null || _owner is null || _modalOpen) { return; }
         var window = (IPlatformOwnedWindow)_backend.CreateWindow(new WindowOptions
         {
-            Owner = _owner, Title = title, InitialClientSize = size
+            Owner = _owner, Title = title, InitialClientSize = size,
+            StartupPlacement = WindowStartupPlacement.CenterOwner
         });
         var root = new ControlRoot { TextServices = _appearance.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
         ApplyShellTheme(root);
@@ -624,10 +665,13 @@ internal sealed partial class DesignerWorkspace
 
     private LayoutElement CreateInspector()
     {
-        var panel = new DockPanel();
+        var panel = new DockPanel { Padding = new(5, 3, 5, 3) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = 31 };
         var properties = ActionButton("Properties", new(() => SetInspectorMode(false)));
         var events = ActionButton("Events", new(() => SetInspectorMode(true)));
+        Styling.SetClasses(properties, ["icon-button", "tool-selected"]);
+        Styling.SetClasses(events, ["icon-button"]);
+        _propertySearch.Margin = new(0, 3, 0, 3);
         buttons.AddChild(AddCommand("inspect-properties", properties));
         buttons.AddChild(AddCommand("inspect-events", events));
         Dock(panel, DockSide.Top, buttons);
@@ -652,6 +696,8 @@ internal sealed partial class DesignerWorkspace
     private void SetInspectorMode(bool events)
     {
         _showEvents = events;
+        Styling.SetClasses(_commands["inspect-properties"], events ? ["icon-button"] : ["icon-button", "tool-selected"]);
+        Styling.SetClasses(_commands["inspect-events"], events ? ["icon-button", "tool-selected"] : ["icon-button"]);
         _events.Visibility = events ? Visibility.Visible : Visibility.Collapsed;
         _inspector.Visibility = events ? Visibility.Collapsed : Visibility.Visible;
         _propertySearch.Visibility = _propertyView.Visibility = _propertyFilters.Visibility = _inspector.Visibility;

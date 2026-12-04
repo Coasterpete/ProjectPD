@@ -22,20 +22,22 @@ internal sealed partial class DesignRealization : IDisposable
     private DesignRealization(IPlatformDispatcher dispatcher, DesignerPreviewServices services, DesignModel model)
     {
         Model = model;
-        _root = new() { TextServices = services.TextServices };
+        _root = new() { TextServices = services.TextServices, Background = null };
         Styling.SetTheme(_root, model.Resources.Theme ?? services.Theme);
         _tree = new(dispatcher);
     }
 
     internal static DesignRealization Build(DesignDocument document, DesignControlRegistry registry,
-        IPlatformDispatcher dispatcher, DesignerPreviewServices services, ConditionalWeakTable<LayoutElement, object> created)
+        IPlatformDispatcher dispatcher, DesignerPreviewServices services, ConditionalWeakTable<LayoutElement, object> created,
+        DesignDocument? sharedLibrary = null)
     {
-        var candidate = new DesignRealization(dispatcher, services, DesignModel.Read(document, registry));
+        var candidate = new DesignRealization(dispatcher, services, DesignModel.Read(document, registry, sharedLibrary: sharedLibrary));
         try
         {
             if (document.Window.Content is { } content)
             {
-                candidate._root.Content = BuildElement(content, registry, candidate.Model, created, candidate.Visuals, candidate.Ids);
+                candidate._root.Content = BuildElement(content, registry, candidate.Model, created, candidate.Visuals, candidate.Ids,
+                    document.Features);
             }
             candidate._tree.Root = candidate._root;
             candidate.Snapshot = candidate._tree.Update(new(document.Window.ClientSize.Width, document.Window.ClientSize.Height));
@@ -51,7 +53,8 @@ internal sealed partial class DesignRealization : IDisposable
     }
 
     private static LayoutElement BuildElement(DesignElement element, DesignControlRegistry registry, DesignModel model,
-        ConditionalWeakTable<LayoutElement, object> created, Dictionary<Guid, LayoutElement> visuals, Dictionary<Visual, Guid> ids)
+        ConditionalWeakTable<LayoutElement, object> created, Dictionary<Guid, LayoutElement> visuals, Dictionary<Visual, Guid> ids,
+        DesignFormFeatures? features = null)
     {
         var descriptor = registry.Get(element.TypeId);
         if (RealizationDiagnostics.Current is { } work) { work.Visuals++; }
@@ -69,15 +72,33 @@ internal sealed partial class DesignRealization : IDisposable
             throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned an incompatible visual.");
         }
 
-        ApplyProperties(visual, element, descriptor, model.Get(element.Id).Slot, model.Resources);
         if (element.PlotResourceId is Guid plot) { model.Resources.ApplyPlot((Control)visual, plot); }
+        ApplyProperties(visual, element, descriptor, model.Get(element.Id).Slot, model.Resources);
         if (visual is GridPanel grid) { grid.CaptureTrackLayout = true; }
+        if (features is { IsEmpty: false }) { InstallSamples(visual, element, descriptor, model, features); }
 
         var children = element.Children.Select(child => new DesignSlotChild(
-            ResolveSlot(child, descriptor, model.Resources), BuildElement(child.Element, registry, model, created, visuals, ids))).ToArray();
+            ResolveSlot(child, descriptor, model.Resources), BuildElement(child.Element, registry, model, created, visuals, ids, features))).ToArray();
         foreach (var slot in descriptor.Slots)
         {
             slot.AttachChildren(visual, [.. children.Where(child => child.Child.SlotId == slot.Id)]);
+        }
+        if (visual is WorkspaceHost workspace)
+        {
+            var panes = children.Where(child => child.Child.SlotId == "panes").Select(child =>
+            {
+                var properties = child.Child.Properties;
+                return new DockPane(DesignApplicationFeatures.Read(properties, "dock-role", DockRole.Document),
+                    new TabItem(child.Child.Element.Id.ToString("N"),
+                        DesignApplicationFeatures.Read(properties, "header", "Pane"), child.Visual)
+                    {
+                        IsClosable = DesignApplicationFeatures.Read(properties, "is-closable", false),
+                        HeaderTemplate = DesignApplicationFeatures.Read<ControlTemplate?>(properties, "header-template", null)
+                    });
+            }).ToImmutableArray();
+            WorkspaceLayout layout = features?.Workspaces.FirstOrDefault(item => item.TargetId == element.Id)?.Layout ??
+                DefaultWorkspace(panes);
+            workspace.SetWorkspace(panes, layout);
         }
         foreach (var child in children)
         {
@@ -91,6 +112,11 @@ internal sealed partial class DesignRealization : IDisposable
 
         bool OwnedBy(LayoutElement owner, LayoutElement child)
         {
+            if (child is ContextMenu context && ContextMenu.GetMenu(owner) == context) { return true; }
+            if (child is MenuItem menu && (owner is ContextMenu contextOwner && contextOwner.Items.Contains(menu) ||
+                owner is MenuItem item && item.Items.Contains(menu))) { return true; }
+            if (owner is WorkspaceHost workspace && workspace.Panes.Any(pane => pane.Tab.Content == child)) { return true; }
+            if (owner is TabControl tabs && tabs.Items.Any(tab => tab.Content == child)) { return true; }
             for (Visual? visual = child.Parent; visual is not null; visual = visual.Parent)
             {
                 if (ReferenceEquals(visual, owner)) { return true; }
@@ -98,6 +124,56 @@ internal sealed partial class DesignRealization : IDisposable
             }
             return false;
         }
+    }
+
+    internal static WorkspaceLayout DefaultWorkspace(ImmutableArray<DockPane> panes)
+    {
+        ImmutableArray<string> documents = [.. panes.Where(pane => pane.Role == DockRole.Document).Select(pane => pane.Tab.Id)];
+        ImmutableArray<string> tools = [.. panes.Where(pane => pane.Role == DockRole.Tool).Select(pane => pane.Tab.Id)];
+        var documentGroup = new DockGroup("documents", DockRole.Document, documents, documents.FirstOrDefault());
+        var toolGroup = new DockGroup("tools", DockRole.Tool, tools, tools.FirstOrDefault());
+        return new(tools.IsEmpty ? documentGroup : documents.IsEmpty ? toolGroup :
+            new DockSplit("workspace", new(Orientation.Horizontal, new(GridUnit.Star, 3), new(GridUnit.Star, 1)),
+                documentGroup, toolGroup), []);
+    }
+
+    private static void InstallSamples(LayoutElement visual, DesignElement element, DesignControlDescriptor descriptor,
+        DesignModel model, DesignFormFeatures features)
+    {
+        foreach (var binding in features.Bindings)
+        {
+            if (binding.TargetId != element.Id || binding.SampleValue is not { } sample) { continue; }
+            var property = DesignModel.FindProperty(descriptor, model.Get(element.Id).Slot, binding.PropertyId)!.Property;
+            if (!visual.TrySetBoundValue(property, model.Resources.Resolve(sample, property.ValueType), out string? error))
+            {
+                throw new DesignRejection(error!);
+            }
+        }
+        if (visual is PropertyGrid grid && features.Inspections.FirstOrDefault(item => item.TargetId == element.Id) is { } inspection)
+        {
+            grid.Source = new SampleInspection([.. inspection.SampleRows.Select(row =>
+            {
+                object? value = DesignValues.ReadLiteral(row.SampleValue);
+                return new PropertyRow(new(row.Id, row.Label, row.SampleValue.LiteralType!, true),
+                    new(value, PropertyValueSource.Default, default, default, default, default, value));
+            })]);
+        }
+        if (visual is TreeView tree && features.Trees.FirstOrDefault(item => item.TargetId == element.Id) is { } definition)
+        {
+            tree.Items = [.. definition.Roots.Select(BuildTree)];
+        }
+
+        TreeItem BuildTree(DesignTreeItem item) => new(item.Id, item.Text, [.. item.Children.Select(BuildTree)],
+            item.IconResourceId is Guid id
+                ? (ControlIcon?)model.Resources.Resolve(new DesignResourceIdReference(id), typeof(ControlIcon)) : null);
+    }
+
+    private sealed class SampleInspection(ImmutableArray<PropertyRow> rows) : IPropertyInspectionSource
+    {
+        public event EventHandler? Changed { add { } remove { } }
+        public IReadOnlyList<PropertyRow> GetProperties() => rows;
+        public bool TrySetLocalValue(string id, object? value, out string? error) { error = "Sample row"; return false; }
+        public bool TryClearLocalValue(string id, out string? error) { error = "Sample row"; return false; }
     }
 
     private static DesignChild ResolveSlot(DesignChild child, DesignControlDescriptor descriptor,

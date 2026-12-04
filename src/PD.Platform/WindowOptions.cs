@@ -40,4 +40,6 @@ public sealed class WindowOptions
     public WindowSize? MinimumClientSize { get; init; }
     public WindowSize? MaximumClientSize { get; init; }
     public IPlatformWindow? Owner { get; init; }
+    public WindowStartupPlacement StartupPlacement { get; init; }
+    public WindowIcon? Icon { get; init; }
 }

@@ -64,6 +64,8 @@ public abstract class ButtonBase : ContentControl
     private object? _parameter;
     private PointerId? _pointer;
     private bool _keyboardArmed;
+    private IPlatformDispatcher? _commandDispatcher;
+    private int _commandRefreshPosted;
 
     protected ButtonBase()
     {
@@ -108,7 +110,8 @@ public abstract class ButtonBase : ContentControl
         set { VerifyAccess(); VerifyMutationAllowed(); _parameter = value; RefreshCommand(); }
     }
 
-    public bool CanActivate() => IsEffectivelyEnabled && (_command?.CanExecute(_parameter) ?? true);
+    public bool CanActivate() => IsEffectivelyEnabled &&
+        (_command is null || ControlRoot.CanExecute(Root, _command, _parameter));
 
     public void RequestActivation() => RequestActivation(ActivationOrigin.Programmatic);
     protected virtual void OnActivate(ActivationOrigin origin) { }
@@ -123,6 +126,7 @@ public abstract class ButtonBase : ContentControl
     protected override void OnAttachedToTree(VisualTree tree)
     {
         base.OnAttachedToTree(tree);
+        Volatile.Write(ref _commandDispatcher, tree.Dispatcher);
         if (_command is { } command) { command.CanExecuteChanged += CommandChanged; }
         RefreshCommand();
     }
@@ -132,6 +136,7 @@ public abstract class ButtonBase : ContentControl
         try { if (_command is { } command) { command.CanExecuteChanged -= CommandChanged; } }
         finally
         {
+            Volatile.Write(ref _commandDispatcher, null);
             _pointer = null;
             _keyboardArmed = false;
             base.OnDetachedFromTree(tree);
@@ -234,6 +239,7 @@ public abstract class ButtonBase : ContentControl
     {
         VerifyAccess();
         VerifyMutationAllowed();
+        if (ControlRoot.IsExecuting(_command)) { return; }
         AttachmentStamp stamp = new(this);
         InteractionDispatch dispatch = InteractionDispatch.Current;
         dispatch.Admit();
@@ -246,7 +252,7 @@ public abstract class ButtonBase : ContentControl
             if (TryHandleActivation(origin)) { return; }
             OnActivate(origin);
             if (!Eligible()) { return; }
-            _command?.Execute(_parameter);
+            if (_command is { } command) { ControlRoot.Execute(Root, command, _parameter); }
             if (stamp.IsCurrent) { RaiseEvent(ActivatedEvent, new ActivationEventArgs(origin)); }
         });
 
@@ -254,12 +260,26 @@ public abstract class ButtonBase : ContentControl
             (origin == ActivationOrigin.Programmatic || (Tree is { } tree && IsInputEligible(tree)));
     }
 
-    private void CommandChanged(object? sender, EventArgs e) => RefreshCommand();
+    private void CommandChanged(object? sender, EventArgs e)
+    {
+        if (CheckAccess()) { RefreshCommand(); return; }
+        var dispatcher = Volatile.Read(ref _commandDispatcher);
+        if (dispatcher is null || Interlocked.Exchange(ref _commandRefreshPosted, 1) != 0) { return; }
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                Volatile.Write(ref _commandRefreshPosted, 0);
+                if (ReferenceEquals(_commandDispatcher, dispatcher)) { RefreshCommand(); }
+            });
+        }
+        catch (InvalidOperationException) { Volatile.Write(ref _commandRefreshPosted, 0); }
+    }
 
     private void RefreshCommand()
     {
         VerifyAccess();
-        bool unavailable = _command is { } command && !command.CanExecute(_parameter);
+        bool unavailable = _command is { } command && !ControlRoot.CanExecute(Root, command, _parameter);
         if (unavailable != GetValue(CommandUnavailable.Property)) { SetValue(CommandUnavailable, unavailable); }
         if (unavailable) { CancelGesture(); }
     }
@@ -271,8 +291,13 @@ public sealed class Button : ButtonBase
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Button;
 }
 
+internal enum ToggleMark { Check, Disclosure, None }
+
 public class ToggleButton : ButtonBase
 {
+    internal static readonly Property<ToggleMark> MarkProperty = Appearance<ToggleButton, ToggleMark>(
+        "Mark", ToggleMark.Check, PropertyEffects.Measure | PropertyEffects.Render, Enum.IsDefined);
+    private const double IndicatorSlot = 20;
     public static readonly Property<bool> IsCheckedProperty =
         Property<bool>.Register<ToggleButton>(nameof(IsChecked), new(false, PropertyEffects.Render));
 
@@ -285,7 +310,8 @@ public class ToggleButton : ButtonBase
     internal override bool AffectsValueCascade(PropertyDefinition property) =>
         property == IsCheckedProperty || base.AffectsValueCascade(property);
 
-    protected override void OnActivate(ActivationOrigin origin) => IsChecked = !IsChecked;
+    protected override void OnActivate(ActivationOrigin origin) =>
+        _ = EditValue(IsCheckedProperty, !IsChecked, BindingEditStage.Commit, out _);
 
     protected override void OnPropertyChanged(PropertyChange change)
     {
@@ -296,32 +322,55 @@ public class ToggleButton : ButtonBase
         }
     }
 
-    protected override void OnRenderContent(DrawingContext context, Rect2D bounds) =>
-        DrawIndicator(context, bounds, IndicatorBrush, IsChecked, ellipse: false);
+    protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
+    {
+        switch (GetValue(MarkProperty))
+        {
+            case ToggleMark.Check:
+                DrawIndicator(context, bounds, BorderBrush ?? IndicatorBrush, IndicatorBrush, IsChecked, ellipse: false);
+                break;
+            case ToggleMark.Disclosure when IndicatorBrush is { } ink:
+                (IsChecked ? StrokeGlyph.ChevronDown : StrokeGlyph.ChevronRight).Draw(context,
+                    new(bounds.X, bounds.Y, Math.Min(14, bounds.Width), bounds.Height), ink, 8);
+                break;
+        }
+    }
 
     protected override Size2D MeasureContent(LayoutConstraint available)
     {
-        Size2D size = base.MeasureContent(new(Remaining(available.Width, 14), available.Height));
-        return new(size.Width + 14, Math.Max(10, size.Height));
+        double indicator = MarkWidth();
+        Size2D size = base.MeasureContent(new(Remaining(available.Width, indicator), available.Height));
+        return new(size.Width + indicator, indicator == 0 ? size.Height : Math.Max(14, size.Height));
     }
 
-    protected override void ArrangeContent(Rect2D bounds) => base.ArrangeContent(Inset(bounds, new(14, 0, 0, 0)));
+    protected override void ArrangeContent(Rect2D bounds) => base.ArrangeContent(Inset(bounds, new(MarkWidth(), 0, 0, 0)));
 
-    internal static void DrawIndicator(DrawingContext context, Rect2D bounds, DrawingBrush? brush, bool check, bool ellipse)
+    private double MarkWidth() => GetValue(MarkProperty) switch
     {
+        ToggleMark.None => 0,
+        ToggleMark.Disclosure => 17,
+        _ => IndicatorSlot
+    };
+
+    internal static void DrawIndicator(DrawingContext context, Rect2D bounds, DrawingBrush? outline, DrawingBrush? indicator,
+        bool check, bool ellipse)
+    {
+        DrawingBrush? brush = check ? indicator ?? outline : outline;
         if (brush is null) { return; }
-        double size = Math.Min(10, Math.Min(bounds.Width, bounds.Height));
-        if (size < 2) { return; }
+        double size = Math.Min(14, Math.Min(bounds.Width, bounds.Height));
+        if (size < 4) { return; }
         var box = new Rect2D(bounds.X, bounds.Y + (bounds.Height - size) / 2, size, size);
+        var inset = Inset(box, new(.6));
         if (ellipse)
         {
-            context.StrokeEllipse(new(box), brush, new(1));
-            if (check) { context.FillEllipse(new(Inset(box, new(2))), brush); }
+            context.StrokeEllipse(new(inset), brush, new(1.2));
+            if (check) { context.FillEllipse(new(Inset(box, new(size * .25))), brush); }
         }
         else
         {
-            context.StrokeRectangle(box, brush, new(1));
-            if (check) { context.FillRectangle(Inset(box, new(2)), brush); }
+            double radius = Math.Min(2.5, inset.Width / 2);
+            context.StrokeRoundedRectangle(new(inset, new(radius, radius)), brush, new(1.2));
+            if (check) { StrokeGlyph.Check.Draw(context, Inset(box, new(2.5)), brush, 9); }
         }
     }
 }

@@ -139,6 +139,10 @@ public sealed class PropertyEditorRegistry
 
 public sealed class PropertyGrid : Control
 {
+    public static readonly Property<NumericPresentation?> NumberPresentationProperty = Appearance<PropertyGrid, NumericPresentation?>(
+        nameof(NumberPresentation), null, validate: value => value is null or { IsValid: true });
+    internal static readonly Property<bool> CompactRowsProperty = Appearance<PropertyGrid, bool>("CompactRows", false);
+
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly StackPanel _list = new() { Spacing = 3 };
     private readonly Dictionary<PropertyRowDescriptor, RowView> _views = [];
@@ -191,6 +195,7 @@ public sealed class PropertyGrid : Control
     }
 
     public IEditSink? EditSink { get; set; }
+    public NumericPresentation? NumberPresentation { get => GetValue(NumberPresentationProperty); set => SetValue(NumberPresentationProperty, value); }
     public event EventHandler<ValueChangedEventArgs<PropertyRow>>? PropertyEdited;
     protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.PropertyGrid;
 
@@ -205,6 +210,12 @@ public sealed class PropertyGrid : Control
         base.OnAttachedToTree(tree);
         if (_source is not null) { _source.Changed += SourceChanged; }
         QueueRefresh(force: true);
+    }
+
+    protected override void OnPropertyChanged(PropertyChange change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == NumberPresentationProperty || change.Property == CompactRowsProperty) { QueueRefresh(force: true); }
     }
 
     protected override void OnDetachedFromTree(VisualTree tree)
@@ -339,6 +350,7 @@ public sealed class PropertyGrid : Control
     {
         if (_headings.TryGetValue(name, out var heading)) { return heading; }
         heading = new() { IsChecked = true, AccessibleName = name + " property category", Content = new TextBlock { Text = name } };
+        Styling.SetClasses(heading, ["property-category"]);
         heading.CheckedChanged += (_, _) => QueueRefresh();
         _headings.Add(name, heading);
         return heading;
@@ -347,29 +359,57 @@ public sealed class PropertyGrid : Control
     private RowView BuildRow(PropertyEditorContext context, ulong generation, string? detail)
     {
         PropertyRow row = context.Row;
-        var line = new StackPanel { Spacing = 2 };
-        var header = new DockPanel();
+        bool compact = GetValue(CompactRowsProperty);
+        var line = new StackPanel { Spacing = compact ? 1 : 2 };
         var title = new TextBlock { Text = row.Descriptor.Name, Wrap = TextWrap.WordOrGrapheme, VerticalAlignment = LayoutAlignment.Center };
-        ToolTipService.SetText(title, Provenance(row.Value));
-        var source = new TextBlock { Text = detail ?? row.Value.EffectiveSource.ToString(), VerticalAlignment = LayoutAlignment.Center };
-        ToolTipService.SetText(source, Provenance(row.Value));
+        string provenance = Provenance(row.Value);
+        ToolTipService.SetText(title, detail is null ? provenance : $"{detail} · {provenance}");
         var error = new TextBlock { Wrap = TextWrap.WordOrGrapheme, Visibility = Visibility.Collapsed };
         var view = new RowView(row, generation, detail, line, error);
+        Button? clear = null;
         if (!row.Descriptor.IsReadOnly)
         {
-            var clear = new Button { Content = new TextBlock { Text = "Reset" }, AccessibleName = "Reset " + row.Descriptor.Name,
+            clear = new Button { Content = compact ? new GlyphIcon(StrokeGlyph.Undo, 11) : new TextBlock { Text = "Reset" },
+                AccessibleName = "Reset " + row.Descriptor.Name,
                 IsEnabled = row.Value.Local.HasValue };
             clear.AddHandler(ButtonBase.ActivatedEvent, (_, _) => context.TryClear(out _));
-            DockPanel.SetDock(clear, DockSide.Right);
-            header.AddChild(clear);
+            if (compact)
+            {
+                clear.Width = 23;
+                clear.VerticalAlignment = LayoutAlignment.Center;
+                clear.Visibility = row.Value.Local.HasValue ? Visibility.Visible : Visibility.Hidden;
+                Styling.SetClasses(clear, ["icon-button"]);
+                ToolTipService.SetText(clear, clear.AccessibleName);
+            }
         }
-        DockPanel.SetDock(source, DockSide.Right);
-        header.AddChild(source);
-        header.AddChild(title);
-        line.AddChild(header);
-        line.AddChild(row.Descriptor.IsReadOnly
-            ? new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue), Wrap = TextWrap.WordOrGrapheme }
-            : BuildEditor());
+        LayoutElement editor = row.Descriptor.IsReadOnly
+            ? new TextBlock { Text = DisplayValue(row.Value.EffectiveValue), Wrap = TextWrap.WordOrGrapheme }
+            : BuildEditor();
+        if (compact && editor is TextBox { IsMultiline: false } or ComboBox or CheckBox or TextBlock or NumericUpDown)
+        {
+            var columns = new GridPanel { Columns = [new(GridUnit.Star, 4), new(GridUnit.Star, 6), new(GridUnit.Fixed, 25)] };
+            title.Margin = new(0, 0, 6, 0);
+            columns.AddChild(title);
+            GridPanel.SetColumn(editor, 1);
+            columns.AddChild(editor);
+            if (clear is not null) { GridPanel.SetColumn(clear, 2); columns.AddChild(clear); }
+            line.AddChild(columns);
+        }
+        else
+        {
+            var header = new DockPanel();
+            if (clear is not null) { DockPanel.SetDock(clear, DockSide.Right); header.AddChild(clear); }
+            if (!compact)
+            {
+                var source = new TextBlock { Text = detail ?? row.Value.EffectiveSource.ToString(), VerticalAlignment = LayoutAlignment.Center };
+                ToolTipService.SetText(source, provenance);
+                DockPanel.SetDock(source, DockSide.Right);
+                header.AddChild(source);
+            }
+            header.AddChild(title);
+            line.AddChild(header);
+            line.AddChild(editor);
+        }
         line.AddChild(error);
         return view;
 
@@ -402,12 +442,24 @@ public sealed class PropertyGrid : Control
             else if (PropertyValueText.IsEditable(type, row.Value.EffectiveValue))
             {
                 string initial = PropertyValueText.Format(row.Value.EffectiveValue);
-                var editor = new TextBox { Text = initial, AccessibleName = row.Descriptor.Name };
+                string display = DisplayValue(row.Value.EffectiveValue);
+                var editor = new TextBox { Text = display, AccessibleName = row.Descriptor.Name };
+                if (display != initial)
+                {
+                    editor.AddHandler(InputEvents.FocusGained, (_, _) =>
+                    {
+                        if (editor.Text == display) { editor.Text = initial; editor.SelectAll(); }
+                    });
+                    editor.AddHandler(InputEvents.FocusLost, (_, _) =>
+                    {
+                        if (editor.Text == initial) { editor.Text = display; }
+                    });
+                }
                 editor.AddHandler(InputEvents.KeyPressed, (_, e) =>
                 {
                     if (e.Input.LogicalKey is not (Key.Enter or Key.NumpadEnter) || e.Input.IsRepeat) { return; }
                     e.Handled = true;
-                    if (type != typeof(string) && editor.Text == initial) { return; }
+                    if (type != typeof(string) && (editor.Text == initial || editor.Text == display)) { return; }
                     string? error;
                     if (PropertyValueText.TryParse(row.Descriptor.ValueType, editor.Text, out var value))
                     {
@@ -422,6 +474,9 @@ public sealed class PropertyGrid : Control
             return new TextBlock { Text = PropertyValueText.Format(row.Value.EffectiveValue), Wrap = TextWrap.WordOrGrapheme };
         }
     }
+
+    private string DisplayValue(object? value) => value is double number && NumberPresentation is { } formatting
+        ? formatting.Format(number) : PropertyValueText.Format(value);
 
     private static string Provenance(PropertyValueInspection value) =>
         $"Local {Layer(value.Local)} · Style {Layer(value.Style)} · Theme {Layer(value.Theme)} · " +

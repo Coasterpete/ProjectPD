@@ -15,16 +15,22 @@ public sealed class DesignAuthoringException(DesignDiagnostic diagnostic, Except
     public DesignDiagnostic Diagnostic { get; } = diagnostic;
 }
 
-public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2 }
+public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2, Version3 = 3, Version4 = 4, Version5 = 5 }
 
 public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetServices? assets = null)
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 5;
     public const string FileExtension = ".pdform";
 
-    private readonly DesignControlRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+    private readonly DesignControlRegistry _registry = registry?.IsBuiltIn == true ? DesignControlRegistry.CreateApplicationCatalog() :
+        registry ?? throw new ArgumentNullException(nameof(registry));
 
-    public DesignDocument Read(Stream source)
+    public DesignDocument Read(Stream source) => ReadDocument(source, null);
+
+    public DesignDocument Read(Stream source, DesignDocument sharedLibrary) =>
+        ReadDocument(source, sharedLibrary ?? throw new ArgumentNullException(nameof(sharedLibrary)));
+
+    private DesignDocument ReadDocument(Stream source, DesignDocument? sharedLibrary)
     {
         ArgumentNullException.ThrowIfNull(source);
         try
@@ -42,27 +48,40 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
             using var json = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
                 new JsonDocumentOptions { MaxDepth = FormatRules.MaximumJsonDepth });
             int version = json.RootElement.TryGetProperty("version", out var field) ? field.GetInt32() : 0;
-            if (version is not (1 or CurrentVersion))
+            if (version is < 1 or > CurrentVersion)
             {
-                throw FormatRules.Fail("PD1002", "$.version", "Expected projectpd.form version 1 or 2.");
+                throw FormatRules.Fail("PD1002", "$.version", $"Expected projectpd.form version 1 through {CurrentVersion}.");
             }
-            bool advanced = version == CurrentVersion;
-            var root = new ObjectFields(json.RootElement, "$", advanced
-                ? "format version id window resources library theme assets" : "format version id window resources assets");
+            bool advanced = version >= 2, phaseB = version >= 3, phaseC = version >= 4;
+            var root = new ObjectFields(json.RootElement, "$", !advanced ? "format version id window resources assets" :
+                phaseB ? "format version id window resources library theme features assets" :
+                "format version id window resources library theme assets");
             if (root.Text("format") != "projectpd.form")
             {
                 throw FormatRules.Fail("PD1002", "$.format", "Expected projectpd.form.");
             }
             var binary = BinaryAssets.Read(root["assets"], assets, advanced);
-            var reader = new DocumentReader(binary, advanced);
+            var reader = new DocumentReader(binary, advanced, phaseB, phaseC, version >= 5);
+            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, version >= 5);
             var document = new DesignDocument(root.Guid("id"), reader.Window(root["window"]),
                 reader.Values(root["resources"], "$.resources", resources: true))
             {
                 AssetLicenses = binary.Licenses(),
                 ResourceLibrary = advanced ? reader.Library(root["library"]) : ImmutableDictionary<Guid, DesignResource>.Empty,
-                ThemeId = advanced && root["theme"].ValueKind != JsonValueKind.Null ? root.Guid("theme") : null
+                ThemeId = advanced && root["theme"].ValueKind != JsonValueKind.Null ? root.Guid("theme") : null,
+                Features = phaseB ? (DesignFormFeatures?)featureCodec.Read(typeof(DesignFormFeatures), root["features"], "$.features")
+                    ?? throw FormatRules.Fail("PD1001", "$.features", "Expected form features.") : new()
             };
-            FormatRules.ValidateModel(document, _registry);
+            if (!phaseB && FormatRules.RequiresVersion3(document))
+            {
+                throw FormatRules.Fail("PD1002", "$.version", "The document uses version 3 declarations.");
+            }
+            if (version < 5 && FormatRules.RequiresVersion5(document))
+            {
+                throw FormatRules.Fail("PD1002", "$.version", "The document uses version 5 appearances.");
+            }
+            FormatRules.ValidateModel(document, _registry, sharedLibrary);
+            FormatRules.ValidateSymbols(document, featureCodec);
             binary.CheckReferences();
             return document;
         }
@@ -75,30 +94,46 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
     public void Write(Stream destination, DesignDocument document) =>
         Write(destination, document, DesignDocumentFormatVersion.Automatic);
 
-    public void Write(Stream destination, DesignDocument document, DesignDocumentFormatVersion version)
+    public void Write(Stream destination, DesignDocument document, DesignDocumentFormatVersion version) =>
+        WriteDocument(destination, document, version, null);
+
+    public void Write(Stream destination, DesignDocument document, DesignDocumentFormatVersion version,
+        DesignDocument sharedLibrary) =>
+        WriteDocument(destination, document, version, sharedLibrary ?? throw new ArgumentNullException(nameof(sharedLibrary)));
+
+    private void WriteDocument(Stream destination, DesignDocument document, DesignDocumentFormatVersion version,
+        DesignDocument? sharedLibrary)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(document);
         using var buffer = new CappedBuffer();
         try
         {
-            bool needsAdvanced = FormatRules.RequiresVersion2(document);
-            bool advanced = version switch
+            bool needsPhaseD = FormatRules.RequiresVersion5(document);
+            bool needsPhaseC = needsPhaseD || FormatRules.RequiresVersion4(document);
+            bool needsPhaseB = needsPhaseC || FormatRules.RequiresVersion3(document);
+            bool needsAdvanced = needsPhaseB || FormatRules.RequiresVersion2(document);
+            int selected = version switch
             {
-                DesignDocumentFormatVersion.Automatic => needsAdvanced,
-                DesignDocumentFormatVersion.Version1 when !needsAdvanced => false,
-                DesignDocumentFormatVersion.Version2 => true,
+                DesignDocumentFormatVersion.Automatic => needsPhaseD ? 5 : needsPhaseC ? 4 : needsPhaseB ? 3 : needsAdvanced ? 2 : 1,
+                DesignDocumentFormatVersion.Version1 when !needsAdvanced => 1,
+                DesignDocumentFormatVersion.Version2 when !needsPhaseB => 2,
+                DesignDocumentFormatVersion.Version3 when !needsPhaseC => 3,
+                DesignDocumentFormatVersion.Version4 when !needsPhaseD => 4,
+                DesignDocumentFormatVersion.Version5 => 5,
                 _ => throw FormatRules.Fail("PD1002", "$.version", "This document cannot be written in the requested version.")
             };
+            bool advanced = selected >= 2, phaseB = selected >= 3, phaseC = selected >= 4;
             var binary = new BinaryAssets();
-            var writer = new DocumentWriter(binary, advanced);
+            var writer = new DocumentWriter(binary, advanced, phaseB, phaseC, selected >= 5);
+            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, selected >= 5);
             // Check the bounded traversal before invoking the model's recursive validation.
             using (var json = new Utf8JsonWriter(buffer,
                 new JsonWriterOptions { Indented = true, MaxDepth = FormatRules.MaximumJsonDepth }))
             {
                 json.WriteStartObject();
                 json.WriteString("format", "projectpd.form");
-                json.WriteNumber("version", advanced ? CurrentVersion : 1);
+                json.WriteNumber("version", selected);
                 json.WriteString("id", document.Id);
                 json.WritePropertyName("window");
                 writer.Window(json, document.Window);
@@ -111,11 +146,17 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                     if (document.ThemeId is Guid theme) { json.WriteString("theme", theme); }
                     else { json.WriteNull("theme"); }
                 }
+                if (phaseB)
+                {
+                    json.WritePropertyName("features");
+                    featureCodec.Write(json, typeof(DesignFormFeatures), Canonical(document.Features), "$.features");
+                }
                 json.WritePropertyName("assets");
                 binary.Write(json, document.AssetLicenses);
                 json.WriteEndObject();
             }
-            FormatRules.ValidateModel(document, _registry);
+            FormatRules.ValidateModel(document, _registry, sharedLibrary);
+            FormatRules.ValidateSymbols(document, featureCodec);
             buffer.WriteByte((byte)'\n');
         }
         catch (Exception error) when (FormatRules.IsDataError(error))
@@ -124,6 +165,23 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
         }
         buffer.WriteTo(destination);
     }
+
+    private static DesignFormFeatures Canonical(DesignFormFeatures features) => features with
+    {
+        Sources = [.. features.Sources.OrderBy(source => source.Id, StringComparer.Ordinal)],
+        Converters = [.. features.Converters.OrderBy(converter => converter.Id, StringComparer.Ordinal)],
+        Bindings = [.. features.Bindings.OrderBy(binding => binding.TargetId).ThenBy(binding => binding.PropertyId, StringComparer.Ordinal)],
+        Commands = [.. features.Commands.OrderBy(command => command.TargetId)],
+        Shortcuts = [.. features.Shortcuts.OrderBy(shortcut => shortcut.ScopeId).ThenBy(shortcut => shortcut.Gesture.KeyKind)
+            .ThenBy(shortcut => shortcut.Gesture.Modifiers).ThenBy(shortcut => shortcut.Gesture.Key)],
+        Transitions = [.. features.Transitions.OrderBy(transition => transition.TargetId)
+            .ThenBy(transition => transition.PropertyId, StringComparer.Ordinal)],
+        Inspections = [.. features.Inspections.OrderBy(inspection => inspection.TargetId)],
+        CaptionButtons = [.. features.CaptionButtons.OrderBy(button => button.TargetId)],
+        Workspaces = [.. features.Workspaces.OrderBy(workspace => workspace.TargetId)],
+        Trees = [.. features.Trees.OrderBy(tree => tree.TargetId)],
+        SharedResourceIds = [.. features.SharedResourceIds.Order()]
+    };
 
     private sealed class CappedBuffer : MemoryStream
     {
@@ -166,7 +224,7 @@ internal static class FormatRules
     internal const int MaximumGeometryEntries = 100_000;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly DesignControlRegistry BuiltIn = DesignControlRegistry.CreateBuiltIn();
+    private static readonly DesignControlRegistry BuiltIn = DesignControlRegistry.CreateApplicationCatalog();
 
     internal static DesignAuthoringException Fail(string code, string path, string message,
         Exception? inner = null, Guid? id = null) => new(new(code, path, message, id), inner);
@@ -199,7 +257,7 @@ internal static class FormatRules
     internal static bool IsDataError(Exception error) =>
         error is JsonException or InvalidOperationException or ArgumentException or
             FormatException or OverflowException or DesignRejection or AssetException or
-            System.Reflection.TargetInvocationException;
+            ArithmeticException or System.Reflection.TargetInvocationException;
 
     internal static string CheckText(string? value, string path)
     {
@@ -214,15 +272,65 @@ internal static class FormatRules
 
     internal static string ReadText(JsonElement value, string path) => CheckText(value.GetString(), path);
 
-    internal static void ValidateModel(DesignDocument document, DesignControlRegistry registry)
+    internal static void ValidateModel(DesignDocument document, DesignControlRegistry registry, DesignDocument? sharedLibrary = null)
     {
         try
         {
-            var model = DesignModel.Read(document, registry);
+            var model = DesignModel.Read(document, registry, sharedLibrary: sharedLibrary);
             model.ValidateRelationships(document, registry);
             model.ValidateBuiltInProperties(document, BuiltIn);
         }
         catch (DesignRejection error) { throw Fail("PD1004", "$", error.Message, error); }
+    }
+
+    internal static bool RequiresVersion3(DesignDocument document) =>
+        !document.Features.IsEmpty || document.Window.Content is { } root && Visit(root, 1);
+
+    internal static DesignDocumentFormatVersion LibraryVersion(DesignDocument document) =>
+        RequiresVersion5(document) ? DesignDocumentFormatVersion.Version5 : RequiresVersion4(document)
+            ? DesignDocumentFormatVersion.Version4 : DesignDocumentFormatVersion.Version2;
+
+    internal static bool RequiresVersion5(DesignDocument document) =>
+        document.Resources.Values.Any(Uses5) || document.Window.Properties.Values.Any(Uses5) ||
+        document.ResourceLibrary.Values.Any(resource => resource.Kind == DesignResourceKind.GridAppearance || Uses5(resource.Value)) ||
+        Uses5(document.Features) || document.Window.Content is { } root && VisitValues(root, 1, Uses5, phaseD: true);
+
+    internal static bool RequiresVersion4(DesignDocument document) =>
+        document.Resources.Values.Any(Uses) || document.Window.Properties.Values.Any(Uses) ||
+        document.ResourceLibrary.Values.Any(resource => Uses(resource.Value)) || Uses(document.Features) ||
+        document.Window.Content is { } root && VisitValues(root, 1, Uses);
+
+    private static bool Uses(object? value) => ValueCodec.UsesVersion4(value);
+    private static bool Uses5(object? value) => ValueCodec.UsesVersion5(value);
+
+    private static bool VisitValues(DesignElement element, int depth, Func<object?, bool> uses, bool phaseD = false)
+    {
+        if (depth > MaximumElementDepth) { throw Limit("$.window.content", "element depth"); }
+        return (phaseD && (element.TypeId == "pd.grid-layer" || element.Properties.Keys.Any(key =>
+                key is "grid-appearance" or "plot-appearance" or "presentation" or "corner-radius" or "shadow-depth" ||
+                key == "item-spacing" && element.TypeId == "pd.tool-bar"))) || element.Properties.Values.Any(uses) ||
+            element.Children.Any(child => child.Properties.Values.Any(uses) || VisitValues(child.Element, depth + 1, uses, phaseD));
+    }
+
+    private static bool Visit(DesignElement element, int depth)
+    {
+        if (depth > MaximumElementDepth) { throw Limit("$.window.content", "element depth"); }
+        return element.TypeId is "pd.menu-bar" or "pd.menu-item" or "pd.context-menu" or "pd.tool-bar" or "pd.status-bar" or
+            "pd.window-title-bar" or "pd.property-grid" or "pd.workspace-host" or "pd.grid-splitter" ||
+            element.Properties.Keys.Any(key => key is "chrome.hit-role" or "tool-tip.text" or "tool-tip.delay" or
+                "opacity" or "translation" or "rotation-radians" or "scale" or "position") ||
+            element.Children.Any(child => child.SlotId == "context-menu" || child.Properties.ContainsKey("is-closable") ||
+                Visit(child.Element, depth + 1));
+    }
+
+    internal static void ValidateSymbols(DesignDocument document, ValueCodec codec)
+    {
+        foreach (var source in document.Features.Sources) { _ = codec.ResolveTag(source.ValueTag, "$.features.sources"); }
+        foreach (var converter in document.Features.Converters)
+        {
+            _ = codec.ResolveTag(converter.SourceValueTag, "$.features.converters");
+            _ = codec.ResolveTag(converter.TargetValueTag, "$.features.converters");
+        }
     }
 
     internal static IEnumerable<JsonProperty> Map(JsonElement value, string path)
@@ -266,9 +374,9 @@ internal sealed class ObjectFields
         throw FormatRules.Fail("PD1001", $"{_path}.{name}", "Expected a GUID in hyphenated form.");
 }
 
-internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false)
+internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false)
 {
-    private readonly ValueCodec _value = new(binary, advanced);
+    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD);
     private int _elements, _assignments;
 
     internal DesignWindow Window(JsonElement json)
@@ -380,9 +488,9 @@ internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false)
     }
 }
 
-internal sealed class DocumentWriter(BinaryAssets binary, bool advanced = false)
+internal sealed class DocumentWriter(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false)
 {
-    private readonly ValueCodec _value = new(binary, advanced);
+    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD);
     private int _elements, _assignments;
 
     internal void Window(Utf8JsonWriter json, DesignWindow window)

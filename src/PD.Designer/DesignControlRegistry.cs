@@ -59,6 +59,8 @@ public sealed class DesignControlRegistry
     internal bool IsBuiltIn { get; }
 
     public static DesignControlRegistry CreateBuiltIn() => new(BuiltInDesignControls.Descriptors(), true);
+    internal static DesignControlRegistry CreateApplicationCatalog() =>
+        new(BuiltInDesignControls.ApplicationDescriptors(), true);
 
     public ImmutableArray<DesignEventDescriptor> WindowEvents { get; } =
     [

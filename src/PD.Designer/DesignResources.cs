@@ -10,8 +10,11 @@ using PD.Themes;
 
 namespace PD.Designer;
 
-internal sealed record CompiledGraph(DesignPlotView View, PlotAxisAppearance Axes, ImmutableArray<GraphSeries> Series);
-internal sealed record CompiledTimeline(DesignPlotView View, PlotAxisAppearance Axes, ImmutableArray<TimelineChannel> Channels);
+internal sealed record CompiledGraph(DesignPlotView View, PlotAxisAppearance Axes, ImmutableArray<GraphSeries> Series,
+    CompiledSharedRegions? Shared = null);
+internal sealed record CompiledTimeline(DesignPlotView View, PlotAxisAppearance Axes, ImmutableArray<TimelineChannel> Channels,
+    CompiledSharedRegions? Shared = null);
+internal sealed record CompiledSharedRegions(SharedRegionModel Model, ImmutableArray<PlotAppearance> Appearances);
 internal sealed record CompiledStyle(StyleSelector Selector, ImmutableArray<(PropertyDefinition Property, object? Value)> Values)
 {
     internal Style Create() => new(Selector, Values.Select(entry => MakeSetter(entry.Property, entry.Value)).ToArray());
@@ -33,6 +36,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     internal Dictionary<Guid, ImmutableArray<DesignResourceUse>> Uses { get; } = [];
     internal Dictionary<ControlTemplate, ControlAppearanceDefinition> Appearances { get; } = new(ReferenceEqualityComparer.Instance);
     internal IReadOnlyDictionary<Guid, object> Values => _values;
+    internal IReadOnlyDictionary<Guid, DesignResource> Entries => document.ResourceLibrary;
 
     internal DesignResources Fork(DesignDocument candidate)
     {
@@ -144,6 +148,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
                 DesignResourceKind.Theme => value is ControlTheme,
                 DesignResourceKind.Graph => value is CompiledGraph,
                 DesignResourceKind.Timeline => value is CompiledTimeline,
+                DesignResourceKind.GridAppearance => value is GridAppearance { IsValid: true },
                 _ => false
             };
             if (!correct) { throw new DesignRejection($"Resource '{resource.Name}' has a value incompatible with {resource.Kind}."); }
@@ -161,6 +166,10 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     {
         if (value is not DesignResourceIdReference reference)
         {
+            if (expected == typeof(FontDescription) && value.LiteralValue is DesignFont font)
+            {
+                return Compile(font);
+            }
             return DesignValues.Resolve(value, expected, document.Resources);
         }
         var result = Get(reference.Id);
@@ -192,12 +201,30 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
                 editor.AxisAppearance = graph.Axes;
                 editor.Position = graph.View.Position;
                 editor.Series = graph.Series;
+                editor.SharedRegionStyles = graph.Shared?.Appearances ?? [];
+                editor.SharedRegions = graph.Shared?.Model;
+                if (graph.View.SharedRegionDisplay is { } graphDisplay)
+                {
+                    editor.HorizontalUnit = graphDisplay.HorizontalUnit;
+                    editor.VerticalUnit = graphDisplay.VerticalUnit;
+                    editor.ShowGrid = graphDisplay.ShowGrid;
+                    editor.ShowAxisLabels = graphDisplay.ShowLabels;
+                }
                 break;
             case (TimelineEditor editor, CompiledTimeline timeline):
                 editor.Viewport = timeline.View.Viewport;
                 editor.AxisAppearance = timeline.Axes;
                 editor.Position = timeline.View.Position;
                 editor.Channels = timeline.Channels;
+                editor.SharedRegionStyles = timeline.Shared?.Appearances ?? [];
+                editor.SharedRegions = timeline.Shared?.Model;
+                if (timeline.View.SharedRegionDisplay is { } timelineDisplay)
+                {
+                    editor.HorizontalUnit = timelineDisplay.HorizontalUnit;
+                    editor.VerticalUnit = timelineDisplay.VerticalUnit;
+                    editor.ShowGrid = timelineDisplay.ShowGrid;
+                    editor.ShowAxisLabels = timelineDisplay.ShowLabels;
+                }
                 break;
             default: throw new DesignRejection("The resource does not match the graph or timeline control.");
         }
@@ -206,13 +233,14 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     private object? Compile(object? value) => value switch
     {
         ColorRgba32 or SolidBrush or LinearGradientBrush or RadialGradientBrush or FontFace or FontDescription or
-            TextFormat or RasterImage or VectorAsset => value,
+            TextFormat or RasterImage or VectorAsset or GridAppearance => value,
         DesignSolidBrush solid => new SolidBrush(Resolve<ColorRgba32>(solid.Color)),
         DesignLinearBrush line => new LinearGradientBrush(line.Start, line.End, Stops(line.Stops)),
         DesignRadialBrush radial => new RadialGradientBrush(radial.Center, radial.Radius, Stops(radial.Stops)),
-        DesignFont font => new FontDescription(Resolve<FontFace>(font.Face), font.Size),
+        DesignFont font => new FontDescription(Resolve<FontFace>(font.Face), font.Size, font.Variations),
         DesignTypography text => new TextFormat(Resolve<FontDescription>(text.Font), text.FallbackFamilies.AsSpan(),
-            text.Direction, text.Alignment, text.Language, text.LineSpacingMultiplier, text.Kerning, text.StandardLigatures),
+            text.Direction, text.Alignment, text.Language, text.LineSpacingMultiplier, text.Kerning, text.StandardLigatures,
+            text.Tracking),
         DesignVectorArtwork art => new VectorAsset(art.Viewport, (VectorGroup)Vector(art.Root, new(), 1)),
         DesignAppearance appearance => Appearance(appearance),
         DesignStyle style => Style(style),
@@ -235,9 +263,10 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         return node switch
         {
             DesignVectorGroup group => new VectorGroup(
-                group.Children.Select(child => Vector(child, ids, depth + 1)).ToArray(), group.Transform, group.Opacity, group.Clip),
+                group.Children.Select(child => Vector(child, ids, depth + 1)).ToArray(), group.Transform,
+                group.IsVisible ? group.Opacity : 0, group.Clip),
             DesignVectorShape shape => new VectorShape(shape.Geometry, Paint(shape.Fill), Paint(shape.Stroke),
-                shape.StrokeStyle, shape.Transform, shape.Opacity, shape.Clip),
+                shape.StrokeStyle, shape.Transform, shape.IsVisible ? shape.Opacity : 0, shape.Clip),
             _ => throw new DesignRejection("Unknown vector node.")
         };
     }
@@ -307,7 +336,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             resources = AddPalette(resources, document.ResourceLibrary[id].Name, value);
         }
         seen.Clear();
-        return new(resources, new StyleSheet(theme.StyleIds.Select(id =>
+        var authored = new ControlTheme(resources, new StyleSheet(theme.StyleIds.Select(id =>
         {
             Charge();
             if (!seen.Add(id) || Get(id) is not CompiledStyle style)
@@ -316,6 +345,8 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             }
             return style.Create();
         }).ToArray()));
+        return theme.ReferenceDark is bool dark
+            ? (dark ? ReferenceControlThemes.Dark : ReferenceControlThemes.Light).WithOverlay(authored) : authored;
     }
 
     private static ResourceDictionary AddPalette(ResourceDictionary resources, string name, object value) => value switch
@@ -328,11 +359,16 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         VectorAsset vector => resources.With(new ResourceKey<VectorAsset>(name), vector),
         RasterImage image => resources.With(new ResourceKey<RasterImage>(name), image),
         ControlTemplate template => resources.With(new ResourceKey<ControlTemplate>(name), template),
+        GridAppearance grid => resources.With(new ResourceKey<GridAppearance>(name), grid),
         _ => throw new DesignRejection("Unsupported theme palette value.")
     };
 
     private CompiledGraph Graph(DesignGraph graph)
     {
+        if (graph.SharedRegions is not null && !graph.Series.IsEmpty)
+        {
+            throw new DesignRejection("Use a shared partition or independent graph series in each graph resource.");
+        }
         var axes = Plot(graph.View);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         return new(graph.View, axes, [.. graph.Series.Select<DesignGraphSeries, GraphSeries>(series =>
@@ -346,11 +382,15 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
                 DesignGraphSeries.Scalar scalar => new ScalarGraphSeries(series.Id, Scalar(scalar.Function, 1), appearance),
                 _ => throw new DesignRejection("Use a supported graph series definition.")
             };
-        })]);
+        })], Shared(graph.SharedRegions));
     }
 
     private CompiledTimeline Timeline(DesignTimeline timeline)
     {
+        if (timeline.SharedRegions is not null && !timeline.Channels.IsEmpty)
+        {
+            throw new DesignRejection("Use a shared partition or independent timeline channels in each timeline resource.");
+        }
         var axes = Plot(timeline.View);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         return new(timeline.View, axes, [.. timeline.Channels.Select(channel =>
@@ -362,8 +402,13 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             var runtime = new TimelineChannel(channel.Id, channel.Name, channel.Keys, channel.Regions, Stroke(channel.Appearance));
             _ = runtime.BuildFunction();
             return runtime;
-        })]);
+        })], Shared(timeline.SharedRegions));
     }
+
+    internal CompiledSharedRegions? Shared(DesignSharedRegions? shared) => shared is null ? null : new(
+        new SharedRegionModel(shared.Boundaries, [.. shared.Channels.Select(channel => new SharedRegionChannel(
+            channel.Id, channel.Name, [.. channel.Functions.Select(function => Scalar(function, 1))], channel.Joins))]),
+        [.. shared.Channels.Select(channel => Stroke(channel.Appearance))]);
 
     private PlotAxisAppearance Plot(DesignPlotView view)
     {
@@ -387,7 +432,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) { throw new DesignRejection("Plot IDs must be nonempty and distinct."); }
     }
 
-    private IScalarFunction Scalar(DesignScalarFunction function, int depth)
+    internal IScalarFunction Scalar(DesignScalarFunction function, int depth)
     {
         Charge();
         if (depth > 64) { throw new DesignRejection("The scalar definition is too deeply nested."); }
@@ -399,6 +444,8 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             DesignScalarFunction.Segment segment => new FunctionSegment(segment.Domain, Scalar(segment.Function, depth + 1), segment.Scale, segment.Offset),
             DesignScalarFunction.Piecewise pieces => new PiecewiseScalarFunction(
                 pieces.Segments.Select(piece => Scalar(piece, depth + 1)).ToArray(), pieces.Boundary, pieces.AllowDiscontinuities),
+            DesignScalarFunction.Restriction restriction => new ScalarRegion(Scalar(restriction.Function, depth + 1), restriction.Domain),
+            DesignScalarFunction.Remap map => new ScalarDomainMap(Scalar(map.Function, depth + 1), map.SourceDomain, map.Domain),
             DesignScalarFunction.Keyframes keys => Keyframes(keys),
             _ => throw new DesignRejection("Use a supported scalar definition instead of an executable callback.")
         };

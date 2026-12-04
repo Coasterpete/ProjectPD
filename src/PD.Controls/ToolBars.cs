@@ -8,6 +8,8 @@ public sealed class ToolBar : Control
 {
     public static readonly Property<Orientation> OrientationProperty = Appearance<ToolBar, Orientation>(
         nameof(Orientation), Orientation.Horizontal, PropertyEffects.Measure, Enum.IsDefined);
+    public static readonly Property<double> ItemSpacingProperty = Appearance<ToolBar, double>(
+        nameof(ItemSpacing), 0, PropertyEffects.Measure, IsExtent);
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
     private readonly ScrollViewer _view;
     private ImmutableArray<LayoutElement> _items = [];
@@ -21,6 +23,7 @@ public sealed class ToolBar : Control
     }
 
     public Orientation Orientation { get => GetValue(OrientationProperty); set => SetValue(OrientationProperty, value); }
+    public double ItemSpacing { get => GetValue(ItemSpacingProperty); set => SetValue(ItemSpacingProperty, value); }
     public ImmutableArray<LayoutElement> Items
     {
         get { VerifyAccess(); return _items; }
@@ -70,6 +73,7 @@ public sealed class ToolBar : Control
     {
         base.OnPropertyChanged(change);
         if (change.Property == OrientationProperty) { UpdateOrientation(); }
+        if (change.Property == ItemSpacingProperty) { _strip.Spacing = ItemSpacing; }
     }
 
     private void UpdateOrientation()

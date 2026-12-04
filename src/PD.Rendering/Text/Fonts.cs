@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using PD.Geometry;
@@ -44,31 +46,77 @@ public sealed class FontDescription
     public FontDescription(FontFace face, double size)
         : this((face ?? throw new ArgumentNullException(nameof(face))).Family, size, face.Style) => Face = face;
 
+    public FontDescription(FontFace face, double size, ImmutableArray<FontVariation> variations) : this(face, size)
+    {
+        if (variations.IsDefault || variations.Length > face.VariationAxes.Length)
+        {
+            throw new ArgumentException("Supply coordinates for supported font axes.", nameof(variations));
+        }
+        var tags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var coordinate in variations)
+        {
+            var axis = face.VariationAxes.FirstOrDefault(item => item.Tag == coordinate.Tag);
+            if (axis.Tag is null || !tags.Add(coordinate.Tag) || !double.IsFinite(coordinate.Value) ||
+                coordinate.Value < axis.Minimum || coordinate.Value > axis.Maximum)
+            {
+                throw new ArgumentException($"The coordinate for '{coordinate.Tag}' is repeated, unsupported, or outside its axis range.", nameof(variations));
+            }
+        }
+        Variations = [.. variations.OrderBy(item => item.Tag, StringComparer.Ordinal)];
+        _variationFace = Variations.IsEmpty ? null : face.WithVariations(Variations);
+    }
+
     public string Family { get; }
     public double Size { get; }
     public FontStyle Style { get; }
     public FontFace? Face { get; }
+    public ImmutableArray<FontVariation> Variations { get; } = [];
+    private readonly FontFace? _variationFace;
+    internal FontFace? ShapingFace => _variationFace ?? Face;
 }
 
+public readonly record struct FontVariationAxis(string Tag, double Minimum, double Default, double Maximum);
+public readonly record struct FontVariation(string Tag, double Value);
 public readonly record struct FontFaceId(string Sha256, int FaceIndex);
 
 public sealed class FontFace
 {
     private readonly byte[] _data;
 
-    internal FontFace(byte[] ownedData, int faceIndex, string family, FontStyle style)
+    internal FontFace(byte[] ownedData, int faceIndex, string family, FontStyle style,
+        ImmutableArray<FontVariationAxis> axes = default)
     {
         _data = ownedData;
         Id = new(Convert.ToHexString(SHA256.HashData(ownedData)), faceIndex);
         Family = family;
         Style = style;
+        VariationAxes = axes.IsDefault ? [] : axes;
+    }
+
+    private FontFace(FontFace source, ImmutableArray<FontVariation> variations)
+    {
+        _data = source._data;
+        Id = source.Id;
+        Family = source.Family;
+        Style = source.Style;
+        VariationAxes = source.VariationAxes;
+        Coordinates = variations;
+        VariationKey = string.Concat(variations.Select(item => item.Tag + "=" +
+            ((float)item.Value).ToString("R", CultureInfo.InvariantCulture) + ";"));
     }
 
     public FontFaceId Id { get; }
     public string Family { get; }
     public FontStyle Style { get; }
+    public ImmutableArray<FontVariationAxis> VariationAxes { get; }
+    /// <summary>The original OpenType OS/2 embedding flag bits, when the face provides them.</summary>
+    public ushort? EmbeddingFlags { get { FontLoader.ValidateDirectory(_data, Id.FaceIndex, out var flags); return flags; } }
     public ReadOnlySpan<byte> SourceData => _data;
     internal ReadOnlySpan<byte> Data => SourceData;
+    internal ImmutableArray<FontVariation> Coordinates { get; } = [];
+    private string VariationKey { get; } = "";
+    internal (FontFaceId, string) InstanceKey => (Id, VariationKey);
+    internal FontFace WithVariations(ImmutableArray<FontVariation> variations) => new(this, variations);
 }
 
 public sealed class FontLoader
@@ -100,8 +148,11 @@ public sealed class FontLoader
         return _provider.Load(data, faceIndex, style);
     }
 
-    internal static FontStyle? ValidateDirectory(ReadOnlySpan<byte> data, int faceIndex)
+    internal static FontStyle? ValidateDirectory(ReadOnlySpan<byte> data, int faceIndex) => ValidateDirectory(data, faceIndex, out _);
+
+    internal static FontStyle? ValidateDirectory(ReadOnlySpan<byte> data, int faceIndex, out ushort? embeddingFlags)
     {
+        embeddingFlags = null;
         if (data.Length < 12) { throw Invalid(); }
         int offset = 0;
         if (data.StartsWith("ttcf"u8))
@@ -152,6 +203,10 @@ public sealed class FontLoader
                     (selection & 1) != 0 ? FontSlant.Italic : FontSlant.Normal;
                 style = new(Math.Clamp(weight, 1, 1000), slant, (FontStretch)Math.Clamp(width, 1, 9));
             }
+            if (tag == 0x4F532F32 && size >= 10)
+            {
+                embeddingFlags = BinaryPrimitives.ReadUInt16BigEndian(data[((int)position + 8)..]);
+            }
         }
         if (!hasCmap || !hasHead || !hasMaxp) { throw Invalid(); }
         if (!hasOutline)
@@ -170,13 +225,14 @@ public sealed class FontCollection
     private readonly IFontProvider _provider;
     private readonly HashSet<string> _systemFamilies;
 
-    internal FontCollection(IFontProvider provider, ReadOnlySpan<FontFace> applicationFaces, bool includeSystemFonts)
+    internal FontCollection(IFontProvider provider, ReadOnlySpan<FontFace> applicationFaces, bool includeSystemFonts,
+        bool? automaticSystemFallback = null)
     {
         _applicationFaces = applicationFaces.ToArray();
         foreach (FontFace face in _applicationFaces) { ArgumentNullException.ThrowIfNull(face); }
 
         _provider = provider;
-        IncludeSystemFonts = includeSystemFonts;
+        AutomaticSystemFallback = includeSystemFonts && automaticSystemFallback != false;
         _systemFamilies = includeSystemFonts
             ? new(provider.GetFamilies(), StringComparer.OrdinalIgnoreCase)
             : new(StringComparer.OrdinalIgnoreCase);
@@ -207,7 +263,7 @@ public sealed class FontCollection
         return app ?? (_systemFamilies.Contains(family) ? _provider.Match(family, style) : null);
     }
 
-    internal bool IncludeSystemFonts { get; }
+    internal bool AutomaticSystemFallback { get; }
 
     private IEnumerable<FontFace> Application(string family) =>
         _applicationFaces.Where(face => string.Equals(face.Family, family, StringComparison.OrdinalIgnoreCase));

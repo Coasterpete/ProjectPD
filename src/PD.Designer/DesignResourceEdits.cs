@@ -130,6 +130,7 @@ internal static class DesignResourceEdits
                 DesignGraph graph => Box(graph, graph with
                 {
                     View = View(graph.View, owner),
+                    SharedRegions = Shared(graph.SharedRegions, owner),
                     Series = Map(graph.Series, (series, index) =>
                     {
                         var stroke = Stroke(series.Appearance, $"series/{index}", owner);
@@ -144,6 +145,7 @@ internal static class DesignResourceEdits
                 DesignTimeline timeline => Box(timeline, timeline with
                 {
                     View = View(timeline.View, owner),
+                    SharedRegions = Shared(timeline.SharedRegions, owner),
                     Channels = Map(timeline.Channels, (channel, index) => channel with
                         { Appearance = Stroke(channel.Appearance, $"channels/{index}", owner) })
                 }),
@@ -161,6 +163,12 @@ internal static class DesignResourceEdits
 
         DesignPlotStroke Stroke(DesignPlotStroke stroke, string path, DesignResourceUse owner) =>
             stroke with { Brush = Nested(stroke.Brush, path + "/brush", owner) };
+
+        DesignSharedRegions? Shared(DesignSharedRegions? shared, DesignResourceUse owner) => shared is null ? null : shared with
+        {
+            Channels = Map(shared.Channels, (channel, index) => channel with
+                { Appearance = Stroke(channel.Appearance, $"sharedRegions/channels/{index}", owner) })
+        };
 
         DesignPlotView View(DesignPlotView view, DesignResourceUse owner) => view with
         {

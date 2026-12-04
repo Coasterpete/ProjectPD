@@ -313,8 +313,10 @@ public sealed class TabControl : Control
             Document.ReplaceSingleChild(item.Content);
             _title = new() { Text = item.Header, VerticalAlignment = LayoutAlignment.Center, Padding = new(6, 0, 6, 0) };
             Header = new() { Content = _title, MinHeight = 25, Template = item.HeaderTemplate };
+            Styling.SetClasses(Header, ["tab"]);
             _close = new() { Width = 24, Content = new TextBlock { Text = "×" }, IsTabStop = false,
                 AccessibleName = "Close " + item.Header, Visibility = item.IsClosable ? Visibility.Visible : Visibility.Collapsed };
+            Styling.SetClasses(_close, ["compact"]);
             _close.AddHandler(ButtonBase.ActivatedEvent, (_, _) => owner.TryClose(item.Id));
             Header.AddHandler(ButtonBase.ActivatedEvent, (_, _) => owner.SetSelected(item.Id));
             Header.AddHandler(InputEvents.PointerPressed, Press, RoutingPhase.Tunnel);
