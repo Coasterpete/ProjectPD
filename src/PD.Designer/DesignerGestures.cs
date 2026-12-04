@@ -14,11 +14,6 @@ internal enum CanvasAlignment { Left, HorizontalCenter, Right, Top, VerticalCent
 
 public sealed partial class DesignerSurface
 {
-    private static readonly SolidBrush SelectionColor = new(new(29, 95, 170));
-    private static readonly SolidBrush PreviewColor = new(new(16, 131, 117));
-    private static readonly SolidBrush DropRegionColor = new(new(80, 115, 145));
-    private static readonly SolidBrush HandleColor = new(new(252, 252, 253));
-    private static readonly SolidBrush MarqueeFill = new(new(29, 95, 170, 32));
     private static readonly StrokeStyle OutlineStroke = new(1.25);
     private static readonly StrokeStyle GuideStroke = new(0.75);
     private const double HandleSize = 7;
@@ -276,7 +271,7 @@ public sealed partial class DesignerSurface
 
     private GestureDraft? MakeDrop(Point2D document, string typeId, bool bypass)
     {
-        var drop = DesignPlacement.Find(_session, document, typeId, null, _options, bypass, _view.Zoom, _displayScale);
+        var drop = DesignPlacement.Find(_session, document, typeId, null, _options, bypass, _view.Zoom, _displayScale, InteractionOptions, _artboardGrid);
         LastInteractionError = drop is null ? DesignPlacement.PlacementHint(_session.Registry.Get(typeId)) ??
             "No available slot here. Select a container in Hierarchy to view placement options." : null;
         return drop is null ? null : DropDraft(new DesignEdit.Place(typeId, drop.Site,
@@ -309,7 +304,8 @@ public sealed partial class DesignerSurface
             var rectangle = new Rect2D(moving.X + delta.X, moving.Y + delta.Y, moving.Width, moving.Height);
             var others = design.Model.Get(node.ParentId).Element.Children.Where(child => !group.Contains(child.Element.Id));
             var content = DesignPlacement.Inset(canvasPlacement.LocalBounds, canvas.Padding);
-            var snap = DesignPlacement.Snap(design, canvas, others, rectangle, _options, bypass, _view.Zoom, _displayScale, content);
+            var snap = DesignPlacement.Snap(design, canvas, others, rectangle, _options, bypass, _view.Zoom, _displayScale,
+                content, InteractionOptions, _artboardGrid);
             delta += snap.Delta;
             var edit = CanvasMove(group, delta);
             var outlines = new List<Point2D[]>();
@@ -324,7 +320,8 @@ public sealed partial class DesignerSurface
             return new(edit, [.. outlines], ToDocumentLines(design.Snapshot, canvas, snap.Guides));
         }
 
-        var drop = DesignPlacement.Find(_session, end, node.Element.TypeId, gesture.Id, _options, bypass, _view.Zoom, _displayScale);
+        var drop = DesignPlacement.Find(_session, end, node.Element.TypeId, gesture.Id, _options, bypass, _view.Zoom, _displayScale,
+            InteractionOptions, _artboardGrid);
         if (drop is null) { return null; }
         var site = drop.Site;
         if (site.ParentId == node.ParentId && site.SlotId == node.Edge?.SlotId &&
@@ -435,8 +432,10 @@ public sealed partial class DesignerSurface
         var canvas = node.Slot.Layout == DesignLayoutKind.Canvas ? (Canvas)design.Visuals[node.ParentId] : null;
         if (!bypass && _options.SnapToGrid)
         {
-            if (handle.X != 0 && delta.X != 0) { width = DesignPlacement.Round(width, _options.GridSpacing); }
-            if (handle.Y != 0 && delta.Y != 0) { height = DesignPlacement.Round(height, _options.GridSpacing); }
+            var spacing = canvas is null ? new Vector2D(_options.GridSpacing, InteractionOptions.VerticalSpacing ?? _options.GridSpacing) :
+                DesignPlacement.Lattice(design, canvas, _options, InteractionOptions, _artboardGrid, default).Step;
+            if (handle.X != 0 && delta.X != 0) { width = DesignPlacement.Round(width, spacing.X); }
+            if (handle.Y != 0 && delta.Y != 0) { height = DesignPlacement.Round(height, spacing.Y); }
         }
         width = Math.Clamp(width, visual.MinWidth, visual.MaxWidth ?? double.MaxValue);
         height = Math.Clamp(height, visual.MinHeight, visual.MaxHeight ?? double.MaxValue);
@@ -509,11 +508,20 @@ public sealed partial class DesignerSurface
 
     private void Wheel(object? sender, PointerEventArgs args)
     {
-        if (Mode != DesignerMode.Design || _gesture is not null || args.WheelDeltaY == 0 ||
+        if (Mode != DesignerMode.Design || _gesture is not null || args.WheelDeltaY == 0 && args.WheelDeltaX == 0 ||
             !TryFrame(out var frame) || !frame.Shell.TryConvertPoint(null, this, args.Position, out var local)) { return; }
-        double zoom = Math.Clamp(_view.Zoom * Math.Pow(1.18, Math.Clamp(args.WheelDeltaY, -12, 12)), MinimumZoom, MaximumZoom);
+        if (InteractionOptions.WheelScrolls && !args.Sample.Modifiers.HasFlag(KeyModifiers.Control))
+        {
+            View = _view with { Pan = _view.Pan + new Vector2D(-Math.Clamp(args.WheelDeltaX, -12, 12) * 40,
+                Math.Clamp(args.WheelDeltaY, -12, 12) * 40) };
+            args.Handled = true;
+            return;
+        }
+        if (args.WheelDeltaY == 0) { return; }
+        double zoom = Math.Clamp(_view.Zoom * Math.Pow(InteractionOptions.WheelStep, Math.Clamp(args.WheelDeltaY, -12, 12)), MinimumZoom, MaximumZoom);
         var point = frame.Inverse.Transform(args.Position);
-        View = new(zoom, new(local.X - point.X * zoom, local.Y - point.Y * zoom));
+        double localZoom = zoom / _interfaceScale;
+        View = new(zoom, new(local.X - point.X * localZoom, local.Y - point.Y * localZoom));
         args.Handled = true;
     }
 
@@ -521,7 +529,7 @@ public sealed partial class DesignerSurface
     {
         if (Mode != DesignerMode.Design) { return; }
         if (args.Input.LogicalKey == Key.Escape && CancelGesture()) { args.Handled = true; return; }
-        if (_gesture is not null || args.Input.Modifiers != KeyModifiers.None) { return; }
+        if (UseDesignerKeymap || _gesture is not null || args.Input.Modifiers != KeyModifiers.None) { return; }
         Vector2D direction = args.Input.LogicalKey switch
         {
             Key.Left => new(-1, 0),
@@ -531,11 +539,20 @@ public sealed partial class DesignerSurface
             _ => default
         };
         if (direction == default) { return; }
-        if (!TryCanvasSelection(_session.SelectedIds, out _)) { return; }
-        _session.TryApply(CanvasMove(_session.SelectedIds, direction), out var error);
+        args.Handled = Nudge(direction, false);
+    }
+
+    internal bool Nudge(Vector2D direction, bool large)
+    {
+        if (Mode != DesignerMode.Design || _gesture is not null || !TryCanvasSelection(_session.SelectedIds, out var canvas)) { return false; }
+        double step = large ? InteractionOptions.LargeNudge : InteractionOptions.SmallNudge;
+        var spacing = InteractionOptions.NudgeByGrid
+            ? DesignPlacement.Lattice(_session.Realization, canvas!, _options, InteractionOptions, _artboardGrid, default).Step
+            : new Vector2D(step, step);
+        _session.TryApply(CanvasMove(_session.SelectedIds, new(direction.X * spacing.X, direction.Y * spacing.Y)), out var error);
         LastInteractionError = error;
-        args.Handled = true;
         InteractionFinished?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     private bool TryFrame(out PresentedFrame frame)
@@ -553,7 +570,7 @@ public sealed partial class DesignerSurface
     private ResizeHandle? TryFindHandle(Guid id, Point2D surfacePoint)
     {
         if (Presented() is not { } snapshot) { return null; }
-        const double radius = HandleSize / 2 + 2;
+        double radius = HandleExtent / 2 + (UseDesignerKeymap ? 2 / (_displayScale * _interfaceScale) : 2);
         ResizeHandle? nearest = null;
         double distance = double.PositiveInfinity;
         foreach (var handle in Handles(id))
@@ -601,7 +618,7 @@ public sealed partial class DesignerSurface
         var snapshot = _session.Realization.Snapshot;
         var camera = Camera;
         context.PushClip(new Rect2D(_view.Pan.X, _view.Pan.Y,
-            snapshot.ViewportSize.Width * _view.Zoom, snapshot.ViewportSize.Height * _view.Zoom));
+            snapshot.ViewportSize.Width * LocalZoom, snapshot.ViewportSize.Height * LocalZoom));
         var selection = _session.SelectedIds;
         if (ShowRulers) { RulerLabels(); }
         foreach (Guid id in selection)
@@ -610,7 +627,7 @@ public sealed partial class DesignerSurface
                 snapshot.TryGetPlacement(visual, out var placement) && placement.IsVisible &&
                 DesignPlacement.TryQuad(snapshot, visual, null, placement.LocalBounds, out var quad))
             {
-                Outline(quad, SelectionColor);
+                Outline(quad, _adornmentPalette.SelectionOutline);
                 if (ShowLayoutGuides && id == selection[^1])
                 {
                     var at = camera.Transform(quad[3]);
@@ -625,15 +642,16 @@ public sealed partial class DesignerSurface
             foreach (var handle in Handles(selection[^1]))
             {
                 var point = camera.Transform(handle.Point);
-                var rect = new Rect2D(point.X - HandleSize / 2, point.Y - HandleSize / 2, HandleSize, HandleSize);
-                context.FillRectangle(rect, HandleColor);
-                context.StrokeRectangle(rect, SelectionColor, OutlineStroke);
+                double extent = HandleExtent;
+                var rect = new Rect2D(point.X - extent / 2, point.Y - extent / 2, extent, extent);
+                context.FillRectangle(rect, _adornmentPalette.HandleFill);
+                context.StrokeRectangle(rect, _adornmentPalette.HandleOutline, OutlineStroke);
             }
         }
         if (_draft is { } draft)
         {
-            foreach (var quad in draft.Outlines) { Outline(quad, draft.Footprint is null ? PreviewColor : DropRegionColor); }
-            if (draft.Footprint is { } footprint) { Outline(footprint, PreviewColor); }
+            foreach (var quad in draft.Outlines) { Outline(quad, draft.Footprint is null ? _adornmentPalette.InsertionPreview : _adornmentPalette.DropRegion); }
+            if (draft.Footprint is { } footprint) { Outline(footprint, _adornmentPalette.InsertionPreview); }
             if (draft.Label is { } label && (draft.Footprint ?? draft.Outlines.FirstOrDefault()) is { } labeled)
             {
                 Point2D anchor = camera.Transform(labeled[0]);
@@ -641,15 +659,15 @@ public sealed partial class DesignerSurface
             }
             foreach (var line in draft.Guides)
             {
-                context.DrawLine(new(camera.Transform(line.Start), camera.Transform(line.End)), PreviewColor, GuideStroke);
+                context.DrawLine(new(camera.Transform(line.Start), camera.Transform(line.End)), _adornmentPalette.AlignmentGuide, GuideStroke);
             }
         }
         if (_marquee is { Width: > 0, Height: > 0 } area)
         {
             Point2D origin = camera.Transform(new Point2D(area.X, area.Y));
-            var rectangle = new Rect2D(origin.X, origin.Y, area.Width * _view.Zoom, area.Height * _view.Zoom);
-            context.FillRectangle(rectangle, MarqueeFill);
-            context.StrokeRectangle(rectangle, SelectionColor, OutlineStroke);
+            var rectangle = new Rect2D(origin.X, origin.Y, area.Width * LocalZoom, area.Height * LocalZoom);
+            context.FillRectangle(rectangle, _adornmentPalette.Marquee);
+            context.StrokeRectangle(rectangle, _adornmentPalette.SelectionOutline, OutlineStroke);
         }
         context.Pop();
 
@@ -663,7 +681,7 @@ public sealed partial class DesignerSurface
 
         void RulerLabels()
         {
-            if (_session.Services.TextServices is null) { return; }
+            if (AdornmentText is null && _session.Services.TextServices is null) { return; }
             double spacing = Math.Pow(10, Math.Floor(Math.Log10(48 / _view.Zoom)));
             double interval = spacing * (spacing * _view.Zoom < 24 ? 5 : 2);
             for (int index = 1; index <= 100; index++)
@@ -689,7 +707,7 @@ public sealed partial class DesignerSurface
             if (visual.Parent is LayoutElement parent && snapshot.TryGetPlacement(parent, out var host))
             {
                 var content = DesignPlacement.Inset(host.LocalBounds, parent.Padding);
-                if (DesignPlacement.TryQuad(snapshot, parent, null, content, out var parentQuad)) { Outline(parentQuad, PreviewColor); }
+                if (DesignPlacement.TryQuad(snapshot, parent, null, content, out var parentQuad)) { Outline(parentQuad, _adornmentPalette.LayoutOverlay); }
                 if (DesignPlacement.TryBounds(snapshot, visual, parent, out var child))
                 {
                     MeasureGap(parent, new(content.X, child.Y), new(child.X, child.Y), child.X - content.X);
@@ -730,17 +748,17 @@ public sealed partial class DesignerSurface
             {
                 return false;
             }
-            context.DrawLine(new(camera.Transform(start), camera.Transform(end)), PreviewColor, GuideStroke);
+            context.DrawLine(new(camera.Transform(start), camera.Transform(end)), _adornmentPalette.LayoutOverlay, GuideStroke);
             return true;
         }
 
         void Text(string label, Point2D point, bool paper = true)
         {
-            if (_session.Services.TextServices is not { } services) { return; }
+            if ((AdornmentText ?? _session.Services.TextServices) is not { } services) { return; }
             TextLayout text = services.Engine.Layout(label, services.Fonts, services.DefaultFormat, default);
             var ink = text.Measurement.InkBounds;
-            if (paper) { context.FillRectangle(new(point.X - 2, point.Y - 1, ink.Width + 4, ink.Height + 2), HandleColor); }
-            context.DrawText(text, new(point.X - ink.X, point.Y - ink.Y), SelectionColor);
+            if (paper) { context.FillRectangle(new(point.X - 2, point.Y - 1, ink.Width + 4, ink.Height + 2), _adornmentPalette.HintBackground); }
+            context.DrawText(text, new(point.X - ink.X, point.Y - ink.Y), paper ? _adornmentPalette.HintText : _adornmentPalette.RulerText);
         }
     }
 

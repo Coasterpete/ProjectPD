@@ -5,6 +5,7 @@ using PD.Layout;
 using PD.Platform;
 using PD.Rendering;
 using PD.Serialization;
+using PD.Serialization.CSharp;
 using PD.Themes;
 
 namespace PD.Designer.App;
@@ -12,23 +13,43 @@ namespace PD.Designer.App;
 internal sealed partial class DesignerWorkspace
 {
     private ControlTheme? _shellTheme;
+    private readonly DesignerSettings? _settings;
+    private readonly DesignerAppearanceService _appearanceService;
+    private IPlatformAppearanceService? _systemAppearance;
+    private ControlRoot? _dialogRoot;
+    private IPlatformWindow? _dialogWindow;
+    private Timer? _savePreferencesTimer;
+    private bool _preferencesPreviewing;
+
+    private void QueuePreferenceSave()
+    {
+        if (_settings is null || _disposed || _preferencesPreviewing) { return; }
+        _savePreferencesTimer ??= new Timer(_ =>
+        {
+            try { _dispatcher.Post(() => { if (!_disposed && !_preferencesPreviewing) { SavePreferences(); } }); }
+            catch (InvalidOperationException) { }
+        });
+        _savePreferencesTimer.Change(250, Timeout.Infinite);
+    }
     private static WorkspaceLayout DefaultWorkspace() =>
-        new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 154), Star(1, 600)),
+        WithAuxiliaryPanes(new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 135), Star(1, 330)),
             new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
                 Group("tools", "toolbox"), Group("objects", "hierarchy")),
-            new DockSplit("right", Split(Orientation.Horizontal, Star(1, 230), Fixed(330, 250)),
-                Group("document", "design", DockRole.Document), Group("properties", "inspector"))), []);
+            new DockSplit("right", Split(Orientation.Horizontal, Star(1, 150), Fixed(330, 175)),
+                Group("document", "design", DockRole.Document), Group("properties", "inspector"))), []));
 
     private void TogglePane(string id)
     {
-        if (_workspace.Layout is { } layout) { _workspace.TrySetPaneVisible(id, layout.HiddenPaneIds.Contains(id)); }
-    }
-
-    private void ResetWorkspace()
-    {
-        _workspace.SetWorkspace(_workspace.Panes, DefaultWorkspace());
-        InstallToolbar(null);
-        Report("Workspace arrangement restored.");
+        if (_workspace.Layout is not { } layout) { return; }
+        if (id == "source" && layout.HiddenPaneIds.Contains(id) && _sourcePane.Child is null && _documentOpen)
+        {
+            FileCommand(() => ShowGeneratedSource(CSharpFormSourceStyle.Readable));
+            return;
+        }
+        if (layout.HiddenPaneIds.Contains(id)) { RevealPane(id); }
+        else { _workspace.TrySetPaneVisible(id, false); }
+        if (id == "output") { RefreshOutput(); }
+        UpdateCommandMenus();
     }
 
     private void AddToolbarGroup(string name, params LayoutElement[] items)
@@ -49,45 +70,9 @@ internal sealed partial class DesignerWorkspace
         _preferences = _preferences with { Toolbar = order };
     }
 
-    private void CustomizeToolbar()
-    {
-        var order = (_preferences.Toolbar ?? []).Concat(_toolbarGroups.Keys.Except(_preferences.Toolbar ?? [])).ToList();
-        var active = new HashSet<string>(_preferences.Toolbar ?? [], StringComparer.Ordinal);
-        var body = new StackPanel { Spacing = 4 };
-        var choices = new ListBox { Height = 138, AccessibleName = "Toolbar group order" };
-        body.AddChild(choices);
-        body.AddChild(Commands(("Move earlier", () => Move(-1)), ("Move later", () => Move(1)), ("Show or hide", Toggle)));
-        RefreshToolbarChoices(0);
-        ShowPanel("Customize toolbar", new(405, 246), body,
-            ("Apply", () => InstallToolbar([.. order.Where(active.Contains)])), ("Cancel", null));
-
-        void Move(int delta)
-        {
-            int index = choices.SelectedIndex, next = index + delta;
-            if (index < 0 || (uint)next >= (uint)order.Count) { return; }
-            (order[index], order[next]) = (order[next], order[index]);
-            RefreshToolbarChoices(next);
-        }
-
-        void Toggle()
-        {
-            int index = choices.SelectedIndex;
-            if (index < 0) { return; }
-            string id = order[index];
-            if (!active.Remove(id)) { active.Add(id); }
-            RefreshToolbarChoices(index);
-        }
-
-        void RefreshToolbarChoices(int selected)
-        {
-            choices.Items = [.. order.Select(id => new SelectionItem(id + (active.Contains(id) ? " · shown" : " · hidden")))];
-            choices.SelectedIndex = selected;
-        }
-    }
-
     private void SavePreferences()
     {
-        if (_preferencesPath is null || _workspace.Layout is not { } layout) { return; }
+        if ((_preferencesPath is null && _settings is null) || _workspace.Layout is not { } layout) { return; }
         _preferences = _preferences with
         {
             Layout = WorkspacePreferences.Pane.From(layout.Root),
@@ -96,10 +81,17 @@ internal sealed partial class DesignerWorkspace
             Snap = _snap.IsChecked,
             Guides = _guides.IsChecked,
             Rulers = _surface.ShowRulers,
-            GridSpacing = _surface.Options.GridSpacing, ArtboardGrid = _surface.ArtboardGrid
+            GridSpacing = _surface.Options.GridSpacing, ArtboardGrid = _surface.ArtboardGrid,
+            LayoutOverlays = _surface.ShowLayoutGuides
         };
-        try { _preferences.Write(_preferencesPath); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        try
+        {
+            bool readOnly = _settings?.Store.ReadOnly == true;
+            _settings?.Save(_preferences);
+            if (!readOnly && _settings?.Store.ReadOnly == true) { Report(_settings.Store.Diagnostics[^1]); }
+            if (_preferencesPath is not null) { _preferences.Write(_preferencesPath); }
+        }
+        catch (Exception error) when (SettingsStore.IsReadFailure(error))
         {
             Report("Could not save workspace preferences. " + error.Message);
         }
@@ -107,9 +99,13 @@ internal sealed partial class DesignerWorkspace
 
     private void ToggleShellTheme()
     {
-        _preferences = _preferences with { Dark = !_preferences.Dark, ShellThemePath = null };
+        _preferences = _preferences with
+        {
+            Dark = !_preferences.Dark, AppearanceMode = _preferences.Dark ? "Light" : "Dark", ShellThemePath = null
+        };
         _shellTheme = null;
         ApplyShellTheme(Root);
+        QueuePreferenceSave();
     }
 
     private ControlTheme ReadShellTheme(string path)
@@ -125,48 +121,54 @@ internal sealed partial class DesignerWorkspace
         return (ControlTheme)new DesignResources(document, _registry).Get(themeId);
     }
 
-    private void ChooseShellTheme()
-    {
-        if (_owner is null || _dialogs is null) { return; }
-        string? path = _dialogs.ShowOpenFile(_owner, new("Choose a Designer theme", InitialDirectory(),
-            Filters: [new("ProjectPD resource forms", "*.pdform")]));
-        if (path is null) { return; }
-        _shellTheme = ReadShellTheme(path);
-        _preferences = _preferences with { ShellThemePath = path };
-        ApplyShellTheme(Root);
-        Report("Applied Designer theme " + Path.GetFileName(path));
-    }
-
-    private void NumericDisplay()
-    {
-        var fields = new StackPanel { Spacing = 5 };
-        var format = Editor("Display format (R, G, F, or E)", _preferences.NumberFormat ?? "R", fields);
-        var culture = Editor("Input culture (blank uses invariant culture)", _preferences.NumberCulture ?? "", fields);
-        ShowPanel("Numeric display", new(480, 193), fields, ("Apply", () => RunAuthoring(() =>
-        {
-            string? notation = format.Text.Trim().Length == 0 ? null : format.Text.Trim();
-            string? language = culture.Text.Trim().Length == 0 ? null : culture.Text.Trim();
-            if (!NumericUpDown.IsDisplayFormat(notation) || !NumericUpDown.IsCultureName(language))
-            {
-                throw new FormatException("Choose a supported numeric format and a valid culture name.");
-            }
-            _preferences = _preferences with { NumberFormat = notation, NumberCulture = language };
-            _inspector.ResetEditors();
-        })), ("Cancel", null));
-    }
-
     private void ApplyShellTheme(ControlRoot root)
     {
-        var reference = _preferences.Dark ? _appearance.DarkTheme : _appearance.LightTheme;
-        Styling.SetTheme(root, _shellTheme is { } custom ? reference.WithOverlay(custom) : reference);
-        _surface?.SetWorkspacePaint(_preferences.Dark ? new(18, 24, 33) : new(222, 229, 239));
+        if (root != Root) { _appearanceService.Apply(root, _dialogWindow); return; }
+        RefreshAppearance(_preferences);
+    }
+
+    private void RefreshAppearance(WorkspacePreferences preferences, ShellTheme? live = null)
+    {
+        int notices = _appearanceService.Notices.Count;
+        _appearanceService.Prepare(preferences, _shellTheme, live);
+        _appearanceService.Apply(Root, _owner);
+        foreach (var (glyph, button) in _toolbarIcons)
+        {
+            if (_appearanceService.Artwork("Toolbar." + glyph) is { } art)
+            {
+                if (button.Content is VectorView view) { view.Source = art; }
+                else { button.Content = ToolbarIcon(glyph); }
+            }
+            else if (button.Content is not GlyphIcon) { button.Content = ToolbarIcon(glyph); }
+        }
+        if (_surface is not null)
+        {
+            _appearanceService.Apply(_surface);
+            _icons.Clear();
+            foreach (var descriptor in _registry.Search())
+            {
+                if (descriptor.Icon is null && _tools.TryGetValue(descriptor.TypeId, out var button) &&
+                    Descendants(button).OfType<VectorView>().FirstOrDefault() is { } view &&
+                    Icon(descriptor.Category) is VectorControlIcon icon)
+                {
+                    view.Source = icon.Source;
+                }
+            }
+        }
+        if (_dialogRoot is not null) { _appearanceService.Apply(_dialogRoot, _dialogWindow); }
+        foreach (string warning in _appearanceService.Notices.Skip(notices)) { Report(warning); }
+    }
+
+    private void SystemAppearanceChanged(object? sender, EventArgs args)
+    {
+        _appearanceService.System = _systemAppearance!.Current;
+        if (!_preferencesPreviewing) { RefreshAppearance(_preferences); }
     }
 
     private void ShowDesignerOutput()
     {
-        var output = new TextBox { IsMultiline = true, IsReadOnly = true, AccessibleName = "Designer output",
-            Text = string.Join(Environment.NewLine, _output) };
-        ShowPanel("Designer output", new(690, 460), output, ("Close", null));
+        RefreshOutput();
+        RevealPane("output");
     }
 
     private ComboBox ColorChoices(Action<ColorRgba32> select)

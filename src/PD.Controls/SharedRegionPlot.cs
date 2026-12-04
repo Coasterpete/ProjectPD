@@ -31,6 +31,8 @@ internal sealed class SharedRegionPlot
     internal ImmutableArray<PlotAppearance> Styles { get; set; } = [];
     internal PlotFrame? Recording => _surface.Recording;
     internal PlotPresentation? Presentation { set => _surface.Presentation = value; }
+    internal PlotNavigationOptions Navigation { set => _surface.Navigation = value with { PointSnap = PlotPointSnap.Off }; }
+    internal bool IsEditing => _surface.IsEditing;
     internal string? Error => _error;
     internal string? SelectedChannelId { get; private set; }
     internal string? SelectedBoundaryId => _boundary;

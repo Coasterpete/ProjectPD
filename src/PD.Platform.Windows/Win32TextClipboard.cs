@@ -8,7 +8,7 @@ namespace PD.Platform.Windows;
 
 internal sealed class Win32TextClipboard(Win32PlatformWindow window) : ITextClipboard
 {
-    private const int MaximumBytes = 1024 * 1024;
+    private const int MaximumBytes = 16 * 1024 * 1024 + sizeof(char);
     private const uint UnicodeText = 13;
     private const uint MoveableMemory = 2;
 

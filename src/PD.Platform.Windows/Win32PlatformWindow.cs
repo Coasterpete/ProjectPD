@@ -5,7 +5,8 @@ using PD.Rendering;
 
 namespace PD.Platform.Windows;
 
-internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformOwnedWindow, IPlatformWindowActivity
+internal sealed partial class Win32PlatformWindow(WindowsPlatformBackend backend) : IPlatformOwnedWindow, IPlatformWindowActivity,
+    IPlatformWindowFrameAppearance, IPlatformWindowPlacement
 {
     private enum WindowLifetime
     {

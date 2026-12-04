@@ -59,6 +59,48 @@ public sealed class GraphEditor : Control
     }
 
     public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
+    internal PlotNavigationOptions Navigation
+    {
+        get => _surface.Navigation;
+        set { _surface.Navigation = value; _shared.Navigation = value; }
+    }
+
+    internal bool Frame(bool selection)
+    {
+        if (_surface.IsEditing || _shared.IsEditing) { return false; }
+        if (!PlotFraming.TryFrame(Points(), _view, Navigation.FramePadding, out var view)) { return false; }
+        SetViewport(view);
+        return true;
+
+        IEnumerable<Point2D> Points()
+        {
+            if (SharedRegions is { } shared)
+            {
+                foreach (var point in PlotFraming.Shared(shared, selection ? SelectedSharedChannelId : null,
+                    selection ? SelectedSharedBoundaryId : null)) { yield return point; }
+                yield break;
+            }
+            if (selection && _selection is { } chosen && TryGetPoint(chosen, out var selected, out _))
+            {
+                yield return selected;
+                yield break;
+            }
+            foreach (var series in _series)
+            {
+                if (selection && series.Id != _selectedSeries) { continue; }
+                for (int index = 0; TryPoint(series, index, out var point, out _); index++) { yield return point; }
+                if (series is ScalarGraphSeries scalar)
+                {
+                    foreach (var point in PlotFraming.Evaluate(scalar.Function)) { yield return point; }
+                }
+                else if (series is ParametricGraphSeries parametric)
+                {
+                    yield return parametric.Curve.Start;
+                    yield return parametric.Curve.End;
+                }
+            }
+        }
+    }
     public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
@@ -384,9 +426,11 @@ public sealed class GraphEditor : Control
     private void KeyPress(object? sender, KeyEventArgs e)
     {
         if (e.Handled || _selection is not { } point || !TryGetPoint(point, out var current, out _) ||
-            !_surface.TryGetPresented(out var frame) || e.Input.Modifiers != KeyModifiers.None) { return; }
-        double x = _view.Horizontal.Width / frame.Bounds.Width;
-        double y = _view.Vertical.Width / frame.Bounds.Height;
+            !_surface.TryGetPresented(out var frame) ||
+            e.Input.Modifiers != KeyModifiers.None && !(Navigation.AxisModifiers && e.Input.Modifiers == KeyModifiers.Shift)) { return; }
+        double scale = e.Input.Modifiers == KeyModifiers.Shift ? Navigation.LargeNudge : 1;
+        double x = _view.Horizontal.Width / frame.Bounds.Width * scale;
+        double y = _view.Vertical.Width / frame.Bounds.Height * scale;
         Point2D? next = e.Input.LogicalKey switch
         {
             Key.Left => new(current.X - x, current.Y),
@@ -395,7 +439,10 @@ public sealed class GraphEditor : Control
             Key.Up => new(current.X, current.Y + y),
             _ => null
         };
-        if (next is { } destination) { e.Handled = TryMovePoint(point, destination); }
+        if (next is { } destination)
+        {
+            e.Handled = TryMovePoint(point, e.Input.Modifiers == KeyModifiers.Shift ? destination : _surface.SnapPoint(destination));
+        }
     }
 
     private static bool TryPlace(PlotFrame frame, Point2D point, out Point2D local)

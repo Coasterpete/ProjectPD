@@ -75,13 +75,16 @@ internal sealed partial class DesignerWorkspace
         int page = 0;
         Dock(body, DockSide.Top, Commands(("Declaration", () => ShowCode((declaration - 1) / linesPerPage, declaration)),
             ("Previous page", () => ShowCode(page - 1)), ("Next page", () => ShowCode(page + 1)),
-            ("Compare last edit", ShowComparison), ("API reference", ShowReference)));
+            ("Compare last edit", ShowComparison), ("API reference", ShowReference),
+            (style == CSharpFormSourceStyle.Readable ? "Fully qualified" : "Readable", () =>
+                FileCommand(() => ShowGeneratedSource(style == CSharpFormSourceStyle.Readable
+                    ? CSharpFormSourceStyle.FullyQualified : CSharpFormSourceStyle.Readable))),
+            ("Copy C#", () => Report(Root.Clipboard?.TryWriteText(source) == true ? "Copied generated C#." : "Clipboard unavailable."))));
         Dock(body, DockSide.Bottom, range);
         body.AddChild(content);
         ShowCode((declaration - 1) / linesPerPage, declaration);
-        ShowPanel("Generated C# — " + file.RelativePath, new(1030, 660), body,
-            ("Copy generated C#", () => Report(Root.Clipboard?.TryWriteText(source) == true ? "Copied generated C#." : "Clipboard unavailable.")),
-            ("Close", null));
+        _sourcePane.Child = body;
+        RevealPane("source");
 
         void ShowCode(int requestedPage, int line = 0)
         {
@@ -161,15 +164,19 @@ internal sealed partial class DesignerWorkspace
     private StackPanel CodeRows(string[] lines, int first, int end, int markStart, int markEnd)
     {
         var rows = new StackPanel();
-        var format = new TextFormat(new FontDescription(_appearance.Text.Fonts.Families.Contains("Consolas") ? "Consolas" :
-            _appearance.Text.DefaultFormat.Font.Family, 13), direction: TextDirection.LeftToRight, alignment: TextAlignment.Left);
-        var colors = _preferences.Dark ? new[] { new SolidBrush(new(127, 184, 241)), new SolidBrush(new(153, 197, 155)),
-            new SolidBrush(new(216, 166, 131)), new SolidBrush(new(195, 162, 230)) } :
-            [new SolidBrush(new(11, 73, 149)), new SolidBrush(new(47, 109, 64)), new SolidBrush(new(153, 68, 26)), new SolidBrush(new(108, 52, 136))];
+        var format = new TextFormat(_appearanceService.Code.Font, direction: TextDirection.LeftToRight, alignment: TextAlignment.Left);
+        DrawingBrush[] colors =
+        [
+            _appearanceService.Brush("CodeKeyword", 0x0B4995, 0x7FB8F1, 0x91C5FF),
+            _appearanceService.Brush("CodeComment", 0x2F6D40, 0x99C59B, 0xB2FFBD),
+            _appearanceService.Brush("CodeString", 0x99441A, 0xD8A683, 0xFFD399),
+            _appearanceService.Brush("CodeNumber", 0x6C3488, 0xC3A2E6, 0xDEB5FF)
+        ];
+        var highlight = _appearanceService.Brush("CodeHighlight", 0xDDECFC, 0x2B3E55, 0x21488D);
         for (int index = first; index < end; index++)
         {
             string line = lines[index];
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Height = 19 };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Height = Math.Max(19, format.Font.Size * 1.45) };
             row.AddChild(new TextBlock { Text = (index + 1).ToString(), Width = 56, TextFormat = format });
             int offset = 0;
             foreach (Match match in SourceTokens().Matches(line))
@@ -180,8 +187,7 @@ internal sealed partial class DesignerWorkspace
                 offset = match.Index + match.Length;
             }
             if (offset < line.Length) { Run(line[offset..], null); }
-            rows.AddChild(index >= markStart && index <= markEnd ? new Border { Child = row, Background = new SolidBrush(
-                _preferences.Dark ? new(43, 62, 85) : new(221, 236, 253)) } : row);
+            rows.AddChild(index >= markStart && index <= markEnd ? new Border { Child = row, Background = highlight } : row);
 
             void Run(string text, DrawingBrush? foreground)
             {

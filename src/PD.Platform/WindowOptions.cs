@@ -42,4 +42,5 @@ public sealed class WindowOptions
     public IPlatformWindow? Owner { get; init; }
     public WindowStartupPlacement StartupPlacement { get; init; }
     public WindowIcon? Icon { get; init; }
+    public WindowFrameColorScheme FrameColorScheme { get; init; }
 }

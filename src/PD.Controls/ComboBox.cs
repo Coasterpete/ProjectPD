@@ -230,6 +230,22 @@ public sealed partial class ControlRoot : ContentControl
     private ItemViewport? _popup;
     private InputManager? _popupInput;
     private ITextClipboard? _clipboard;
+    private double _contentScale = 1;
+
+    internal double ContentScale
+    {
+        get => _contentScale;
+        set
+        {
+            VerifyAccess();
+            VerifyMutationAllowed();
+            if (!double.IsFinite(value) || value is < 0.75 or > 2) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (_contentScale == value) { return; }
+            _contentScale = value;
+            Presenter.LocalTransform = _layer.LocalTransform = new(value, 0, 0, value, 0, 0);
+            InvalidateMeasure();
+        }
+    }
 
     public ControlRoot()
     {
@@ -249,15 +265,17 @@ public sealed partial class ControlRoot : ContentControl
 
     protected override Size2D MeasureContent(LayoutConstraint available)
     {
-        Size2D desired = base.MeasureContent(available);
-        _ = MeasureChild(_layer, available);
-        return desired;
+        var scaled = new LayoutConstraint(available.Width / _contentScale, available.Height / _contentScale);
+        Size2D desired = base.MeasureContent(scaled);
+        _ = MeasureChild(_layer, scaled);
+        return new(desired.Width * _contentScale, desired.Height * _contentScale);
     }
 
     protected override void ArrangeContent(Rect2D bounds)
     {
-        base.ArrangeContent(bounds);
-        ArrangeChild(_layer, bounds);
+        var scaled = new Rect2D(bounds.X, bounds.Y, bounds.Width / _contentScale, bounds.Height / _contentScale);
+        base.ArrangeContent(scaled);
+        ArrangeChild(_layer, scaled);
     }
 
     protected override void OnAttachedToTree(VisualTree tree)

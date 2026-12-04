@@ -28,6 +28,12 @@ public sealed record PlotPresentationOptions(NumericPresentation? HorizontalNumb
 internal sealed record PlotPresentation(string Format = "G6", bool MinorGrid = true, string HorizontalTitle = "",
     string VerticalTitle = "");
 
+internal enum PlotPointSnap { Off, Grid, Interval }
+
+internal sealed record PlotNavigationOptions(bool AxisModifiers = false, double WheelStep = 1.2,
+    bool InvertWheel = false, double FramePadding = .05, PlotPointSnap PointSnap = PlotPointSnap.Off,
+    double SnapX = 1, double SnapY = 1, double LargeNudge = 10);
+
 internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView, Action<PlotViewport> setView,
     Func<T> read, Action<T> write, Func<IEditSink?> sink, Func<Point2D, bool> choose,
     Func<T, Point2D, T> move, Action<T, T> committed, string editDescription,
@@ -41,13 +47,15 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
     internal PlotPresentation? Presentation { get; set; }
     internal PlotPresentationOptions? ReferencePresentation { get; set; }
     internal GridAppearance? GridAppearance { get; set; }
+    internal PlotNavigationOptions Navigation { get; set; } = new();
+    internal bool IsEditing => _gesture is not null;
 
     internal void Connect()
     {
         owner.AddHandler(InputEvents.PointerPressed, Press);
         owner.AddHandler(InputEvents.PointerWheel, Wheel);
-        owner.AddHandler(InputEvents.DragUpdated, (_, e) => Move(e.Position));
-        owner.AddHandler(InputEvents.DragCompleted, (_, e) => { Move(e.Position); Finish(true); });
+        owner.AddHandler(InputEvents.DragUpdated, (_, e) => Move(e.Position, e.Modifiers));
+        owner.AddHandler(InputEvents.DragCompleted, (_, e) => { Move(e.Position, e.Modifiers); Finish(true); });
         owner.AddHandler(InputEvents.DragCanceled, (_, _) => Finish(false));
         owner.AddHandler(InputEvents.KeyPressed, (_, e) =>
         {
@@ -186,18 +194,20 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         e.Handled = true;
     }
 
-    private void Move(Point2D viewport)
+    private void Move(Point2D viewport, KeyModifiers modifiers)
     {
         if (_gesture is not { } gesture) { return; }
         Point2D local = gesture.Inverse.Transform(viewport);
         if (gesture.Edit is { } edit)
         {
-            if (reportEdit is null) { edit.Update(move(edit.Original, gesture.Frame.ToGraph(local))); }
+            Point2D point = gesture.Frame.ToGraph(local);
+            if (!modifiers.HasFlag(KeyModifiers.Shift)) { point = SnapPoint(point); }
+            if (reportEdit is null) { edit.Update(move(edit.Original, point)); }
             else
             {
                 try
                 {
-                    edit.Update(move(edit.Original, gesture.Frame.ToGraph(local)));
+                    edit.Update(move(edit.Original, point));
                     reportEdit(null);
                 }
                 catch (Exception error) when (error is ArgumentException or ArithmeticException)
@@ -234,14 +244,56 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
 
     private void Wheel(object? sender, PointerEventArgs e)
     {
-        if (enabled?.Invoke() == false || _gesture is not null || e.WheelDeltaY == 0 || !TryGetPresented(out PlotFrame frame) ||
+        if (enabled?.Invoke() == false || _gesture is not null ||
+            e.WheelDeltaY == 0 && (!Navigation.AxisModifiers || e.WheelDeltaX == 0) || !TryGetPresented(out PlotFrame frame) ||
             !e.TryGetPosition(owner, out Point2D local) || !frame.Contains(local)) { return; }
-        double factor = Math.Pow(1.2, -Math.Clamp(e.WheelDeltaY, -12, 12));
+        var modifiers = e.Sample.Modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta);
+        bool horizontalPan = Navigation.AxisModifiers && (e.WheelDeltaX != 0 || modifiers == KeyModifiers.Shift);
+        double direction = Navigation.InvertWheel ? -1 : 1;
+        if (horizontalPan)
+        {
+            double units = e.WheelDeltaX != 0 ? e.WheelDeltaX : -e.WheelDeltaY;
+            if (TryShift(frame.View.Horizontal, Math.Clamp(units, -12, 12) * direction * (frame.View.Horizontal.Width / 12), out var shifted))
+            {
+                setView(frame.View with { Horizontal = shifted });
+                e.Handled = true;
+            }
+            return;
+        }
+        double factor = Math.Pow(Navigation.WheelStep, -direction * Math.Clamp(e.WheelDeltaY, -12, 12));
         Point2D anchor = frame.ToGraph(local);
-        if (Zoom(frame.View.Horizontal, anchor.X, factor, out var x) && Zoom(frame.View.Vertical, anchor.Y, factor, out var y))
+        var x = frame.View.Horizontal;
+        var y = frame.View.Vertical;
+        bool horizontalOnly = Navigation.AxisModifiers && modifiers == KeyModifiers.Control;
+        bool verticalOnly = Navigation.AxisModifiers && modifiers == (KeyModifiers.Control | KeyModifiers.Shift);
+        if ((verticalOnly || Zoom(x, anchor.X, factor, out x)) && (horizontalOnly || Zoom(y, anchor.Y, factor, out y)))
         {
             setView(new(x, y));
             e.Handled = true;
+        }
+    }
+
+    internal Point2D SnapPoint(Point2D value)
+    {
+        if (Navigation.PointSnap == PlotPointSnap.Off) { return value; }
+        if (Navigation.PointSnap == PlotPointSnap.Grid && GridAppearance is not { IsValid: true })
+        {
+            var view = readView();
+            double stepX = PlotTicks.Spacing(view.Horizontal, Recording?.Bounds.Width ?? 480, 85) / 5;
+            double stepY = PlotTicks.Spacing(view.Vertical, Recording?.Bounds.Height ?? 280, 85) / 5;
+            return new(Snap(value.X, 0, stepX), Snap(value.Y, 0, stepY));
+        }
+        if (Navigation.PointSnap == PlotPointSnap.Grid && GridAppearance is { } grid)
+        {
+            return new(Snap(value.X, grid.Origin.X + grid.Offset.X, grid.HorizontalSpacing / grid.HorizontalSubdivisions),
+                Snap(value.Y, grid.Origin.Y + grid.Offset.Y, grid.VerticalSpacing / grid.VerticalSubdivisions));
+        }
+        return new(Snap(value.X, 0, Navigation.SnapX), Snap(value.Y, 0, Navigation.SnapY));
+
+        static double Snap(double value, double origin, double step)
+        {
+            double result = Math.Round((value - origin) / step, MidpointRounding.AwayFromZero) * step + origin;
+            return double.IsFinite(result) ? result : value;
         }
     }
 
@@ -536,16 +588,22 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
 
 internal static class PlotTicks
 {
-    internal static (ImmutableArray<double> Major, ImmutableArray<double> Minor) Create(ParameterInterval axis, double pixels,
-        double minimumLabelSpacing = 85)
+    internal static double Spacing(ParameterInterval axis, double pixels, double minimumLabelSpacing)
     {
         double divisions = Math.Clamp(Math.Floor(pixels / minimumLabelSpacing), 2, 12);
         double raw = axis.Width / divisions;
-        if (raw <= 0 || !double.IsFinite(raw)) { return ([axis.Minimum, axis.Maximum], []); }
+        if (raw <= 0 || !double.IsFinite(raw)) { return raw; }
         double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
         double normalized = raw / magnitude;
         double step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-        if (!(step > 0 && double.IsFinite(step))) { step = raw; }
+        return step > 0 && double.IsFinite(step) ? step : raw;
+    }
+
+    internal static (ImmutableArray<double> Major, ImmutableArray<double> Minor) Create(ParameterInterval axis, double pixels,
+        double minimumLabelSpacing = 85)
+    {
+        double step = Spacing(axis, pixels, minimumLabelSpacing);
+        if (step <= 0 || !double.IsFinite(step)) { return ([axis.Minimum, axis.Maximum], []); }
         var major = AtSpacing(step);
         var minor = AtSpacing(step / 5).Where(value => !major.Contains(value)).ToImmutableArray();
         return (major.Length > 1 ? major : [axis.Minimum, axis.Maximum], minor);

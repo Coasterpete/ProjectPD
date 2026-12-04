@@ -102,6 +102,7 @@ public sealed class DragEventArgs : RoutedEventArgs
         Position = new(sample.X, sample.Y);
         _snapshot = snapshot;
         CancelReason = reason;
+        Modifiers = sample.Modifiers;
     }
 
     public PointerId PointerId { get; }
@@ -109,6 +110,7 @@ public sealed class DragEventArgs : RoutedEventArgs
     public Point2D StartPosition { get; }
     public Point2D Position { get; }
     public PointerChangeReason? CancelReason { get; }
+    internal KeyModifiers Modifiers { get; }
 
     public bool TryGetPosition(Visual? relativeTo, out Point2D point) =>
         InputCoordinates.TryConvert(_snapshot, relativeTo, Position, out point);

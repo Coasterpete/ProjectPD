@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PD.Controls;
 using PD.Core;
+using PD.Designer.App;
 using PD.Geometry;
 using PD.Input;
 using PD.Layout;
@@ -19,6 +20,66 @@ public sealed class WindowsWorkspaceTests
 {
     public TestContext TestContext { get; set; } = null!;
     private void OnUiThread(Action action) => RunOnDesktopThread(TestContext, action);
+
+    [TestMethod]
+    public void DesignerFrameAndPlacementContractsUseWindowBackend()
+    {
+        OnUiThread(() =>
+        {
+            using var backend = CreateBackend();
+            var appearance = WindowsPlatform.GetAppearanceService(backend);
+            Assert.IsTrue(Enum.IsDefined(appearance.Current.ColorScheme));
+            using var window = backend.CreateWindow(new()
+            {
+                InitialClientSize = new(420, 320), StartupPlacement = WindowStartupPlacement.CenterScreen,
+                FrameColorScheme = WindowFrameColorScheme.Dark
+            });
+            var frame = (IPlatformWindowFrameAppearance)window;
+            var placement = (IPlatformWindowPlacement)window;
+            Assert.AreEqual(WindowFrameColorScheme.Dark, frame.FrameColorScheme);
+            frame.FrameColorScheme = WindowFrameColorScheme.Light;
+            Assert.AreEqual(WindowFrameColorScheme.Light, frame.FrameColorScheme);
+            string token = placement.CaptureRestoreState();
+            Assert.IsFalse(placement.TryRestoreState("win32:9:0:0:400:300:0"));
+            Assert.IsFalse(placement.TryRestoreState("win32:1:1000000:1000000:1000500:1000500:0"));
+            Assert.AreEqual(token, placement.CaptureRestoreState());
+            Assert.IsTrue(placement.TryRestoreState(token));
+            Assert.IsFalse(window.IsVisible);
+            Assert.AreEqual(token, placement.CaptureRestoreState());
+        });
+    }
+
+    [TestMethod]
+    public void DesignerPreferencesOpensAsOwnedWindowAndCancelDoesNotWriteSettings()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"pd-m7-dialog-{Guid.NewGuid():N}", "settings.json");
+        OnUiThread(() =>
+        {
+            using var backend = CreateBackend();
+            using var owner = backend.CreateWindow(new());
+            using var workspace = new DesignerWorkspace(backend.Dispatcher, new DesignerAppearance(), path);
+            workspace.AttachFileCommands(backend, owner, WindowsPlatform.GetFileDialogService(), confirmOnClose: false);
+            owner.IsVisible = true;
+            typeof(DesignerWorkspace).GetMethod("ShowPreferences",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(workspace, ["Appearance"]);
+            var field = typeof(DesignerWorkspace).GetField("_dialogWindow",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            Assert.IsInstanceOfType<IPlatformOwnedWindow>(field.GetValue(workspace));
+            var modal = (IPlatformOwnedWindow)field.GetValue(workspace)!;
+            Assert.AreSame(owner, modal.Owner);
+            modal.Close();
+            backend.Dispatcher.Post(backend.Dispatcher.RequestStop);
+            backend.Dispatcher.Run();
+            Assert.IsNull(field.GetValue(workspace));
+            Assert.IsFalse(File.Exists(path));
+        });
+        string directory = Path.GetDirectoryName(path)!;
+        if (Directory.Exists(directory))
+        {
+            foreach (string file in Directory.EnumerateFiles(directory)) { File.Delete(file); }
+            Directory.Delete(directory);
+        }
+    }
 
     [TestMethod]
     public void CustomChromeTracksLogicalConstraintsAndUsesNativeResizeHitTesting()

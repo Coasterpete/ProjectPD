@@ -231,6 +231,28 @@ public sealed class WindowsInputTests
             Point client = new() { X = (int)(18 * window.ScaleFactor), Y = (int)(25 * window.ScaleFactor) };
             Point screen = client;
             Assert.AreNotEqual(0, NativeMethods.ClientToScreen(window.Handle, ref screen));
+            if (NativeMethods.WindowFromPoint(screen) != window.Handle)
+            {
+                // Full-screen applications can cover the first monitor, including topmost test windows.
+                // Place only this fixture on another available work area, with no activation.
+                var workAreas = new List<Rect>();
+                Assert.AreNotEqual(0, EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+                {
+                    var info = new Win32Window.MonitorInfo { Size = (uint)Marshal.SizeOf<Win32Window.MonitorInfo>() };
+                    if (NativeMethods.GetMonitorInfoW(monitor, ref info) != 0) { workAreas.Add(info.Work); }
+                    return 1;
+                }, 0));
+                foreach (var bounds in workAreas.Where(area => screen.X < area.Left || screen.X >= area.Right ||
+                             screen.Y < area.Top || screen.Y >= area.Bottom))
+                {
+                    Assert.AreNotEqual(0, NativeMethods.SetWindowPos(window.Handle, 0, bounds.Left + 55, bounds.Top + 55,
+                        0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate));
+                    client = new() { X = (int)(18 * window.ScaleFactor), Y = (int)(25 * window.ScaleFactor) };
+                    screen = client;
+                    Assert.AreNotEqual(0, NativeMethods.ClientToScreen(window.Handle, ref screen));
+                    if (NativeMethods.WindowFromPoint(screen) == window.Handle) { Paint(window.Handle); break; }
+                }
+            }
             Assert.AreEqual(window.Handle, NativeMethods.WindowFromPoint(screen));
             var wheel = new List<(Point2D Point, double X, double Y)>();
             item.AddHandler(InputEvents.PointerWheel,
@@ -379,6 +401,11 @@ public sealed class WindowsInputTests
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint SendMessageW(nint hwnd, uint message, nuint parameter, nint detail);
+
+    private delegate int MonitorCallback(nint monitor, nint dc, nint bounds, nint data);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint data);
 
     [DllImport("gdi32.dll", ExactSpelling = true)]
     private static extern uint GetPixel(nint dc, int x, int y);

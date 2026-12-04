@@ -25,6 +25,17 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
             case DesignEdit.Delete delete:
                 Delete(delete.Ids);
                 break;
+            case DesignEdit.InsertFragment fragment:
+                var names = UsedNames();
+                var selection = ImmutableArray.CreateBuilder<Guid>(fragment.Children.Length);
+                foreach (var (site, child) in fragment.Children)
+                {
+                    var copy = Clone(child.Element, names);
+                    Insert(site, copy, child.Properties, false);
+                    selection.Add(copy.Id);
+                }
+                Selection = selection.MoveToImmutable();
+                break;
             case DesignEdit.Duplicate duplicate:
                 Duplicate(duplicate);
                 break;

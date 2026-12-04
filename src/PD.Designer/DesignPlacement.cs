@@ -3,6 +3,7 @@ using PD.Controls;
 using PD.Core;
 using PD.Geometry;
 using PD.Layout;
+using PD.Rendering;
 
 namespace PD.Designer;
 
@@ -10,10 +11,16 @@ internal sealed record DesignDrop(DesignChildSite Site, ImmutableDictionary<stri
     LayoutElement? Parent, Rect2D Preview, Rect2D? Footprint, string Label,
     ImmutableDictionary<string, DesignValue> InitialProperties, LineSegment2D[] Guides);
 
+internal sealed record DesignerInteractionOptions(double? VerticalSpacing = null, Point2D Origin = default,
+    bool MatchVisibleGrid = false, bool ContainerEdges = true, bool SiblingEdges = true, bool Centers = true,
+    bool EqualSpacing = false, double SmallNudge = 1, double LargeNudge = 10, bool NudgeByGrid = false,
+    bool WheelScrolls = false, double WheelStep = 1.18);
+
 internal static class DesignPlacement
 {
     internal static DesignDrop? Find(DesignerSession session, Point2D point, string typeId,
-        Guid? moving, DesignerSurfaceOptions options, bool bypass, double zoom, double displayScale)
+        Guid? moving, DesignerSurfaceOptions options, bool bypass, double zoom, double displayScale,
+        DesignerInteractionOptions? interaction = null, GridAppearance? gridAppearance = null)
     {
         var document = session.Document;
         var design = session.Realization;
@@ -73,7 +80,8 @@ internal static class DesignPlacement
                             size = new(sourcePlacement.LocalBounds.Width, sourcePlacement.LocalBounds.Height);
                         }
                         var rectangle = new Rect2D(local.X, local.Y, size.Width, size.Height);
-                        var snap = Snap(design, parent, children, rectangle, options, bypass, zoom, displayScale, content);
+                        var snap = Snap(design, parent, children, rectangle, options, bypass, zoom, displayScale, content,
+                            interaction, gridAppearance);
                         preview = new(rectangle.X + snap.Delta.X, rectangle.Y + snap.Delta.Y, rectangle.Width, rectangle.Height);
                         guides = snap.Guides;
                         room = preview;
@@ -360,11 +368,12 @@ internal static class DesignPlacement
 
     internal static (Vector2D Delta, LineSegment2D[] Guides) Snap(DesignRealization design, LayoutElement parent,
         IEnumerable<DesignChild> siblings, Rect2D bounds, DesignerSurfaceOptions options, bool bypass, double zoom,
-        double scale, Rect2D content)
+        double scale, Rect2D content, DesignerInteractionOptions? interaction = null, GridAppearance? gridAppearance = null)
     {
         if (bypass) { return (default, []); }
-        double gridX = options.SnapToGrid ? Round(bounds.X - content.X, options.GridSpacing) + content.X - bounds.X : 0;
-        double gridY = options.SnapToGrid ? Round(bounds.Y - content.Y, options.GridSpacing) + content.Y - bounds.Y : 0;
+        var lattice = Lattice(design, parent, options, interaction, gridAppearance, content);
+        double gridX = options.SnapToGrid ? SnapAxis(bounds.X, lattice.Origin.X, lattice.Step.X) - bounds.X : 0;
+        double gridY = options.SnapToGrid ? SnapAxis(bounds.Y, lattice.Origin.Y, lattice.Step.Y) - bounds.Y : 0;
         if (!options.SnapToAlignment || !design.Snapshot.TryGetPlacement(parent, out var parentPlacement))
         {
             return (new(gridX, gridY), []);
@@ -375,13 +384,22 @@ internal static class DesignPlacement
         double pixelsY = double.Hypot(transform.M12, transform.M22) * zoom * scale;
         var guideX = (Distance: double.PositiveInfinity, Delta: 0d, Target: 0d);
         var guideY = guideX;
-        Compare(content);
+        if (interaction?.ContainerEdges != false) { Compare(content); }
+        List<Rect2D>? otherBounds = interaction?.EqualSpacing == true ? [] : null;
         foreach (var sibling in siblings)
         {
             if (TryBounds(design.Snapshot, design.Visuals[sibling.Element.Id], parent, out var siblingBounds))
             {
-                Compare(siblingBounds);
+                if (interaction?.SiblingEdges != false) { Compare(siblingBounds); }
+                otherBounds?.Add(siblingBounds);
             }
+        }
+        if (otherBounds is { Count: >= 2 })
+        {
+            EqualGaps(otherBounds.Where(other => other.Y <= bounds.Bottom && other.Bottom >= bounds.Y)
+                .Select(other => (other.X, other.Right)), bounds.X, bounds.Width, pixelsX, ref guideX);
+            EqualGaps(otherBounds.Where(other => other.X <= bounds.Right && other.Right >= bounds.X)
+                .Select(other => (other.Y, other.Bottom)), bounds.Y, bounds.Height, pixelsY, ref guideY);
         }
 
         var guides = new List<LineSegment2D>(2);
@@ -402,8 +420,10 @@ internal static class DesignPlacement
             if (pixels <= 0 || !double.IsFinite(pixels)) { return; }
             for (int from = 0; from < 3; from++)
             {
+                if (from == 1 && interaction?.Centers == false) { continue; }
                 for (int to = 0; to < 3; to++)
                 {
+                    if (to == 1 && interaction?.Centers == false) { continue; }
                     double edge = target + size * (to / 2d);
                     double delta = edge - (moving + extent * (from / 2d));
                     double distance = Math.Abs(delta) * pixels;
@@ -414,12 +434,60 @@ internal static class DesignPlacement
                 }
             }
         }
+
+        void EqualGaps(IEnumerable<(double Start, double End)> ranges, double moving, double extent, double pixels,
+            ref (double Distance, double Delta, double Target) guide)
+        {
+            if (pixels <= 0 || !double.IsFinite(pixels)) { return; }
+            (double Start, double End)? before = null;
+            foreach (var after in ranges.OrderBy(range => range.Start))
+            {
+                if (before is { } prior && after.Start >= prior.End)
+                {
+                    double gap = after.Start - prior.End;
+                    Test(prior.Start - gap - extent, ref guide);
+                    Test(after.End + gap, ref guide);
+                    if (gap >= extent) { Test(prior.End + (gap - extent) / 2, ref guide); }
+                }
+                before = after;
+            }
+
+            void Test(double target, ref (double Distance, double Delta, double Target) best)
+            {
+                double delta = target - moving, distance = Math.Abs(delta) * pixels;
+                if (distance <= options.AlignmentThresholdPixels && distance < best.Distance)
+                {
+                    best = (distance, delta, target);
+                }
+            }
+        }
+    }
+
+    internal static (Point2D Origin, Vector2D Step) Lattice(DesignRealization design, LayoutElement parent,
+        DesignerSurfaceOptions options, DesignerInteractionOptions? interaction, GridAppearance? grid, Rect2D content)
+    {
+        if (interaction?.MatchVisibleGrid == true && grid is { IsValid: true } &&
+            design.Snapshot.TryGetPlacement(parent, out var placement) &&
+            placement.LocalToViewport is { M11: 1, M22: 1, M12: 0, M21: 0 } translation)
+        {
+            return (new(grid.Origin.X + grid.Offset.X - translation.OffsetX, grid.Origin.Y + grid.Offset.Y - translation.OffsetY),
+                new(grid.HorizontalSpacing / grid.HorizontalSubdivisions, grid.VerticalSpacing / grid.VerticalSubdivisions));
+        }
+        Point2D origin = interaction?.Origin ?? default;
+        return (new(content.X + origin.X, content.Y + origin.Y), new(options.GridSpacing, interaction?.VerticalSpacing ?? options.GridSpacing));
+    }
+
+    private static double SnapAxis(double coordinate, double origin, double spacing)
+    {
+        double rounded = Round(coordinate - origin, spacing) + origin;
+        return double.IsFinite(rounded) ? rounded : coordinate;
     }
 
     internal static double Round(double coordinate, double spacing)
     {
         double units = coordinate / spacing;
-        return double.IsFinite(units) ? Math.Round(units, MidpointRounding.AwayFromZero) * spacing : coordinate;
+        double rounded = Math.Round(units, MidpointRounding.AwayFromZero) * spacing;
+        return double.IsFinite(rounded) ? rounded : coordinate;
     }
 
     internal static Rect2D Inset(Rect2D bounds, Thickness inset) =>

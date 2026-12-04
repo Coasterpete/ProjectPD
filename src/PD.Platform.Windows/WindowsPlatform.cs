@@ -12,6 +12,13 @@ public static class WindowsPlatform
 
     public static IFileDialogService GetFileDialogService() => new Win32FileDialogService();
 
+    public static IPlatformAppearanceService GetAppearanceService(IPlatformBackend backend)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        return backend is WindowsPlatformBackend windows ? windows.Appearance :
+            throw new ArgumentException("Use a ProjectPD Windows backend.", nameof(backend));
+    }
+
     public static bool ClientAnimationsEnabled =>
         NativeMethods.SystemParametersInfoW(SpiGetClientAreaAnimation, 0, out int enabled, 0) != 0 && enabled != 0;
 

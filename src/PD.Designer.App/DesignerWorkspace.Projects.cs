@@ -88,6 +88,7 @@ internal sealed partial class DesignerWorkspace
         _surface.FitToView();
         _projectOpenTabs[startup.Id] = prepared;
         RefreshProjectTabs();
+        RememberRecent(project.Path);
         Report("Opened project " + project.Manifest.Name);
     }
 

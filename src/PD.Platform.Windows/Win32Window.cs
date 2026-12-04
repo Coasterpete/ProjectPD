@@ -462,6 +462,9 @@ internal sealed partial class Win32Window(
                     }
 
                     return 0;
+                case 0x0015 or 0x001A or 0x031E or 0x0320 when window is { _destroying: false }:
+                    window._backend?.RefreshAppearance();
+                    break;
                 case WmPaint when window?._rendering is { } attachment:
                     if (window._input is null) { window.Paint(hwnd, attachment); }
                     else { InteractionDispatch.Current.Run(() => window.Paint(hwnd, attachment)); }

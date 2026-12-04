@@ -392,7 +392,7 @@ internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false,
         };
     }
 
-    private DesignElement Element(JsonElement json, string path, int depth)
+    internal DesignElement Element(JsonElement json, string path, int depth)
     {
         if (++_elements > FormatRules.MaximumElements || depth > FormatRules.MaximumElementDepth)
         {
@@ -512,7 +512,7 @@ internal sealed class DocumentWriter(BinaryAssets binary, bool advanced = false,
         json.WriteEndObject();
     }
 
-    private void Element(Utf8JsonWriter json, DesignElement element, string path, int depth)
+    internal void Element(Utf8JsonWriter json, DesignElement element, string path, int depth)
     {
         ArgumentNullException.ThrowIfNull(element);
         if (element.Children.IsDefault) { throw FormatRules.Fail("PD1001", path, "The child array is uninitialized."); }

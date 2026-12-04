@@ -85,6 +85,13 @@ internal sealed partial class DesignerWorkspace
         _backend = backend;
         _owner = owner;
         _dialogs = dialogs;
+        _systemAppearance = WindowsPlatform.GetAppearanceService(backend);
+        _systemAppearance.Changed += SystemAppearanceChanged;
+        SystemAppearanceChanged(this, EventArgs.Empty);
+        if (owner is IPlatformWindowPlacement placement && _preferences.MainPlacement is { } state)
+        {
+            _ = placement.TryRestoreState(state);
+        }
         if (confirmOnClose)
         {
             owner.Closing += (_, args) =>
@@ -103,22 +110,16 @@ internal sealed partial class DesignerWorkspace
                 }
             };
         }
+        owner.Closing += (_, args) =>
+        {
+            if (!args.Cancel && owner is IPlatformWindowPlacement position && _settings is not null)
+            {
+                try { _preferences = _preferences with { MainPlacement = position.CaptureRestoreState() }; }
+                catch (System.ComponentModel.Win32Exception error) { Report(error.Message); }
+            }
+        };
         RefreshDocumentTitle();
     }
-
-    private ImmutableArray<MenuItem> FileMenu() =>
-    [
-        Menu("New design", NewDesign),
-        Menu("Open…", () => FileCommand(OpenDesign)),
-        Menu("Save", () => FileCommand(() => SaveDesign(false))),
-        Menu("Save As…", () => FileCommand(() => SaveDesign(true))),
-        Menu("Close design", () => FileCommand(() => ReplaceIfConfirmed(() => InstallNewDesign(open: false)))),
-        Menu("Import image resource…", () => FileCommand(ImportRaster)),
-        Menu("Asset licenses…", () => FileCommand(EditAssetLicenses)),
-        Menu("Generated source…", () => FileCommand(() => ShowGeneratedSource(CSharpFormSourceStyle.FullyQualified))),
-        Menu("Readable generated source…", () => FileCommand(() => ShowGeneratedSource(CSharpFormSourceStyle.Readable))),
-        Menu("Export C#…", () => FileCommand(() => ExportApplication(newProject: false)))
-    ];
 
     private ImmutableArray<MenuItem> ApplicationMenu() =>
     [
@@ -234,6 +235,11 @@ internal sealed partial class DesignerWorkspace
         if (_owner is null || _dialogs is null) { return; }
         string? path = _dialogs.ShowOpenFile(_owner, FormPicker("Open ProjectPD design"));
         if (path is null) { return; }
+        OpenDesignPath(path);
+    }
+
+    private void OpenDesignPath(string path)
+    {
         // Parse before asking to discard anything. A realization is prepared before publishing the candidate.
         var loaded = _files.Open(path);
         ReplaceIfConfirmed(() =>
@@ -249,6 +255,7 @@ internal sealed partial class DesignerWorkspace
             }
             LeaveAuthoredProject();
             InstallDocument(loaded.Document, open: true, Path.GetFullPath(path), loaded.Fingerprint);
+            RememberRecent(path);
             Report("Opened " + Path.GetFileName(path));
         });
     }
@@ -280,6 +287,7 @@ internal sealed partial class DesignerWorkspace
         string hash = _files.Save(path, _session.Document, expected);
         MarkSaved(path, hash);
         Report("Saved " + Path.GetFileName(path));
+        RememberRecent(path);
         return true;
     }
 
@@ -605,7 +613,11 @@ internal sealed partial class DesignerWorkspace
         }
     }
 
-    private void ShowPanel(string title, WindowSize size, LayoutElement body, params (string Label, Action? Action)[] choices)
+    private void ShowPanel(string title, WindowSize size, LayoutElement body, params (string Label, Action? Action)[] choices) =>
+        ShowOwnedPanel(title, size, body, null, null, [.. choices.Select(choice => (choice.Label, choice.Action, true))]);
+
+    private void ShowOwnedPanel(string title, WindowSize size, LayoutElement body, Action? closed,
+        LayoutElement? focus, params (string Label, Action? Action, bool Close)[] choices)
     {
         if (_backend is null || _owner is null || _modalOpen) { return; }
         var window = (IPlatformOwnedWindow)_backend.CreateWindow(new WindowOptions
@@ -614,8 +626,19 @@ internal sealed partial class DesignerWorkspace
             StartupPlacement = WindowStartupPlacement.CenterOwner
         });
         var root = new ControlRoot { TextServices = _appearance.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
+        _dialogRoot = root;
+        _dialogWindow = window;
         ApplyShellTheme(root);
+        bool preferences = title == "Preferences";
+        if (preferences && _preferences.PreferencesPlacement is { } restore && window is IPlatformWindowPlacement position)
+        {
+            _ = position.TryRestoreState(restore);
+        }
         var content = new DockPanel { Padding = new(10) };
+        foreach (var plot in Descendants(body).Prepend(body).OfType<Control>().Where(control => control is GraphEditor or TimelineEditor))
+        {
+            ConfigurePlot(plot);
+        }
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Height = 34 };
         Dock(content, DockSide.Bottom, actions);
         content.AddChild(body);
@@ -624,7 +647,11 @@ internal sealed partial class DesignerWorkspace
         foreach (var choice in choices)
         {
             Action? selected = choice.Action;
-            actions.AddChild(ActionButton(choice.Label, new(() => { result = selected; window.Close(); })));
+            actions.AddChild(ActionButton(choice.Label, new(() =>
+            {
+                if (choice.Close) { result = selected; window.Close(); }
+                else { selected?.Invoke(); }
+            })));
         }
         root.AddHandler(InputEvents.KeyPressed, (_, args) =>
         {
@@ -638,6 +665,14 @@ internal sealed partial class DesignerWorkspace
         {
             presentation = WindowsRetainedRendering.Attach(window, tree, SkiaRendering.CreateCpuRenderer(),
                 DesignerAppearance.Background, input, enableAccessibility: true);
+            if (preferences && window is IPlatformWindowPlacement placement)
+            {
+                window.Closing += (_, _) =>
+                {
+                    try { _pendingPreferencesPlacement = placement.CaptureRestoreState(); }
+                    catch (System.ComponentModel.Win32Exception error) { Report(error.Message); }
+                };
+            }
             window.Closed += (_, _) => _dispatcher.Post(() =>
             {
                 if (!ready) { return; }
@@ -646,15 +681,20 @@ internal sealed partial class DesignerWorkspace
                 tree.Dispose();
                 window.Dispose();
                 _modalOpen = false;
-                if (!_disposed) { result?.Invoke(); }
+                _dialogRoot = null;
+                _dialogWindow = null;
+                if (!_disposed) { try { result?.Invoke(); } finally { closed?.Invoke(); } }
             });
             _modalOpen = true;
             _ = window.ShowDialogAsync();
             ready = true;
+            if (focus is Control control) { _dispatcher.Post(() => { if (ReferenceEquals(_dialogRoot, root)) { control.TryFocus(); } }); }
         }
         catch
         {
             _modalOpen = false;
+            _dialogRoot = null;
+            _dialogWindow = null;
             presentation?.Dispose();
             input.Dispose();
             tree.Dispose();

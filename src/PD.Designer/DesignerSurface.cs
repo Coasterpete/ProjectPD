@@ -30,6 +30,69 @@ public sealed partial class DesignerSurface : LayoutElement
     private DesignerView _view = new(1, new(24, 24));
     private DesignerSurfaceOptions _options = new(new(249, 249, 251));
     private double _displayScale = 1;
+    private double _interfaceScale = 1;
+    private DesignerAdornments _adornmentPalette = new();
+    private DrawingBrush? _artboardPaint;
+    internal ControlTextServices? AdornmentText { get; set; }
+
+    internal void SetAdornments(DesignerAdornments palette, DrawingBrush? artboardPaint)
+    {
+        _adornmentPalette = palette;
+        _artboardPaint = artboardPaint;
+        InvalidateRender();
+        _layer.InvalidateRender();
+        _adornments.InvalidateRender();
+    }
+
+    internal double InterfaceScale
+    {
+        get => _interfaceScale;
+        set
+        {
+            if (!double.IsFinite(value) || value is < 0.75 or > 2) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (_interfaceScale == value) { return; }
+            CancelGesture();
+            _interfaceScale = value;
+            _layer.LocalTransform = Camera;
+            InvalidateRender();
+            _layer.InvalidateRender();
+            _adornments.InvalidateRender();
+        }
+    }
+
+    private double LocalZoom => _view.Zoom / _interfaceScale;
+    internal DesignerInteractionOptions InteractionOptions { get; set; } = new();
+    internal bool UseDesignerKeymap { get; set; }
+    private double HandleExtent => UseDesignerKeymap ? HandleSize / (_displayScale * _interfaceScale) : HandleSize;
+
+    internal void CenterView(double zoom)
+    {
+        Size2D size = _session.Realization.Snapshot.ViewportSize;
+        double local = zoom / _interfaceScale;
+        View = new(zoom, new((_surfaceSize.Width - size.Width * local) / 2, (_surfaceSize.Height - size.Height * local) / 2));
+    }
+
+    internal bool FitSelection()
+    {
+        var realization = _session.Realization;
+        var areas = _session.SelectedIds.Select(id => realization.Visuals.GetValueOrDefault(id))
+            .Where(visual => visual is not null)
+            .Select(visual => realization.Snapshot.TryGetPlacement(visual!, out var placement) && placement.IsVisible
+                ? realization.Snapshot.GetClippedBounds(visual!, placement.LocalBounds) : default)
+            .Where(bounds => bounds.Width > 0 && bounds.Height > 0).ToArray();
+        if (areas.Length == 0 || _surfaceSize.Width <= 0 || _surfaceSize.Height <= 0) { return false; }
+        double left = areas.Min(area => area.X), top = areas.Min(area => area.Y);
+        double right = areas.Max(area => area.Right), bottom = areas.Max(area => area.Bottom);
+        double view = Math.Clamp(Math.Min(Math.Max(1, _surfaceSize.Width - 48) / (right - left),
+            Math.Max(1, _surfaceSize.Height - 48) / (bottom - top)) * _interfaceScale, MinimumZoom, MaximumZoom);
+        double local = view / _interfaceScale;
+        View = new(view, new((_surfaceSize.Width - (right - left) * local) / 2 - left * local,
+            (_surfaceSize.Height - (bottom - top) * local) / 2 - top * local));
+        return true;
+    }
+
+    internal DesignDrop? FindClipboardDrop(Point2D document, string type) =>
+        DesignPlacement.Find(_session, document, type, null, Options, false, View.Zoom, DisplayScale, InteractionOptions, ArtboardGrid);
     private Size2D _surfaceSize;
     private bool _showRulers;
     private bool _showLayoutGuides;
@@ -143,9 +206,10 @@ public sealed partial class DesignerSurface : LayoutElement
         WindowSize size = _session.Document.Window.ClientSize;
         double scale = Math.Min(Math.Max(1, _surfaceSize.Width - 48) / size.Width,
             Math.Max(1, _surfaceSize.Height - 48) / size.Height);
-        scale = Math.Clamp(scale, MinimumZoom, MaximumZoom);
-        View = new(scale, new((_surfaceSize.Width - size.Width * scale) / 2,
-            (_surfaceSize.Height - size.Height * scale) / 2));
+        scale = Math.Clamp(scale * _interfaceScale, MinimumZoom, MaximumZoom);
+        double local = scale / _interfaceScale;
+        View = new(scale, new((_surfaceSize.Width - size.Width * local) / 2,
+            (_surfaceSize.Height - size.Height * local) / 2));
         return true;
     }
 
@@ -246,12 +310,14 @@ public sealed partial class DesignerSurface : LayoutElement
         ArrangeChild(_adornments, bounds);
     }
 
-    private SolidBrush _workspacePaint = new(new(218, 221, 225));
+    private DrawingBrush _workspacePaint = new SolidBrush(new(218, 221, 225));
 
-    internal void SetWorkspacePaint(ColorRgba32 paint)
+    internal void SetWorkspacePaint(ColorRgba32 paint) => SetWorkspaceBrush(new SolidBrush(paint));
+
+    internal void SetWorkspaceBrush(DrawingBrush paint)
     {
-        if (_workspacePaint.Color == paint) { return; }
-        _workspacePaint = new(paint);
+        if (Equals(_workspacePaint, paint)) { return; }
+        _workspacePaint = paint;
         InvalidateRender();
     }
 
@@ -348,7 +414,7 @@ public sealed partial class DesignerSurface : LayoutElement
         _adornments.InvalidateRender();
     }
 
-    private Affine2D Camera => new(_view.Zoom, 0, 0, _view.Zoom, _view.Pan.X, _view.Pan.Y);
+    private Affine2D Camera => new(LocalZoom, 0, 0, LocalZoom, _view.Pan.X, _view.Pan.Y);
 
     private Artboard NewArtboard() => new(this, _session.Realization)
     {
@@ -386,8 +452,6 @@ public sealed partial class DesignerSurface : LayoutElement
 
     private sealed class Artboard : LayoutElement
     {
-        private static readonly SolidBrush HintPaper = new(new(239, 246, 250, 220));
-        private static readonly SolidBrush HintInk = new(new(65, 86, 107));
         private readonly DesignerSurface _owner;
         private readonly DrawingCommandList _commands;
         private readonly (VisualPlacement Placement, string Text)[] _hints;
@@ -411,10 +475,10 @@ public sealed partial class DesignerSurface : LayoutElement
         protected override void OnRender(DrawingContext context, Rect2D bounds)
         {
             var owner = _owner;
-            context.FillRectangle(bounds, new SolidBrush(owner.Options.Background));
+            context.FillRectangle(bounds, owner._artboardPaint ?? new SolidBrush(owner.Options.Background));
             if (owner.Options.ShowGrid) { context.DrawGrid(bounds, owner._artboardGrid); }
             context.DrawCommands(_commands);
-            if (owner._session.Services.TextServices is { } services)
+            if ((owner.AdornmentText ?? owner._session.Services.TextServices) is { } services)
             {
                 foreach (var (placement, hint) in _hints)
                 {
@@ -425,15 +489,15 @@ public sealed partial class DesignerSurface : LayoutElement
                     var badge = new Rect2D(area.X + (area.Width - ink.Width) / 2 - 6,
                         area.Y + (area.Height - ink.Height) / 2 - 4, ink.Width + 12, ink.Height + 8);
                     context.PushTransform(placement.LocalToViewport);
-                    context.FillRectangle(badge, HintPaper);
-                    context.DrawText(text, new(badge.X + 6 - ink.X, badge.Y + 4 - ink.Y), HintInk);
+                    context.FillRectangle(badge, owner._adornmentPalette.HintBackground);
+                    context.DrawText(text, new(badge.X + 6 - ink.X, badge.Y + 4 - ink.Y), owner._adornmentPalette.HintText);
                     context.Pop();
                 }
             }
             if (owner.ShowRulers)
             {
-                var ruler = new SolidBrush(new(221, 228, 234));
-                var tick = new SolidBrush(new(57, 74, 91));
+                var ruler = owner._adornmentPalette.RulerBackground;
+                var tick = owner._adornmentPalette.RulerTick;
                 double thickness = 13 / owner.View.Zoom;
                 var tickSpacing = Math.Pow(10, Math.Floor(Math.Log10(48 / owner.View.Zoom)));
                 double interval = tickSpacing * (tickSpacing * owner.View.Zoom < 24 ? 5 : 2);

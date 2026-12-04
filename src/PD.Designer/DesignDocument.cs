@@ -72,6 +72,7 @@ public abstract record DesignEdit
         bool ReplaceOccupied = false) : DesignEdit;
 
     public sealed record Delete(ImmutableArray<Guid> Ids) : DesignEdit;
+    internal sealed record InsertFragment(ImmutableArray<(DesignChildSite Site, DesignChild Child)> Children) : DesignEdit;
     public sealed record Duplicate(ImmutableArray<Guid> Ids) : DesignEdit
     {
         internal ImmutableDictionary<Guid, Point2D>? CanvasPositions { get; init; }

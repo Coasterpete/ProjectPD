@@ -76,11 +76,12 @@ internal static class Program
         {
             Title = "PD Designer",
             InitialClientSize = new(1280, 780),
-            MinimumClientSize = new(900, 560)
+            MinimumClientSize = new(900, 560),
+            StartupPlacement = WindowStartupPlacement.CenterScreen
         });
 
         using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance(),
-            args.Length == 0 ? WorkspacePreferences.UserPath : null);
+            args.Length == 0 ? Path.Combine(Path.GetDirectoryName(WorkspacePreferences.UserPath)!, "settings.json") : null);
         workspace.Root.Clipboard = WindowsPlatform.GetClipboard(window);
         workspace.AttachFileCommands(backend, window, WindowsPlatform.GetFileDialogService(), confirmOnClose: !smoke);
         if (probe is not null) { workspace.EnableDesktopProbe(); }

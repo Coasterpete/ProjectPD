@@ -105,6 +105,43 @@ public sealed class TimelineEditor : Control
     }
 
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
+    internal PlotNavigationOptions Navigation
+    {
+        get => _surface.Navigation;
+        set { _surface.Navigation = value with { PointSnap = PlotPointSnap.Off }; _shared.Navigation = value; }
+    }
+
+    internal bool Frame(bool selection)
+    {
+        if (_surface.IsEditing || _shared.IsEditing) { return false; }
+        if (!PlotFraming.TryFrame(Points(), _view, Navigation.FramePadding, out var view)) { return false; }
+        SetViewport(view);
+        return true;
+
+        IEnumerable<Point2D> Points()
+        {
+            if (SharedRegions is { } shared)
+            {
+                foreach (var point in PlotFraming.Shared(shared, selection ? SelectedSharedChannelId : null,
+                    selection ? SelectedSharedBoundaryId : null)) { yield return point; }
+                yield break;
+            }
+            foreach (var channel in _channels)
+            {
+                if (selection && _selection is { } chosen && chosen.ChannelId != channel.Id) { continue; }
+                if (selection && _selection is { Kind: TimelineSelectionKind.Keyframe } key)
+                {
+                    foreach (var item in channel.Keys.Where(item => item.Id == key.ItemId))
+                    {
+                        yield return new(item.Keyframe.Coordinate, item.Keyframe.Value);
+                    }
+                    continue;
+                }
+                foreach (var item in channel.Keys) { yield return new(item.Keyframe.Coordinate, item.Keyframe.Value); }
+                foreach (var point in PlotFraming.Evaluate(Function(channel))) { yield return point; }
+            }
+        }
+    }
     public string VerticalUnit { get => GetValue(VerticalUnitProperty); set => SetValue(VerticalUnitProperty, value); }
     public PlotPresentationOptions? PlotAppearance { get => GetValue(PlotAppearanceProperty); set => SetValue(PlotAppearanceProperty, value); }
     public GridAppearance? GridAppearance { get => GetValue(GridAppearanceProperty); set => SetValue(GridAppearanceProperty, value); }

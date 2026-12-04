@@ -105,6 +105,10 @@ M6 Phase D adds light and dark runtime reference themes, a dot-grid artboard wit
 
 Final M6 reduces managed allocations for dense combined grid replay on Windows. Use the current Release builds for either x64 or x86 and reuse the documented output locations during qualification. [Efficiency measurements, launch instructions, and artifact retention](docs/M6Efficiency.md)
 
+### M7 Phase A Designer preferences and customization
+
+Open **Edit → Preferences** to customize PD Designer's appearance, fonts, interface scale, workspaces, shortcuts, and editing behavior. Search actions with **Ctrl+Shift+P** and dock **Output** and **Generated Source** alongside the artboard. **Ctrl+1** restores 100% artboard zoom at the display's DPI. Copy and paste work within and across forms through the validated Designer clipboard. Share shell themes as `.pdtheme` files. [Phase A architecture, launch, and verification](docs/M7PhaseA.md) · [Designer tutorial](docs/M5DesignerTutorial.md#customize-the-designer-and-edit-properties)
+
 Install the .NET 10 SDK and make the owner-built
 `QuantumDynamix.Mathematics` package available from a local NuGet source.
 `PD.Geometry` pins `[0.1.0-phaseb.1]`. From the QuantumDynamixLib checkout,

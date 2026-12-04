@@ -152,7 +152,12 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 - Add replaceable light and dark reference themes, reusable artboard and runtime grids, clearer mathematical editors, and checkout discovery for generated projects. Windows automated verification and owner acceptance are tracked in the [Phase D completion report](docs/M6PhaseD.md). The [final M6 efficiency report](docs/M6Efficiency.md) records the grid replay optimization and artifact retention policy.
 
-## M7 SDK packaging, distribution, and application integration
+## M7 Phase A Designer professionalization, preferences, and customization
+
+- Consolidate Designer commands, menu organization, shortcuts, preferences, appearance, and workspace management.
+- Add shareable Designer themes, independent interface scaling, clipboard authoring, improved artboard and plot navigation, and dockable Output and Generated Source. [Architecture, verification, and owner acceptance](docs/M7PhaseA.md)
+
+## M7 Phase B SDK packaging, distribution, and application integration
 
 - Package and qualify the SDK in independent applications after owner review. Provide per-architecture distributions with separate symbol packages.
 

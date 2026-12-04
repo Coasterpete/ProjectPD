@@ -65,6 +65,8 @@ internal sealed partial class DesignerWorkspace
         toolbar.AddChild(ActionButton("Undo", new(() => ReplayPlot(true))));
         toolbar.AddChild(ActionButton("Redo", new(() => ReplayPlot(false))));
         toolbar.AddChild(ActionButton("Restore authored viewport", new(() => Refresh(false))));
+        toolbar.AddChild(ActionButton("Frame all", new(() => FramePlot(plot, false))));
+        toolbar.AddChild(ActionButton("Frame selection", new(() => FramePlot(plot, true))));
         toolbar.AddChild(ActionButton("Zoom in", new(() => Zoom(.8))));
         toolbar.AddChild(ActionButton("Zoom out", new(() => Zoom(1.25))));
         toolbar.AddChild(ActionButton("Remove series or channel", new(Remove)));

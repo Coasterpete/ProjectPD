@@ -29,6 +29,13 @@ internal sealed class WindowsPlatformBackend(
     private Exception? _externalCallbackFailure;
     private int _creationDepth;
     private int _callbackDepth;
+    private Win32AppearanceService? _appearance;
+    internal Win32AppearanceService Appearance
+    {
+        get { VerifyInitialized(); return _appearance ??= new(VerifyInitialized); }
+    }
+
+    internal void RefreshAppearance() => _appearance?.Refresh();
 
     public IPlatformDispatcher Dispatcher
     {
@@ -92,6 +99,7 @@ internal sealed class WindowsPlatformBackend(
     {
         VerifyInitialized();
         ArgumentNullException.ThrowIfNull(options);
+        if (!Enum.IsDefined(options.FrameColorScheme)) { throw new ArgumentOutOfRangeException(nameof(options)); }
         Win32PlatformWindow.ValidateOptions(options, this);
 
         var window = new Win32PlatformWindow(this);
@@ -101,6 +109,7 @@ internal sealed class WindowsPlatformBackend(
         try
         {
             _windowClass!.CreateWindow(options, window);
+            window.FrameColorScheme = options.FrameColorScheme;
             return window;
         }
         catch

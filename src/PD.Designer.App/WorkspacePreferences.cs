@@ -12,10 +12,20 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
     string[]? Hidden = null, string[]? Toolbar = null, bool Dark = true, bool Rulers = false,
     bool Grid = true, bool Snap = true, bool Guides = true, double GridSpacing = 8,
     int MajorGridInterval = 5, bool MinorGrid = true, string? NumberFormat = null, uint[]? RecentColors = null,
-    string? NumberCulture = null, string? ShellThemePath = null, GridAppearance? ArtboardGrid = null)
+    string? NumberCulture = null, string? ShellThemePath = null, GridAppearance? ArtboardGrid = null,
+    string? AppearanceMode = null, string? LightThemePath = null, string? DarkThemePath = null,
+    string? ContrastThemePath = null, string AccentSource = "Theme", string? AccentColor = null,
+    double InterfaceScale = 1, ShellFont? InterfaceFont = null, ShellFont? HeadingFont = null, ShellFont? CodeFont = null,
+    string? ArtboardColor = null, bool LayoutOverlays = true, string? ActiveWorkspace = null,
+    string[]? RecentFiles = null, int RecentLimit = 10, string? MainPlacement = null, string? PreferencesPlacement = null,
+    bool MatchVisibleGrid = false, double? SnapY = null, double SnapOriginX = 0, double SnapOriginY = 0,
+    bool SnapEdges = true, bool SnapSiblings = true, bool SnapCenters = true, bool SnapEqualSpacing = false,
+    double AlignThreshold = 6, double NudgeSmall = 1, double NudgeLarge = 10, bool NudgeByGrid = false,
+    bool WheelScrolls = false, double WheelStep = 1.18, bool InvertPlotWheel = false, double PlotWheelStep = 1.2,
+    double FramePadding = .05, string GraphSnap = "Off", double GraphSnapX = 1, double GraphSnapY = 1)
 {
     private const int MaximumBytes = 64 * 1024;
-    private static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         MaxDepth = 24,
         WriteIndented = true,
@@ -84,7 +94,7 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
     {
         if (Layout is null) { throw new FormatException("Workspace layout data is missing."); }
         string[] hidden = Hidden ?? [];
-        if (hidden.Any(id => id is not ("toolbox" or "hierarchy" or "inspector")))
+            if (hidden.Any(id => id is not ("toolbox" or "hierarchy" or "inspector" or "output" or "source")))
         {
             throw new FormatException("The artboard must remain visible.");
         }
