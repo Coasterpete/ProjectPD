@@ -18,15 +18,15 @@ internal sealed partial class DesignerWorkspace : IDisposable
     private readonly string? _preferencesPath;
     private WorkspacePreferences _preferences;
     private readonly WorkspaceHost _workspace = new();
-    private readonly ToolBar _toolbar = new() { Height = 38 };
+    private readonly ToolBar _toolbar = new() { MinHeight = 38 };
     private readonly Dictionary<string, LayoutElement> _toolbarGroups = new(StringComparer.Ordinal);
     private readonly Queue<string> _output = new();
     private readonly DesignControlRegistry _registry = DesignControlRegistry.CreateApplicationCatalog();
     private readonly StackPanel _toolbox = new() { Spacing = 2, Padding = new(5, 0, 5, 5) };
     private readonly ScrollViewer _toolScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    private readonly TextBox _search = new() { Height = 28, AccessibleName = "Search toolbox", Margin = new(4) };
-    private readonly TextBox _rename = new() { Height = 26, AccessibleName = "Rename selected element", Visibility = Visibility.Collapsed };
-    private readonly TreeView _hierarchy = new() { AccessibleName = "Document hierarchy", ItemHeight = 23 };
+    private readonly TextBox _search = new() { MinHeight = 28, AccessibleName = "Search toolbox", Margin = new(4) };
+    private readonly TextBox _rename = new() { MinHeight = 26, AccessibleName = "Rename selected element", Visibility = Visibility.Collapsed };
+    private readonly TreeView _hierarchy = new() { AccessibleName = "Document hierarchy" };
     private readonly PropertyGrid _inspector = new() { AccessibleName = "Property inspector" };
     private readonly TextBlock _status = Label("Ready");
     private readonly Border _surfaceHost = new();
@@ -63,7 +63,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
             WorkspacePreferences.Read(preferencesPath, out preferenceError);
         _files = new(new(_registry, appearance.Assets));
         _exporter = new(_registry, _files);
-        Root = new() { TextServices = appearance.Text, AccessibleName = "PD Designer" };
+        Root = new() { TextServices = appearance.ShellText, AccessibleName = "PD Designer" };
         if (_preferences.ShellThemePath is string themePath)
         {
             try
@@ -126,7 +126,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _snap = Toggle("Snap", _preferences.Snap, state => { _surface.Options = _surface.Options with { SnapToGrid = state }; PreferenceControlChanged(); });
         _guides = Toggle("Align", _preferences.Guides, state => { _surface.Options = _surface.Options with { SnapToAlignment = state }; PreferenceControlChanged(); });
         RegisterCommands(directory);
-        Dock(layout, DockSide.Top, new MenuBar { Height = 30, Items = ShellMenus() });
+        Dock(layout, DockSide.Top, new MenuBar { MinHeight = 31, Items = ShellMenus() });
         _keymap.Load();
         foreach (string warning in _keymap.Store?.Diagnostics ?? []) { Report(warning); }
         _modeButton = ActionButton("Preview", _commandRegistry["view.preview"].Command);
@@ -147,7 +147,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
             return AddCommand(name, ToolbarButton(command.Label, glyph, command.Command));
         }
         Dock(layout, DockSide.Top, _toolbar);
-        Dock(layout, DockSide.Bottom, new StatusBar { Height = 27, Items = [_status] });
+        Dock(layout, DockSide.Bottom, new StatusBar { MinHeight = 28, Items = [_status] });
 
         var palette = new DockPanel();
         var searchRow = new DockPanel();
@@ -302,7 +302,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         {
             var heading = Label(category.Key);
             Styling.SetClasses(heading, ["heading"]);
-            heading.Height = 23;
+            heading.MinHeight = 25;
             _toolHeadings.Add(category.Key, heading);
             _toolbox.AddChild(heading);
             foreach (var descriptor in category)
@@ -320,7 +320,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
                 row.AddChild(new TextBlock { Text = descriptor.DisplayName, VerticalAlignment = LayoutAlignment.Center });
                 var button = new Button
                 {
-                    Height = 27, Content = row, AccessibleName = descriptor.DisplayName
+                    MinHeight = 27, Content = row, AccessibleName = descriptor.DisplayName
                 };
                 Styling.SetClasses(button, _tool?.TypeId == descriptor.TypeId ? ["toolbox-item", "tool-selected"] : ["toolbox-item"]);
                 if (DesignPlacement.PlacementHint(descriptor) is { } hint) { ToolTipService.SetText(button, hint); }
@@ -820,7 +820,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         new() { Header = text, Command = command, Shortcut = shortcut };
 
     private static Button ActionButton(string title, DesignerCommand command, double? width = null) =>
-        new() { Content = Label(title), Command = command, Height = 28, Width = width };
+        new() { Content = Label(title), Command = command, MinHeight = 28, Width = width };
 
     private Button ToolbarButton(string title, ToolbarGlyph glyph, DesignerCommand command)
     {

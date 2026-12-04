@@ -31,7 +31,7 @@ internal sealed partial class DesignerWorkspace
     private (BuildResult Result, string Identity, DesignDocument Document)? _lastBuild;
     private readonly ScrollViewer _events = new() { AccessibleName = "Events inspector" };
     private bool _showEvents;
-    private readonly TextBox _propertySearch = new() { AccessibleName = "Search properties", Height = 26 };
+    private readonly TextBox _propertySearch = new() { AccessibleName = "Search properties", MinHeight = 26 };
     private readonly ComboBox _propertyView = new() { AccessibleName = "Property view", Height = 26,
         Items = [new("Categorized"), new("Alphabetical")], SelectedIndex = 0 };
     private readonly CheckBox _modifiedProperties = new() { AccessibleName = "Show authored properties only",
@@ -620,12 +620,17 @@ internal sealed partial class DesignerWorkspace
         LayoutElement? focus, params (string Label, Action? Action, bool Close)[] choices)
     {
         if (_backend is null || _owner is null || _modalOpen) { return; }
+        double scale = Math.Max(1, _appearanceService.Scale);
+        var ownerSize = _owner.ClientSize;
+        var clientSize = new WindowSize(
+            Math.Clamp(ownerSize.Width, size.Width, size.Width * scale),
+            Math.Clamp(ownerSize.Height * .9, size.Height, size.Height * scale));
         var window = (IPlatformOwnedWindow)_backend.CreateWindow(new WindowOptions
         {
-            Owner = _owner, Title = title, InitialClientSize = size,
+            Owner = _owner, Title = title, InitialClientSize = clientSize,
             StartupPlacement = WindowStartupPlacement.CenterOwner
         });
-        var root = new ControlRoot { TextServices = _appearance.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
+        var root = new ControlRoot { TextServices = _appearanceService.Text, Clipboard = WindowsPlatform.GetClipboard(window) };
         _dialogRoot = root;
         _dialogWindow = window;
         ApplyShellTheme(root);
@@ -639,7 +644,7 @@ internal sealed partial class DesignerWorkspace
         {
             ConfigurePlot(plot);
         }
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Height = 34 };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, MinHeight = 34 };
         Dock(content, DockSide.Bottom, actions);
         content.AddChild(body);
         root.Content = content;
@@ -706,7 +711,7 @@ internal sealed partial class DesignerWorkspace
     private LayoutElement CreateInspector()
     {
         var panel = new DockPanel { Padding = new(5, 3, 5, 3) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = 31 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinHeight = 31 };
         var properties = ActionButton("Properties", new(() => SetInspectorMode(false)));
         var events = ActionButton("Events", new(() => SetInspectorMode(true)));
         Styling.SetClasses(properties, ["icon-button", "tool-selected"]);

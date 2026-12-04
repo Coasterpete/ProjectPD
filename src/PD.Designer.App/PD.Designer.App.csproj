@@ -15,10 +15,13 @@
     <ProjectReference Include="../PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
     <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Regular.ttf;../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Bold.ttf"
                       LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/Fonts/OverpassMono-*.ttf" LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="FormAppearance.cs" LogicalName="ProjectPD.Scaffold.FormAppearance.cs" />
     <EmbeddedResource Include="app.manifest" LogicalName="ProjectPD.Scaffold.app.manifest" />
     <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/Noto-OFL.txt" LogicalName="ProjectPD.Scaffold.Noto-OFL.txt" />
     <None Include="../../samples/PD.Samples.Rendering/Assets/Fonts/Noto-OFL.txt" TargetPath="ThirdParty/Fonts/Noto-OFL.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets/Fonts/Overpass-OFL.txt" TargetPath="ThirdParty/Fonts/Overpass-OFL.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

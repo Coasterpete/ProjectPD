@@ -50,8 +50,8 @@ internal sealed partial class DesignerWorkspace
         var invalid = new HashSet<string>(StringComparer.Ordinal);
         var touched = new HashSet<string>(StringComparer.Ordinal);
         var body = new DockPanel();
-        var search = new TextBox { AccessibleName = "Search settings", Height = 33 };
-        var categories = new ListBox { Width = 195, AccessibleName = "Preferences categories",
+        var search = new TextBox { AccessibleName = "Search settings", MinHeight = 33 };
+        var categories = new ListBox { Width = 235, AccessibleName = "Preferences categories",
             Items = [.. PreferencePages.Select(page => new SelectionItem(page))], SelectedIndex = Array.IndexOf(PreferencePages, initial) };
         var status = new TextBlock { Wrap = TextWrap.Word, AccessibleName = "Preferences status" };
         var rows = new StackPanel { Spacing = 8, Padding = new(9, 0, 4, 0) };
@@ -95,11 +95,11 @@ internal sealed partial class DesignerWorkspace
             page = "Fonts and Scaling";
             Number("InterfaceScale", "Interface scale", "Scale menus, panels, dialogs, and popups. The artboard keeps its own zoom.",
                 draft.Value.InterfaceScale, .75, 2, .05, 1, value => draft.Value with { InterfaceScale = value }, live: true);
-            Font("InterfaceFont", "Interface font", "Family, size, weight, slant, and stretch. Leave the family blank to inherit.",
+            Font("InterfaceFont", "Interface font", "Leave blank to use the bundled Overpass Mono.",
                 draft.Value.InterfaceFont, value => draft.Value with { InterfaceFont = value });
             Font("HeadingFont", "Heading font", "The default uses the interface family in bold, two units larger.",
                 draft.Value.HeadingFont, value => draft.Value with { HeadingFont = value });
-            Font("CodeFont", "Code font", "Used in Generated Source and Designer Output.",
+            Font("CodeFont", "Code font", "Generated Source and Designer Output use Overpass Mono by default.",
                 draft.Value.CodeFont, value => draft.Value with { CodeFont = value });
             Row("fonts.import", "Import Designer font", "Validate and copy a local font into the Designer font folder.",
                 Commands(("Import font", ImportShellFont)), null, false);
@@ -253,14 +253,14 @@ internal sealed partial class DesignerWorkspace
                 Func<string, WorkspacePreferences> update, string fallback, bool live = false)
             {
                 var editor = new ComboBox { AccessibleName = label, Items = [.. choices.Select(choice => new SelectionItem(choice))],
-                    SelectedIndex = Array.IndexOf(choices, value), Height = 31 };
+                    SelectedIndex = Array.IndexOf(choices, value), MinHeight = 31 };
                 editor.SelectionChanged += (_, change) => { if (change.NewValue >= 0) { Change(id, update(choices[change.NewValue]), live); } };
                 Row(id, label, description, editor, () => Change(id, update(fallback), live), value != fallback);
             }
             void Number(string id, string label, string description, double value, double min, double max, double step,
                 double fallback, Func<double, WorkspacePreferences> update, bool live = false)
             {
-                var editor = new NumericUpDown { AccessibleName = label, Height = 31 };
+                var editor = new NumericUpDown { AccessibleName = label, MinHeight = 31 };
                 editor.SetRange(min, max);
                 editor.Step = step;
                 editor.Value = value;
@@ -271,7 +271,7 @@ internal sealed partial class DesignerWorkspace
                 Text(id, label, description, value, Normalize, text => text is null || ShellTheme.TryColor(text, out _), update, live);
             void FiniteNumber(string id, string label, string description, double value, Func<double, WorkspacePreferences> update)
             {
-                var editor = new TextBox { AccessibleName = label, Height = 31, Text = value.ToString("R", CultureInfo.InvariantCulture) };
+                var editor = new TextBox { AccessibleName = label, MinHeight = 31, Text = value.ToString("R", CultureInfo.InvariantCulture) };
                 editor.TextChanged += (_, _) =>
                 {
                     if (double.TryParse(editor.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double next) && double.IsFinite(next))
@@ -285,7 +285,7 @@ internal sealed partial class DesignerWorkspace
             void Text(string id, string label, string description, string? value, Func<string, string?> normalize,
                 Func<string?, bool> valid, Func<string?, WorkspacePreferences> update, bool live = false)
             {
-                var editor = new TextBox { AccessibleName = label, Text = value ?? "", Height = 31 };
+                var editor = new TextBox { AccessibleName = label, Text = value ?? "", MinHeight = 31 };
                 editor.TextChanged += (_, _) =>
                 {
                     string? next = normalize(editor.Text);
@@ -296,8 +296,8 @@ internal sealed partial class DesignerWorkspace
             }
             void Font(string id, string label, string description, ShellFont? value, Func<ShellFont?, WorkspacePreferences> update)
             {
-                var editor = new TextBox { AccessibleName = label, Height = 31,
-                    Text = value is null ? "" : FormattableString.Invariant($"{value.Family}|{value.Size:R}|{value.Weight}|{value.Slant}|{value.Stretch}") };
+                var editor = new TextBox { AccessibleName = label, MinHeight = 31,
+                    Text = value is null ? "" : FontToken(value) };
                 editor.TextChanged += (_, _) =>
                 {
                     var parts = editor.Text.Split('|', StringSplitOptions.TrimEntries);
@@ -571,7 +571,10 @@ internal sealed partial class DesignerWorkspace
                 scroll.Content = rows;
                 Filter();
             })));
-            choices.SelectionChanged += (_, _) => ShowToken();
+            choices.SelectionChanged += (_, _) => _dispatcher.Post(() =>
+            {
+                if (scroll.Content == panel && choices.SelectedIndex >= 0) { ShowToken(); }
+            });
             scroll.Content = panel;
             ShowToken();
 
@@ -611,12 +614,14 @@ internal sealed partial class DesignerWorkspace
                 }
                 else if (current == "Heading" || ShellTheme.ReferenceKeys.GetValueOrDefault(current) is ResourceKey<Thickness>)
                 {
-                    var field = new TextBox { AccessibleName = current, Height = 32,
+                    var heading = _appearance.Heading.Font;
+                    var field = new TextBox { AccessibleName = current, MinHeight = 32,
                         Text = value switch
                         {
-                            ShellFont font => FormattableString.Invariant($"{font.Family}|{font.Size:R}|{font.Weight}|{font.Slant}|{font.Stretch}"),
+                            ShellFont font => FontToken(font),
                             Thickness pad => FormattableString.Invariant($"{pad.Left:R}|{pad.Top:R}|{pad.Right:R}|{pad.Bottom:R}"),
-                            _ => current == "Heading" ? "Noto Sans|15|700|Normal|Normal" : "8|4|8|4"
+                            _ => current == "Heading" ? FontToken(new(heading.Family, heading.Size, heading.Style.Weight,
+                                heading.Style.Slant, heading.Style.Stretch)) : "8|4|8|4"
                         } };
                     var entry = new StackPanel { Spacing = 6 };
                     entry.AddChild(Label(current == "Heading" ? "Family|Size|Weight|Slant|Stretch" : "Left|Top|Right|Bottom"));
@@ -655,6 +660,9 @@ internal sealed partial class DesignerWorkspace
     }
 
     private static string? Normalize(string value) => value.Trim() is { Length: > 0 } text ? text : null;
+
+    private static string FontToken(ShellFont font) =>
+        FormattableString.Invariant($"{font.Family}|{font.Size:R}|{font.Weight}|{font.Slant}|{font.Stretch}");
 
     private static bool TryFont(string[] parts, out ShellFont? font)
     {

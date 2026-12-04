@@ -114,7 +114,13 @@ public sealed partial class DesignerSurface : LayoutElement
     internal bool ShowRulers
     {
         get => _showRulers;
-        set { if (_showRulers != value) { _showRulers = value; _layer.InvalidateRender(); } }
+        set
+        {
+            if (_showRulers == value) { return; }
+            _showRulers = value;
+            _layer.InvalidateRender();
+            _adornments.InvalidateRender();
+        }
     }
 
     internal bool ShowLayoutGuides
@@ -435,8 +441,8 @@ public sealed partial class DesignerSurface : LayoutElement
 
     internal static string? EmptyContentHint(LayoutElement visual) => visual switch
     {
-        GraphEditor { Series.IsEmpty: true } => "Assign a graph resource",
-        TimelineEditor { Channels.IsEmpty: true } => "Assign a timeline resource",
+        GraphEditor { Series.IsEmpty: true, SharedRegions: null } => "Assign a graph resource",
+        TimelineEditor { Channels.IsEmpty: true, SharedRegions: null } => "Assign a timeline resource",
         PropertyGrid { Source: null } => "Declare an inspection source",
         TreeView { Items.IsEmpty: true } => "Add sample tree items",
         MenuBar { Items.IsEmpty: true } => "Add a menu item",

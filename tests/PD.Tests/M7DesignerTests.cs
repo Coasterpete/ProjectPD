@@ -18,6 +18,91 @@ namespace PD.Tests;
 public sealed class M7DesignerTests
 {
     [TestMethod]
+    public void BundledDesignerTypographyPreservesFontPreferencesAndAuthoredTypography()
+    {
+        var appearance = new DesignerAppearance();
+        var service = new DesignerAppearanceService(appearance, null);
+        var settings = new WorkspacePreferences();
+        service.Prepare(settings, null);
+
+        Assert.AreEqual("Overpass Mono", service.Text.DefaultFormat.Font.Family);
+        Assert.AreEqual("Overpass Mono", service.Code.Font.Family);
+        Assert.AreEqual(400, service.Code.Font.Style.Weight);
+        Assert.IsTrue(service.Theme.Resources.TryGet(ReferenceControlThemes.Heading, out var heading));
+        Assert.IsNotNull(heading);
+        Assert.AreEqual("Overpass Mono", heading.Font.Family);
+        Assert.AreEqual(700, heading.Font.Style.Weight);
+        CollectionAssert.AreEqual(new[] { "Noto Sans" }, service.Text.DefaultFormat.FallbackFamilies.ToArray());
+        Assert.IsNotNull(service.Text.Fonts.MatchFace("Noto Sans", new()));
+        CollectionAssert.IsSubsetOf(new[] { 300, 400, 500, 600, 700 },
+            service.Text.Fonts.GetStyles("Overpass Mono").Select(style => style.Weight).ToArray());
+
+        var theme = new ShellTheme("Custom", "Light");
+        theme.Set("Heading", new ShellFont("Overpass Mono", 16, 600));
+        service.Prepare(settings with { InterfaceFont = new("Noto Sans", 14), CodeFont = new("Noto Sans", 15) }, null, theme);
+        Assert.AreEqual("Noto Sans", service.Text.DefaultFormat.Font.Family);
+        Assert.AreEqual(14d, service.Text.DefaultFormat.Font.Size);
+        Assert.AreEqual("Noto Sans", service.Code.Font.Family);
+        Assert.AreEqual(15d, service.Code.Font.Size);
+        Assert.IsTrue(service.Theme.Resources.TryGet(ReferenceControlThemes.Heading, out heading));
+        Assert.IsNotNull(heading);
+        Assert.AreEqual("Overpass Mono", heading.Font.Family);
+        Assert.AreEqual(600, heading.Font.Style.Weight);
+
+        service.Prepare(settings with { HeadingFont = new("Noto Sans", 17, 700) }, null, theme);
+        Assert.IsTrue(service.Theme.Resources.TryGet(ReferenceControlThemes.Heading, out heading));
+        Assert.IsNotNull(heading);
+        Assert.AreEqual("Noto Sans", heading.Font.Family);
+        Assert.AreEqual(17d, heading.Font.Size);
+        Assert.AreEqual("Noto Sans", appearance.Text.DefaultFormat.Font.Family);
+        Assert.AreEqual(13d, appearance.Text.DefaultFormat.Font.Size);
+    }
+
+    [TestMethod]
+    public void SharedRegionPlotsHaveContentInTheArtboard()
+    {
+        var regions = new SharedRegionModel([new("start", 0), new("end", 1)],
+            [new("level", "Level", [PiecewiseScalarFunction.FromKeyframes([new(0, 0), new(1, 1)])], [])]);
+        var graph = new GraphEditor();
+        var timeline = new TimelineEditor();
+        Assert.IsNotNull(DesignerSurface.EmptyContentHint(graph));
+        Assert.IsNotNull(DesignerSurface.EmptyContentHint(timeline));
+        graph.SharedRegions = timeline.SharedRegions = regions;
+        Assert.IsNull(DesignerSurface.EmptyContentHint(graph));
+        Assert.IsNull(DesignerSurface.EmptyContentHint(timeline));
+    }
+
+    [TestMethod]
+    public void RulerLabelsRespectMeasuredInkAtTwoHundredPercent()
+    {
+        var dispatcher = new M6AuthoringTests.QueueDispatcher();
+        using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance());
+        using var tree = new VisualTree(dispatcher) { Root = workspace.Root };
+        var adornments = new DesignerAdornments();
+        workspace.Surface.SetAdornments(adornments, null);
+        workspace.Root.ContentScale = workspace.Surface.InterfaceScale = 2;
+        workspace.Surface.ShowRulers = true;
+        _ = tree.Update(new(1920, 1080));
+        workspace.Surface.CenterView(.6);
+
+        var view = workspace.Surface.View;
+        var labels = tree.Update(new(1920, 1080)).Commands.Commands.ToArray().OfType<DrawingCommand.TextDraw>()
+            .Where(draw => ReferenceEquals(draw.Brush, adornments.RulerText) &&
+                Math.Abs(draw.Origin.Y + draw.Layout.Measurement.InkBounds.Y - view.Pan.Y - 1) < 1e-9)
+            .ToArray();
+
+        Assert.IsGreaterThan(2, labels.Length);
+        double previousRight = view.Pan.X - 3;
+        foreach (var label in labels)
+        {
+            var ink = label.Layout.Measurement.InkBounds;
+            Assert.IsGreaterThanOrEqualTo(previousRight + 3 - 1e-9, label.Origin.X + ink.X);
+            previousRight = label.Origin.X + ink.Right;
+        }
+        Assert.IsLessThanOrEqualTo(view.Pan.X + 740 * .6 / 2 + 1e-9, previousRight);
+    }
+
+    [TestMethod]
     public void ConcurrentSettingsSavesMergeLocalEditsAndPreserveUnknownAndNewerEntries()
     {
         using var work = new TemporarySettings();

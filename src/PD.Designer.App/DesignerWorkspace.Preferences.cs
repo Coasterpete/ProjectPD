@@ -32,7 +32,7 @@ internal sealed partial class DesignerWorkspace
         _savePreferencesTimer.Change(250, Timeout.Infinite);
     }
     private static WorkspaceLayout DefaultWorkspace() =>
-        WithAuxiliaryPanes(new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(205, 135), Star(1, 330)),
+        WithAuxiliaryPanes(new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(240, 135), Star(1, 330)),
             new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
                 Group("tools", "toolbox"), Group("objects", "hierarchy")),
             new DockSplit("right", Split(Orientation.Horizontal, Star(1, 150), Fixed(330, 175)),
@@ -132,6 +132,11 @@ internal sealed partial class DesignerWorkspace
         int notices = _appearanceService.Notices.Count;
         _appearanceService.Prepare(preferences, _shellTheme, live);
         _appearanceService.Apply(Root, _owner);
+        _outputText.TextFormat = _appearanceService.Code;
+        if (_refreshSourceAppearance is not null)
+        {
+            _dispatcher.Post(() => { if (!_disposed) { _refreshSourceAppearance?.Invoke(); } });
+        }
         foreach (var (glyph, button) in _toolbarIcons)
         {
             if (_appearanceService.Artwork("Toolbar." + glyph) is { } art)

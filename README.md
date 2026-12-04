@@ -2,6 +2,26 @@
 
 ProjectPD is an original C# desktop GUI framework designed for multiple platforms, with Windows as the first implementation target. It is intended to support both handwritten and visually designed interfaces for applications such as QUANTUM DYNAMIX and SOUNDWAVE#.
 
+## PD Designer
+
+[![PD Designer dark workspace with the Curve Lab artboard, Toolbox, Hierarchy, and Inspector](docs/screenshots/designer-dark.png)](docs/screenshots/designer-dark.png)
+
+- Lay out controls on a visual artboard, edit their properties, and preview the form using the same ProjectPD controls that run in the application.
+- Edit mathematical curves, timelines, and shared regions alongside the rest of the interface.
+- Inspect readable generated C# beside the artboard. Use the generated partial class with your own handlers, commands, and application code.
+- Customize the workspace with dark and light appearances, shareable themes, independent interface scaling, and a searchable command palette. The Designer includes Overpass Mono as its default font.
+
+[Designer tutorial](docs/M5DesignerTutorial.md) · [Windows build instructions](#build-and-test)
+
+### Screenshot gallery
+
+| | |
+| --- | --- |
+| [![Light workspace](docs/screenshots/designer-light.png)](docs/screenshots/designer-light.png) **Light workspace** | [![Preferences for fonts and scaling](docs/screenshots/preferences.png)](docs/screenshots/preferences.png) **Preferences** |
+| [![Designer theme token editor](docs/screenshots/theme-editor.png)](docs/screenshots/theme-editor.png) **Theme editor** | [![Artboard with readable generated C#](docs/screenshots/code-generation.png)](docs/screenshots/code-generation.png) **Generated C#** |
+| [![Mathematical graph and shared-region editor](docs/screenshots/graph-editor.png)](docs/screenshots/graph-editor.png) **Graph and shared regions** | [![Search results in the command palette](docs/screenshots/command-palette.png)](docs/screenshots/command-palette.png) **Command palette** |
+| [![Curve Lab running as a generated Windows application](docs/screenshots/runtime-application.png)](docs/screenshots/runtime-application.png) **Generated application running on Windows** | |
+
 ## Solution structure
 
 `ProjectPD.slnx` contains twelve class libraries, one MSTest project, four standalone samples, and the designer application. All eighteen projects target `net10.0` with nullable reference types and implicit usings enabled.

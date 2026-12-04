@@ -156,6 +156,7 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 - Consolidate Designer commands, menu organization, shortcuts, preferences, appearance, and workspace management.
 - Add shareable Designer themes, independent interface scaling, clipboard authoring, improved artboard and plot navigation, and dockable Output and Generated Source. [Architecture, verification, and owner acceptance](docs/M7PhaseA.md)
+- Ship Overpass Mono as the Designer's default and document the workspace with actual Windows application captures. [PD Designer showcase](README.md#pd-designer)
 
 ## M7 Phase B SDK packaging, distribution, and application integration
 

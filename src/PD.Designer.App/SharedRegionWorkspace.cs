@@ -106,8 +106,8 @@ internal sealed partial class DesignerWorkspace
         Add("Coordinate", coordinate);
         Add("New boundary ID", id);
         fields.AddChild(Commands(("Move boundary", () => Update(model => model.MoveBoundary(BoundaryId(), ReadNumber(coordinate.Text)))),
-            ("Split region", () => Update(model => model.Split(id.Text.Trim(), ReadNumber(coordinate.Text)))),
-            ("Merge across boundary", () => Update(model => model.Merge(BoundaryId())))));
+            ("Split region", () => Update(model => model.Split(id.Text.Trim(), ReadNumber(coordinate.Text))))));
+        fields.AddChild(ActionButton("Merge across boundary", new(() => Update(model => model.Merge(BoundaryId())))));
         fields.AddChild(linked);
         Add("C0 tolerance (blank clears)", c0);
         Add("C1 tolerance (blank clears)", c1);
@@ -121,8 +121,8 @@ internal sealed partial class DesignerWorkspace
         Add("Region start and end values", values);
         Add("Local Hermite slopes", slopes);
         Add("Easing function", easing.Control);
-        fields.AddChild(Commands(("Set eased region", () => SetFunction(false)), ("Set Hermite region", () => SetFunction(true)),
-            ("Insert eased region", InsertRegion)));
+        fields.AddChild(Commands(("Set eased region", () => SetFunction(false)), ("Set Hermite region", () => SetFunction(true))));
+        fields.AddChild(ActionButton("Insert eased region", new(InsertRegion)));
         Add("Horizontal axis", xUnit);
         Add("Vertical axis", yUnit);
         Add("Horizontal viewport", xRange);

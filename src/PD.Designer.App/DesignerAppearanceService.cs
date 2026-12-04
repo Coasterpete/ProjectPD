@@ -16,8 +16,8 @@ internal sealed class DesignerAppearanceService(DesignerAppearance appearance, s
     internal string? DirectoryPath => directory;
     internal SystemAppearance System { get; set; } = new(SystemColorScheme.Light, false, null);
     internal List<string> Notices => _notices;
-    internal ControlTextServices Text { get; private set; } = appearance.Text;
-    internal TextFormat Code { get; private set; } = appearance.Text.DefaultFormat;
+    internal ControlTextServices Text { get; private set; } = appearance.ShellText;
+    internal TextFormat Code { get; private set; } = appearance.ShellText.DefaultFormat;
     internal ControlTheme Theme { get; private set; } = appearance.DarkTheme;
     internal string Mode { get; private set; } = "Dark";
     internal ShellTheme? Custom { get; private set; }
@@ -50,15 +50,15 @@ internal sealed class DesignerAppearanceService(DesignerAppearance appearance, s
             _ => appearance.DarkTheme
         };
         var fonts = _fonts ??= LoadFonts();
-        var body = Resolve(preferences.InterfaceFont, appearance.Text.DefaultFormat.Font, fonts);
+        var shellDefault = appearance.ShellText.DefaultFormat.Font;
+        var body = Resolve(preferences.InterfaceFont, shellDefault, fonts);
         var impliedHeading = preferences.InterfaceFont is null ? appearance.Heading.Font :
             new FontDescription(body.Family, Math.Min(20, body.Size + 2), new(700, body.Style.Slant, body.Style.Stretch));
         var heading = Resolve(preferences.HeadingFont ?? Custom?.Get("Heading", _notices) as ShellFont, impliedHeading, fonts);
-        var codeDefault = fonts.MatchFace("Cascadia Mono", new()) ?? fonts.MatchFace("Consolas", new());
-        Code = new(Resolve(preferences.CodeFont, codeDefault is null ? body : new FontDescription(codeDefault, body.Size), fonts));
-        Text = new(appearance.Text.Engine, fonts, new(body));
+        Code = DesignerAppearance.ShellFormat(Resolve(preferences.CodeFont, new FontDescription(shellDefault.Face!, body.Size), fonts));
+        Text = new(appearance.ShellText.Engine, fonts, DesignerAppearance.ShellFormat(body));
         bool overrideHeading = preferences.HeadingFont is not null || preferences.InterfaceFont is not null || Custom is not null;
-        var resources = overrideHeading ? reference.Resources.With(ReferenceControlThemes.Heading, new TextFormat(heading)) : reference.Resources;
+        var resources = overrideHeading ? reference.Resources.With(ReferenceControlThemes.Heading, DesignerAppearance.ShellFormat(heading)) : reference.Resources;
         foreach (var (key, resource) in ShellTheme.ReferenceKeys)
         {
             object? value = key == "Heading" ? null : Custom?.Get(key, _notices);
@@ -162,7 +162,7 @@ internal sealed class DesignerAppearanceService(DesignerAppearance appearance, s
 
     private FontCollection LoadFonts()
     {
-        var faces = new List<FontFace> { appearance.Text.DefaultFormat.Font.Face!, appearance.Heading.Font.Face! };
+        var faces = appearance.ShellFonts.ToList();
         if (directory is not null && Directory.Exists(Path.Combine(directory, "Fonts")))
         {
             try

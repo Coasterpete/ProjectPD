@@ -14,6 +14,7 @@ namespace PD.Designer.App;
 internal sealed partial class DesignerWorkspace
 {
     private readonly ConditionalWeakTable<DesignerSession, SourceRevision> _sourceHistory = new();
+    private Action? _refreshSourceAppearance;
 
     private sealed class SourceRevision
     {
@@ -73,6 +74,8 @@ internal sealed partial class DesignerWorkspace
         var content = new Border();
         var range = Label("");
         int page = 0;
+        int markedLine = 0;
+        double rowHeight = 0;
         Dock(body, DockSide.Top, Commands(("Declaration", () => ShowCode((declaration - 1) / linesPerPage, declaration)),
             ("Previous page", () => ShowCode(page - 1)), ("Next page", () => ShowCode(page + 1)),
             ("Compare last edit", ShowComparison), ("API reference", ShowReference),
@@ -84,16 +87,42 @@ internal sealed partial class DesignerWorkspace
         body.AddChild(content);
         ShowCode((declaration - 1) / linesPerPage, declaration);
         _sourcePane.Child = body;
+        _refreshSourceAppearance = () =>
+        {
+            if (content.Child == code)
+            {
+                var offset = code.Metrics.Offset;
+                double oldRowHeight = rowHeight;
+                BuildCodeRows();
+                code.ScrollTo(offset.X, offset.Y * rowHeight / oldRowHeight);
+            }
+            else if (content.Child == comparison)
+            {
+                var previousOffset = previousPane.Metrics.Offset;
+                var nextOffset = nextPane.Metrics.Offset;
+                ShowComparison();
+                previousPane.ScrollTo(previousOffset.X, previousOffset.Y);
+                nextPane.ScrollTo(nextOffset.X, nextOffset.Y);
+            }
+        };
         RevealPane("source");
 
         void ShowCode(int requestedPage, int line = 0)
         {
             page = Math.Clamp(requestedPage, 0, (after.Length - 1) / linesPerPage);
+            markedLine = line;
             int first = page * linesPerPage;
             content.Child = code;
-            code.Content = CodeRows(after, first, Math.Min(after.Length, first + linesPerPage), line - 1, line - 1);
-            code.ScrollTo(0, line == 0 ? 0 : 19 * Math.Max(0, line - 1 - first));
+            BuildCodeRows();
+            code.ScrollTo(0, line == 0 ? 0 : rowHeight * Math.Max(0, line - 1 - first));
             range.Text = $"{style} · lines {first + 1}–{Math.Min(after.Length, first + linesPerPage)} · declaration {declaration}";
+        }
+
+        void BuildCodeRows()
+        {
+            rowHeight = CodeRowHeight;
+            int first = page * linesPerPage;
+            code.Content = CodeRows(after, first, Math.Min(after.Length, first + linesPerPage), markedLine - 1, markedLine - 1, rowHeight);
         }
 
         void ShowComparison()
@@ -115,7 +144,7 @@ internal sealed partial class DesignerWorkspace
             {
                 var panel = new StackPanel();
                 panel.AddChild(Label(title));
-                panel.AddChild(CodeRows(lines, start, Math.Min(lines.Length, Math.Min(end + 5, start + linesPerPage)), firstDifference, end));
+                panel.AddChild(CodeRows(lines, start, Math.Min(lines.Length, Math.Min(end + 5, start + linesPerPage)), firstDifference, end, CodeRowHeight));
                 return panel;
             }
         }
@@ -161,10 +190,13 @@ internal sealed partial class DesignerWorkspace
         }
     }
 
-    private StackPanel CodeRows(string[] lines, int first, int end, int markStart, int markEnd)
+    private double CodeRowHeight => Math.Max(20, Math.Ceiling(_appearanceService.Text.Engine
+        .Layout("Mg", _appearanceService.Text.Fonts, _appearanceService.Code).Measurement.LogicalBounds.Height) + 2);
+
+    private StackPanel CodeRows(string[] lines, int first, int end, int markStart, int markEnd, double rowHeight)
     {
         var rows = new StackPanel();
-        var format = new TextFormat(_appearanceService.Code.Font, direction: TextDirection.LeftToRight, alignment: TextAlignment.Left);
+        var format = DesignerAppearance.ShellFormat(_appearanceService.Code.Font, TextDirection.LeftToRight, TextAlignment.Left);
         DrawingBrush[] colors =
         [
             _appearanceService.Brush("CodeKeyword", 0x0B4995, 0x7FB8F1, 0x91C5FF),
@@ -176,7 +208,7 @@ internal sealed partial class DesignerWorkspace
         for (int index = first; index < end; index++)
         {
             string line = lines[index];
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Height = Math.Max(19, format.Font.Size * 1.45) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, MinHeight = rowHeight };
             row.AddChild(new TextBlock { Text = (index + 1).ToString(), Width = 56, TextFormat = format });
             int offset = 0;
             foreach (Match match in SourceTokens().Matches(line))

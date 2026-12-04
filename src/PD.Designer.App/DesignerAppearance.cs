@@ -21,18 +21,28 @@ internal sealed class DesignerAppearance
     private static readonly SolidBrush Accent = FormAppearance.Accent;
     private readonly FormAppearance _form;
     internal AssetServices Assets { get; } = SkiaAssetServices.Create();
+    internal ImmutableArray<FontFace> ShellFonts { get; }
+    internal ControlTextServices ShellText { get; }
+    internal TextFormat Heading { get; }
 
     internal DesignerAppearance()
     {
         _form = new(Assets);
-        LightTheme = Shell(_form.Theme);
-        DarkTheme = Shell(ReferenceControlThemes.Create(dark: true, heading: _form.Heading, customize: resources => resources
+        var regular = LoadShellFont("Regular");
+        var bold = LoadShellFont("Bold");
+        ShellFonts = [regular, bold, LoadShellFont("Light"), LoadShellFont("Medium"), LoadShellFont("SemiBold"),
+            _form.Text.DefaultFormat.Font.Face!, _form.Heading.Font.Face!];
+        ShellText = new(Assets.Text, Assets.CreateFontCollection(ShellFonts.AsSpan(), includeSystemFonts: true,
+            automaticSystemFallback: false), ShellFormat(new(regular, 13)));
+        Heading = ShellFormat(new(bold, 15));
+        LightTheme = Shell(ReferenceControlThemes.Create(dark: false, heading: Heading));
+        DarkTheme = Shell(ReferenceControlThemes.Create(dark: true, heading: Heading, customize: resources => resources
             .With(ReferenceControlThemes.Window, Ink(0x191C22)).With(ReferenceControlThemes.Panel, Ink(0x23272F))
             .With(ReferenceControlThemes.Field, Ink(0x1B1F26)).With(ReferenceControlThemes.Raised, Ink(0x2B303A))
             .With(ReferenceControlThemes.Divider, Ink(0x363D49)).With(ReferenceControlThemes.Outline, Ink(0x596476))
             .With(ReferenceControlThemes.Accent, Ink(0x78ADFF)).With(ReferenceControlThemes.Selection, Ink(0x294672))
             .With(ReferenceControlThemes.Hover, Ink(0x333C4C)).With(ReferenceControlThemes.Pressed, Ink(0x273750))));
-        ContrastTheme = Shell(ReferenceControlThemes.Create(dark: true, heading: _form.Heading, customize: resources => resources
+        ContrastTheme = Shell(ReferenceControlThemes.Create(dark: true, heading: Heading, customize: resources => resources
             .With(ReferenceControlThemes.Window, Ink(0x000000)).With(ReferenceControlThemes.Panel, Ink(0x111111))
             .With(ReferenceControlThemes.Field, Ink(0x000000)).With(ReferenceControlThemes.Raised, Ink(0x171717))
             .With(ReferenceControlThemes.Text, Ink(0xFFFFFF)).With(ReferenceControlThemes.MutedText, Ink(0xFFFFFF))
@@ -53,11 +63,21 @@ internal sealed class DesignerAppearance
     }
 
     internal ControlTextServices Text => _form.Text;
-    internal TextFormat Heading => _form.Heading;
     internal ControlTheme Theme => _form.Theme;
     internal ControlTheme LightTheme { get; }
     internal ControlTheme DarkTheme { get; }
     internal ControlTheme ContrastTheme { get; }
+
+    internal static TextFormat ShellFormat(FontDescription font, TextDirection direction = TextDirection.Auto,
+        TextAlignment alignment = TextAlignment.Start) => new(font, ["Noto Sans"], direction, alignment);
+
+    private FontFace LoadShellFont(string weight)
+    {
+        string name = $"ProjectPD.Fonts.OverpassMono-{weight}.ttf";
+        using Stream stream = typeof(DesignerAppearance).Assembly.GetManifestResourceStream(name) ??
+            throw new FileNotFoundException($"The bundled font {name} was not found.");
+        return Assets.Fonts.Load(stream);
+    }
 
     internal static SolidBrush Ink(uint rgb) => new(new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 

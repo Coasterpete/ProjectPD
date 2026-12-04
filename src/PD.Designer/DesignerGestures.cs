@@ -681,23 +681,29 @@ public sealed partial class DesignerSurface
 
         void RulerLabels()
         {
-            if (AdornmentText is null && _session.Services.TextServices is null) { return; }
+            if ((AdornmentText ?? _session.Services.TextServices) is not { } services) { return; }
             double spacing = Math.Pow(10, Math.Floor(Math.Log10(48 / _view.Zoom)));
             double interval = spacing * (spacing * _view.Zoom < 24 ? 5 : 2);
+            Point2D end = camera.Transform(new Point2D(snapshot.ViewportSize.Width, snapshot.ViewportSize.Height));
+            double nextHorizontal = _view.Pan.X, nextVertical = _view.Pan.Y;
             for (int index = 1; index <= 100; index++)
             {
                 double logical = index * interval;
                 if (logical >= Math.Max(snapshot.ViewportSize.Width, snapshot.ViewportSize.Height)) { break; }
                 string label = logical.ToString("G6", System.Globalization.CultureInfo.InvariantCulture);
-                if (logical < snapshot.ViewportSize.Width)
+                var text = services.Engine.Layout(label, services.Fonts, services.DefaultFormat);
+                var ink = text.Measurement.InkBounds;
+                var at = camera.Transform(new Point2D(logical, logical));
+                double horizontal = at.X + 2, vertical = at.Y + 2;
+                if (horizontal >= nextHorizontal && horizontal + ink.Width <= end.X)
                 {
-                    var at = camera.Transform(new Point2D(logical, 0));
-                    Text(label, new(at.X + 2, at.Y + 1), paper: false);
+                    context.DrawText(text, new(horizontal - ink.X, _view.Pan.Y + 1 - ink.Y), _adornmentPalette.RulerText);
+                    nextHorizontal = horizontal + ink.Width + 4;
                 }
-                if (logical < snapshot.ViewportSize.Height)
+                if (vertical >= nextVertical && vertical + ink.Height <= end.Y && _view.Pan.X + 3 + ink.Width <= end.X)
                 {
-                    var at = camera.Transform(new Point2D(0, logical));
-                    Text(label, new(at.X + 3, at.Y + 2), paper: false);
+                    context.DrawText(text, new(_view.Pan.X + 3 - ink.X, vertical - ink.Y), _adornmentPalette.RulerText);
+                    nextVertical = vertical + ink.Height + 3;
                 }
             }
         }
@@ -752,13 +758,13 @@ public sealed partial class DesignerSurface
             return true;
         }
 
-        void Text(string label, Point2D point, bool paper = true)
+        void Text(string label, Point2D point)
         {
             if ((AdornmentText ?? _session.Services.TextServices) is not { } services) { return; }
             TextLayout text = services.Engine.Layout(label, services.Fonts, services.DefaultFormat, default);
             var ink = text.Measurement.InkBounds;
-            if (paper) { context.FillRectangle(new(point.X - 2, point.Y - 1, ink.Width + 4, ink.Height + 2), _adornmentPalette.HintBackground); }
-            context.DrawText(text, new(point.X - ink.X, point.Y - ink.Y), paper ? _adornmentPalette.HintText : _adornmentPalette.RulerText);
+            context.FillRectangle(new(point.X - 2, point.Y - 1, ink.Width + 4, ink.Height + 2), _adornmentPalette.HintBackground);
+            context.DrawText(text, new(point.X - ink.X, point.Y - ink.Y), _adornmentPalette.HintText);
         }
     }
 
