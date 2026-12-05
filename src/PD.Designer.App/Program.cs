@@ -77,7 +77,8 @@ internal static class Program
             Title = "PD Designer",
             InitialClientSize = new(1280, 780),
             MinimumClientSize = new(900, 560),
-            StartupPlacement = WindowStartupPlacement.CenterScreen
+            StartupPlacement = WindowStartupPlacement.CenterScreen,
+            Icon = LoadApplicationIcon()
         });
 
         using var workspace = new DesignerWorkspace(dispatcher, new DesignerAppearance(),
@@ -155,5 +156,16 @@ internal static class Program
         {
             if (!accepted) { throw new InvalidOperationException(error ?? "The designer smoke operation was rejected."); }
         }
+    }
+
+    private static WindowIcon LoadApplicationIcon()
+    {
+        const string resourceName = "ProjectPD.Branding.PDDesigner.png";
+        using Stream stream = typeof(Program).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Missing PD Designer branding resource: {resourceName}");
+        var image = SkiaAssetServices.Create().Images.Decode(stream);
+        var pixels = new byte[checked(image.Stride * image.PixelHeight)];
+        image.CopyPixelsTo(pixels);
+        return new WindowIcon(new(image.PixelWidth, image.PixelHeight), pixels);
     }
 }

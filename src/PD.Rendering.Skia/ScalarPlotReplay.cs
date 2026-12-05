@@ -10,7 +10,8 @@ internal sealed class ScalarPlotReplay(GradientShaders gradients) : IDisposable
     private readonly ReplayResourceCache<ScalarKey, ScalarPath> _paths = new(96, 2 * 1024 * 1024);
     internal ResourceCacheStatistics Statistics => _paths.Statistics;
 
-    internal void Draw(SKCanvas canvas, DrawingCommand.ScalarPlot plot, DeviceTransform transform, SKPaint paint)
+    internal void Draw(SKCanvas canvas, DrawingCommand.ScalarPlot plot, DeviceTransform transform, SKPaint paint,
+        DeviceTransform? strokeFrame = null)
     {
         if (transform.IsSingular) { return; }
         var conversion = new DrawingConversion(transform, new(plot.Domain.Minimum, 0), nameof(DrawingCommand.ScalarPlot));
@@ -22,8 +23,15 @@ internal sealed class ScalarPlotReplay(GradientShaders gradients) : IDisposable
         paint.Style = SKPaintStyle.Stroke;
         try
         {
-            DrawingReplay.SetMatrix(canvas, conversion, paint, plot.Pen);
-            canvas.DrawPath(path.Value.Native, paint);
+            if (strokeFrame is { } frame)
+            {
+                DrawingReplay.StrokeInFrame(canvas, path.Value.Native, conversion, paint, plot.Pen, frame);
+            }
+            else
+            {
+                DrawingReplay.SetMatrix(canvas, conversion, paint, plot.Pen);
+                canvas.DrawPath(path.Value.Native, paint);
+            }
         }
         finally { paint.Shader = null; }
     }

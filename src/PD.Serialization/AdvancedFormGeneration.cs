@@ -164,9 +164,12 @@ public sealed partial class CSharpFormGenerator
             return $"(new global::PD.Geometry.SharedRegionModel({boundaries}, [{string.Join(", ", channels)}]), {styles})";
         }
 
+        // Graph-coordinate strokes keep the earlier expression, so existing generated files are unchanged.
         private string PlotStroke(PlotAppearance paint, ValueCodec codec, string path) =>
             $"new global::PD.Controls.PlotAppearance({codec.Source(typeof(DrawingBrush), paint.Brush, path, Asset)}, " +
-            $"{codec.Source(typeof(StrokeStyle), paint.Stroke, path, Asset)})";
+            $"{codec.Source(typeof(StrokeStyle), paint.Stroke, path, Asset)})" +
+            (paint.WidthMode == PlotStrokeWidthMode.GraphCoordinates ? "" :
+                $" {{ WidthMode = global::PD.Controls.PlotStrokeWidthMode.{paint.WidthMode} }}");
 
         private string Scalar(DesignScalarFunction function, ValueCodec codec, string path)
         {

@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PD.Core" />
+    <InternalsVisibleTo Include="PD.Controls" />
   </ItemGroup>
 
   <ItemGroup>

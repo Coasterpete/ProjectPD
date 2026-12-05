@@ -131,7 +131,7 @@ public sealed class GraphEditor : Control
         set
         {
             VerifyAccess();
-            if (value.IsDefault || value.Any(style => style.Brush is null || style.Stroke is null))
+            if (value.IsDefault || value.Any(style => !style.IsValid))
             {
                 throw new ArgumentException("Supply initialized channel appearances.", nameof(value));
             }
@@ -175,7 +175,7 @@ public sealed class GraphEditor : Control
             foreach (GraphSeries series in value)
             {
                 if (series is null || string.IsNullOrWhiteSpace(series.Id) || !ids.Add(series.Id) ||
-                    series.Appearance.Brush is null || series.Appearance.Stroke is null ||
+                    !series.Appearance.IsValid ||
                     series is not (ParametricGraphSeries { Curve: not null } or ScalarGraphSeries { Function: not null }))
                 {
                     throw new ArgumentException("Series need unique IDs, a definition and a stroke appearance.", nameof(value));
@@ -280,10 +280,12 @@ public sealed class GraphEditor : Control
             return;
         }
         context.PushClip(frame.Bounds);
-        context.PushTransform(transform);
+        var scope = new PlotStrokeScope(context, transform);
+        scope.Use(PlotStrokeWidthMode.GraphCoordinates);
         foreach (GraphSeries series in _series)
         {
             var appearance = series.Appearance;
+            scope.Use(appearance.WidthMode);
             var stroke = appearance.Stroke;
             if ((_surface.Presentation is not null || PlotAppearance is not null) && _selectedSeries == series.Id && stroke.Width <= double.MaxValue / 1.5)
             {
@@ -296,7 +298,7 @@ public sealed class GraphEditor : Control
                 context.StrokePath(path, appearance.Brush, appearance.Stroke);
             }
         }
-        context.Pop();
+        scope.Close();
         foreach (GraphSeries series in _series)
         {
             for (int index = 0; TryPoint(series, index, out var point, out _); index++)

@@ -68,6 +68,10 @@ public sealed partial class ColorEditor : Control
 
     public IEditSink? EditSink { get; set; }
     public event EventHandler<ValueChangedEventArgs<ColorRgba32>>? EditCommitted;
+    /// <summary>Raised with the draft color while a picker gesture is in progress.</summary>
+    internal event Action<ColorRgba32>? PreviewChanged;
+    /// <summary>Raised when a picker gesture ends, after any commit.</summary>
+    internal event Action? PreviewEnded;
     internal bool ShowPicker
     {
         get => _picker.Visibility == Visibility.Visible;
@@ -204,14 +208,9 @@ public sealed partial class BrushEditor : Control
             RefreshStop(Stops(_brush));
             _sample.InvalidateRender();
         };
-        _color.EditCommitted += (_, e) => TryCommit(() =>
-        {
-            var stops = Stops(_brush);
-            if (stops.Length == 0) { return new SolidBrush(e.NewValue); }
-            int index = Math.Max(0, _stops.SelectedIndex);
-            stops[index] = new(stops[index].Offset, e.NewValue);
-            return WithStops(stops);
-        });
+        _color.EditCommitted += (_, e) => TryCommit(() => WithColor(e.NewValue));
+        _color.PreviewChanged += color => PreviewChanged?.Invoke(WithColor(color));
+        _color.PreviewEnded += () => PreviewEnded?.Invoke();
         EditorField.Bind(_offset, () => TryCommit(() =>
         {
             var stops = Stops(_brush);
@@ -255,6 +254,10 @@ public sealed partial class BrushEditor : Control
 
     public IEditSink? EditSink { get; set; }
     public event EventHandler<ValueChangedEventArgs<DrawingBrush?>>? EditCommitted;
+    /// <summary>Raised with the draft brush while a picker, stop, or geometry gesture is in progress.</summary>
+    internal event Action<DrawingBrush?>? PreviewChanged;
+    /// <summary>Raised when such a gesture ends, after any commit.</summary>
+    internal event Action? PreviewEnded;
     internal bool ShowPickers
     {
         get => _color.ShowPicker;
@@ -299,6 +302,15 @@ public sealed partial class BrushEditor : Control
         }
         return WithStops([.. stops]);
     });
+
+    private DrawingBrush WithColor(ColorRgba32 color)
+    {
+        var stops = Stops(_brush);
+        if (stops.Length == 0) { return new SolidBrush(color); }
+        int index = Math.Max(0, _stops.SelectedIndex);
+        stops[index] = new(stops[index].Offset, color);
+        return WithStops(stops)!;
+    }
 
     private DrawingBrush? WithStops(GradientStop[] stops) => _brush switch
     {
@@ -390,14 +402,16 @@ public sealed partial class BrushEditor : Control
             {
                 Update(args);
                 var next = _draft;
+                bool active = _drag is not null;
                 Reset();
                 if (next is not null) { _owner.TryCommit(() => next); }
+                if (active) { _owner.PreviewEnded?.Invoke(); }
             });
-            AddHandler(InputEvents.DragCanceled, (_, _) => Reset());
+            AddHandler(InputEvents.DragCanceled, (_, _) => End());
             AddHandler(InputEvents.KeyPressed, (_, args) =>
             {
                 if (args.Input.LogicalKey != Key.Escape || _drag is not { } drag) { return; }
-                Reset();
+                End();
                 if (Tree is { } tree) { _ = InputManager.GetForTree(tree)?.CancelDrag(drag.Pointer, this); }
                 args.Handled = true;
             });
@@ -459,6 +473,14 @@ public sealed partial class BrushEditor : Control
             stops[drag.Index] = new(offset, stops[drag.Index].Color);
             _draft = _owner.WithStops(stops);
             InvalidateRender();
+            _owner.PreviewChanged?.Invoke(_draft);
+        }
+
+        private void End()
+        {
+            bool active = _drag is not null;
+            Reset();
+            if (active) { _owner.PreviewEnded?.Invoke(); }
         }
 
         private void Reset()

@@ -251,6 +251,11 @@ public sealed class ContextMenu : Control
         set { Close(); MenuOwnership.Replace(this, ref _items, value); }
     }
     public bool IsOpen => _session is not null;
+    /// <summary>
+    /// When set, a press on the owner closes the menu and still reaches the owner, so a double-click on the
+    /// owner is not consumed by the menu's light dismissal. Other outside presses dismiss as usual.
+    /// </summary>
+    internal bool PassOwnerPresses { get; set; }
     public bool TryOpen(Visual owner, Point2D? ownerLocalAnchor = null)
     {
         VerifyAccess();

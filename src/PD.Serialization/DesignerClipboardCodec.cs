@@ -13,10 +13,11 @@ internal static class DesignerClipboardCodec
 
     internal static string Write(DesignDocument fragment, Guid? library)
     {
-        int version = FormatRules.RequiresVersion5(fragment) ? 5 : FormatRules.RequiresVersion4(fragment) ? 4 :
+        int version = FormatRules.RequiresVersion6(fragment) ? 6 : FormatRules.RequiresVersion5(fragment) ? 5 :
+            FormatRules.RequiresVersion4(fragment) ? 4 :
             FormatRules.RequiresVersion3(fragment) ? 3 : FormatRules.RequiresVersion2(fragment) ? 2 : 1;
         var binary = new BinaryAssets();
-        var writer = new DocumentWriter(binary, version >= 2, version >= 3, version >= 4, version >= 5);
+        var writer = new DocumentWriter(binary, version >= 2, version >= 3, version >= 4, version >= 5, version >= 6);
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new() { MaxDepth = FormatRules.MaximumJsonDepth }))
         {
@@ -75,7 +76,7 @@ internal static class DesignerClipboardCodec
                 throw new IOException("The Designer clipboard version is unsupported.");
             }
             var binary = BinaryAssets.Read(root["assets"], assets, version >= 2);
-            var reader = new DocumentReader(binary, version >= 2, version >= 3, version >= 4, version >= 5);
+            var reader = new DocumentReader(binary, version >= 2, version >= 3, version >= 4, version >= 5, version >= 6);
             JsonElement items = root["elements"];
             if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is < 1 or > FormatRules.MaximumElements)
             {

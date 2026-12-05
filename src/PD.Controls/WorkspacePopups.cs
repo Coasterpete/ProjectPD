@@ -128,12 +128,14 @@ public sealed partial class ControlRoot
     private bool DismissMenuPress(Visual? visual)
     {
         if (_menuSession is not { } session) { return false; }
+        bool owner = false;
         for (Visual? node = visual; node is not null; node = node.Parent)
         {
             if (node == session.Overlay || node == session.Bar) { return false; }
+            owner |= node == session.Owner;
         }
         InteractionDispatch.Current.Enqueue(() => CloseMenu(session));
-        return true;
+        return !(owner && session.PassesOwnerPress);
     }
 
     private void RootKey(object? sender, KeyEventArgs e)
@@ -334,6 +336,7 @@ internal sealed class MenuSession
     }
 
     internal MenuOverlay Overlay { get; }
+    internal bool PassesOwnerPress => _context?.PassOwnerPresses == true;
     internal MenuBar? Bar { get; }
     internal Visual Owner { get; }
     internal Visual? PreviousFocus { get; }

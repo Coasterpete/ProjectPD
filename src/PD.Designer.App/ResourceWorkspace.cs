@@ -22,58 +22,83 @@ internal sealed partial class DesignerWorkspace
     {
         if (!Designing) { Report("Open a design in Design mode."); return; }
         var page = new DockPanel();
-        var choices = new ComboBox { AccessibleName = "New resource category" };
-        DesignResourceKind[] kinds =
-        [
-            DesignResourceKind.Color, DesignResourceKind.Brush, DesignResourceKind.Typography,
-            DesignResourceKind.VectorArtwork, DesignResourceKind.Icon, DesignResourceKind.Appearance,
-            DesignResourceKind.Style, DesignResourceKind.Theme, DesignResourceKind.Graph, DesignResourceKind.Timeline,
-            DesignResourceKind.GridAppearance
-        ];
-        choices.Items = [.. kinds.Select(kind => new SelectionItem(kind.ToString()))];
+        var choices = new ComboBox { AccessibleName = "New resource type", MinHeight = 28 };
+        var kinds = ResourceCatalog.Creatable;
+        choices.Items = [.. kinds.Select(kind => new SelectionItem(ResourceCatalog.DisplayName(kind))),
+            new("Image from file…"), new("Vector artwork from SVG…"), new("Font from file…")];
         choices.SelectedIndex = 0;
-        var resources = new ListBox { MinWidth = 300, AccessibleName = "Authored resources" };
+        var search = new TextBox { AccessibleName = "Search resources", MinHeight = 28 };
+        var filter = new ComboBox { AccessibleName = "Resource category filter", MinHeight = 28,
+            Items = [.. ResourceCatalog.Filters.Select(item => new SelectionItem(item))], SelectedIndex = 0 };
+        var resources = new ListBox { MinWidth = 320, AccessibleName = "Authored resources" };
         var details = new DockPanel { Padding = new(8) };
+        var title = Label("");
+        Styling.SetClasses(title, ["heading"]);
         var description = new TextBlock { Wrap = TextWrap.Word, AccessibleName = "Resource information" };
         var preview = new Border { Padding = new(12), ClipToBounds = true, Height = 200 };
         var notice = new TextBlock { Wrap = TextWrap.Word };
-        var list = new StackPanel { Spacing = 4 };
-        list.AddChild(choices);
+        var list = new DockPanel { Width = 340, Margin = new(0, 0, 6, 0) };
+        var create = new DockPanel { Margin = new(0, 4, 0, 0) };
+        Dock(create, DockSide.Left, Label("New"));
+        create.AddChild(choices);
+        Dock(list, DockSide.Top, search);
+        Dock(list, DockSide.Top, filter);
+        Dock(list, DockSide.Bottom, create);
         list.AddChild(resources);
         Dock(page, DockSide.Left, list);
+        Dock(details, DockSide.Top, title);
         Dock(details, DockSide.Top, description);
         Dock(details, DockSide.Bottom, notice);
         details.AddChild(preview);
         page.AddChild(details);
-        DesignResource[] rows = [];
-        string[] legacy = [];
-        Guid? picked = null;
-        string? pickedLegacy = null;
-        bool refreshing = false;
+        ToolTipService.SetText(search, "Search by name, type, or category.");
+        ImmutableArray<ResourceCatalog.Row> rows = [];
+        bool refreshing = false, editOnClose = false;
 
         resources.SelectionChanged += (_, _) => { if (!refreshing) { Select(); } };
-        Refresh();
-        ShowPanel("ProjectPD resources", new(820, 540), page,
-            ("New", () => CreateResource(kinds[Math.Max(0, choices.SelectedIndex)])),
-            ("Edit", () =>
+        search.TextChanged += (_, _) => Refresh();
+        filter.SelectionChanged += (_, _) => Refresh();
+        resources.AddHandler(InputEvents.PointerPressed, (_, args) =>
+        {
+            if (args.ChangedButton == PointerButton.Primary && args.ClickCount == 2 && Picked() is not null)
             {
-                if (picked is Guid id) { EditResource(id); }
-                else if (pickedLegacy is { } key) { PromoteResource(key); }
-            }),
-            ("Apply", () => { if (picked is Guid id) { ApplyResource(id); } }),
-            ("Manage", () => { if (picked is Guid id) { ManageResource(id); } }),
-            ("Close", null));
+                editOnClose = true;
+                _dialogWindow?.Close();
+            }
+        }, RoutingPhase.Bubble, handledEventsToo: true);
+        Refresh();
+        ShowOwnedPanel("ProjectPD resources", new(860, 560), page, () => { if (editOnClose) { Edit(); } }, search,
+            ("New", Create, true), ("Edit", Edit, true),
+            ("Assign to selection", () => { if (Picked()?.Resource is { } entry) { ApplyResource(entry.Id); } }, true),
+            ("Manage", () => { if (Picked()?.Resource is { } entry) { ManageResource(entry.Id); } }, true),
+            ("Close", null, true));
+
+        ResourceCatalog.Row? Picked() => (uint)resources.SelectedIndex < (uint)rows.Length ? rows[resources.SelectedIndex] : null;
+
+        void Create()
+        {
+            int index = choices.SelectedIndex;
+            if ((uint)index < (uint)kinds.Length) { CreateResource(kinds[index]); }
+            else if (index == kinds.Length) { CreateResource(DesignResourceKind.RasterImage); }
+            else if (index == kinds.Length + 1) { FileCommand(() => ImportSvg(EmptySelectedSlot(DesignResourceKind.VectorArtwork))); }
+            else if (index == kinds.Length + 2) { CreateResource(DesignResourceKind.Font); }
+        }
+
+        void Edit()
+        {
+            if (Picked() is { Resource: { } entry }) { OpenResource(entry.Id); }
+            else if (Picked() is { LegacyKey: { } key }) { EditNamedResource(key); }
+        }
 
         void Refresh()
         {
             refreshing = true;
             try
             {
-                rows = [.. _session.Document.ResourceLibrary.Values.OrderBy(entry => entry.Kind).ThenBy(entry => entry.Name, StringComparer.Ordinal)];
-                legacy = [.. _session.Document.Resources.Keys.Order(StringComparer.Ordinal)];
-                resources.Items = [.. rows.Select(entry => new SelectionItem($"{entry.Kind} · {entry.Name}")),
-                    .. legacy.Select(key => new SelectionItem($"Legacy · {key}"))];
-                resources.SelectedIndex = resources.Items.IsEmpty ? -1 : 0;
+                string selected = ResourceCatalog.Filters[Math.Clamp(filter.SelectedIndex, 0, ResourceCatalog.Filters.Length - 1)];
+                rows = ResourceCatalog.Query(_session.Document, _session.GetResourceUses, search.Text, selected, _session.SelectedIds);
+                resources.Items = [.. rows.Select(row => new SelectionItem(row.Text))];
+                resources.SelectedIndex = rows.IsEmpty ? -1 : 0;
             }
             finally { refreshing = false; }
             Select();
@@ -81,21 +106,30 @@ internal sealed partial class DesignerWorkspace
 
         void Select()
         {
-            int index = resources.SelectedIndex;
-            picked = index >= 0 && index < rows.Length ? rows[index].Id : null;
-            pickedLegacy = index >= rows.Length && index < rows.Length + legacy.Length ? legacy[index - rows.Length] : null;
             preview.Child = null;
-            if (picked is not Guid resourceId)
+            switch (Picked())
             {
-                description.Text = pickedLegacy is null ? "No resources in this design." : "Edit promotes this legacy resource to a stable identity.";
-                notice.Text = "";
-                return;
+                case { Resource: { } entry }:
+                    var uses = _session.GetResourceUses(entry.Id);
+                    title.Text = entry.Name;
+                    description.Text = $"{ResourceCatalog.DisplayName(entry.Kind)} · {ResourceCatalog.Category(entry.Kind)}" +
+                        $"{ResourceCatalog.UseText(uses.Length)}{Environment.NewLine}{ResourceCatalog.Describe(entry.Kind)}";
+                    notice.Text = string.Join(Environment.NewLine, uses.Take(8).Select(use => $"{use.OwnerKind} · {OwnerLabel(use)} · {use.Path}"));
+                    preview.Child = ResourcePreview(entry);
+                    break;
+                case { LegacyKey: { } key }:
+                    title.Text = key;
+                    description.Text = "Legacy resource. Edit promotes it to a stable identity in the resource library.";
+                    notice.Text = "";
+                    break;
+                default:
+                    title.Text = "";
+                    description.Text = _session.Document.ResourceLibrary.IsEmpty && _session.Document.Resources.IsEmpty
+                        ? "No resources in this design yet. Choose a type under New, then select New."
+                        : "No resources match the search and filter.";
+                    notice.Text = "";
+                    break;
             }
-            var entry = _session.Document.ResourceLibrary[resourceId];
-            var uses = _session.GetResourceUses(resourceId);
-            description.Text = $"{entry.Name} · {uses.Length} references";
-            notice.Text = string.Join(Environment.NewLine, uses.Take(8).Select(use => $"{use.OwnerKind} {use.OwnerId:D} {use.Path}"));
-            preview.Child = ResourcePreview(entry);
         }
     }
 
@@ -132,28 +166,6 @@ internal sealed partial class DesignerWorkspace
         }
     }
 
-    private void CreateResource(DesignResourceKind kind)
-    {
-        var id = Guid.NewGuid();
-        string name = UniqueResourceName(kind.ToString());
-        DesignValue value = kind switch
-        {
-            DesignResourceKind.Color => new DesignLiteral<ColorRgba32>(new(38, 103, 163)),
-            DesignResourceKind.Brush => new DesignLiteral<DesignSolidBrush>(new(new DesignLiteral<ColorRgba32>(new(38, 103, 163)))),
-            DesignResourceKind.Typography => new DesignLiteral<TextFormat>(_appearance.Text.DefaultFormat),
-            DesignResourceKind.VectorArtwork or DesignResourceKind.Icon => new DesignLiteral<DesignVectorArtwork>(
-                new(new(0, 0, 480, 340), new(Guid.NewGuid(), Affine2D.Identity, 1, null, []))),
-            DesignResourceKind.Appearance => new DesignLiteral<DesignAppearance>(new(new Thickness(3), [], true, false)),
-            DesignResourceKind.Style => new DesignLiteral<DesignStyle>(new("pd.button", null, StyleStates.None, StyleStates.None, [])),
-            DesignResourceKind.Theme => new DesignLiteral<DesignTheme>(new([], [])),
-            DesignResourceKind.Graph => new DesignLiteral<DesignGraph>(new(DefaultPlot(), [])),
-            DesignResourceKind.Timeline => new DesignLiteral<DesignTimeline>(new(DefaultPlot(), [])),
-            DesignResourceKind.GridAppearance => new DesignLiteral<GridAppearance>(new()),
-            _ => throw new InvalidOperationException("Use a local file to import this resource.")
-        };
-        if (Apply(new DesignEdit.SetResourceEntry(new(id, name, kind, value)))) { EditResource(id); }
-    }
-
     private static DesignPlotView DefaultPlot() => new(new(new(0, 10), new(-2, 10)), null, null, null, null);
 
     private string UniqueResourceName(string prefix)
@@ -174,6 +186,11 @@ internal sealed partial class DesignerWorkspace
     private void EditResource(Guid id)
     {
         var entry = _session.Document.ResourceLibrary[id];
+        if (_editorResource == id && !_editorWindowOnce && DockedEditors)
+        {
+            RevealPane(EditorPane);
+            return;
+        }
         switch (entry.Kind)
         {
             case DesignResourceKind.VectorArtwork:
@@ -214,59 +231,37 @@ internal sealed partial class DesignerWorkspace
 
     private void EditPaintOrType(DesignResource entry)
     {
-        var panel = new StackPanel { Spacing = 5 };
-        DesignValue? pending = null;
-        switch (_session.Realization.Model.Resources.Get(entry.Id))
+        var value = _session.Realization.Model.Resources.Get(entry.Id);
+        if (value is DrawingBrush)
         {
-            case ColorRgba32 color:
-                var picker = new ColorEditor { Color = color, ShowPicker = true };
-                picker.EditCommitted += (_, e) =>
-                {
-                    pending = new DesignLiteral<ColorRgba32>(e.NewValue);
-                    RememberColor(e.NewValue);
-                };
-                panel.AddChild(ColorChoices(picker.ChooseColor));
-                panel.AddChild(picker);
-                break;
-            case DrawingBrush brush:
-                var editor = new BrushEditor { Brush = brush, ShowPickers = true };
-                editor.EditCommitted += (_, e) => pending = e.NewValue is { } next
-                    ? WithEditedBrush(pending ?? entry.Value, e.OldValue, next) : null;
-                panel.AddChild(ColorChoices(editor.ChooseColor));
-                panel.AddChild(editor);
-                var colors = ResourceChoices(resource => resource.Kind == DesignResourceKind.Color);
-                panel.AddChild(Label("Link the solid brush or selected gradient stop to a palette color"));
-                panel.AddChild(colors.Control);
-                colors.Control.SelectionChanged += (_, _) =>
-                {
-                    if (colors.Selected() is not Guid palette) { return; }
-                    var chosen = (ColorRgba32)_session.Realization.Model.Resources.Get(palette);
-                    editor.ChooseColor(chosen);
-                    var reference = new DesignResourceIdReference(palette);
-                    var value = (pending ?? entry.Value).LiteralValue;
-                    int index = editor.SelectedStop;
-                    if (editor.Brush is LinearGradientBrush linear && index >= 0)
-                    {
-                        var stops = value is DesignLinearBrush authored ? authored.Stops : LiteralStops(linear.Stops);
-                        pending = new DesignLiteral<DesignLinearBrush>(new(linear.Start, linear.End,
-                            stops.SetItem(index, stops[index] with { Color = reference })));
-                    }
-                    else if (editor.Brush is RadialGradientBrush radial && index >= 0)
-                    {
-                        var stops = value is DesignRadialBrush authored ? authored.Stops : LiteralStops(radial.Stops);
-                        pending = new DesignLiteral<DesignRadialBrush>(new(radial.Center, radial.Radius,
-                            stops.SetItem(index, stops[index] with { Color = reference })));
-                    }
-                    else { pending = new DesignLiteral<DesignSolidBrush>(new(reference)); }
-
-                    static ImmutableArray<DesignGradientStop> LiteralStops(IReadOnlyList<GradientStop> stops) =>
-                        [.. stops.Select(stop => new DesignGradientStop(stop.Offset, new DesignLiteral<ColorRgba32>(stop.Color)))];
-                };
-                break;
+            // Shared brushes edit live. Each completed gesture is one Undo step, so the window needs no Apply.
+            var brushes = new BrushPanel(this, ResourceBrushBinding(entry.Id));
+            ShowOwnedPanel(entry.Name, new(560, 720), new ScrollViewer { Content = brushes.Element,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, brushes.Release, null, ("Done", null, true));
+            return;
         }
-        ShowPanel(entry.Name, new(570, 620), new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
-            ("Apply", () => { if (pending is not null) { Apply(new DesignEdit.SetResourceEntry(entry with { Value = pending })); } }),
-            ("Cancel", null));
+        if (value is not ColorRgba32 color) { return; }
+        var panel = new StackPanel { Spacing = 5 };
+        var live = new LiveEdit(this, () => "Edit color " + entry.Name);
+        var picker = new ColorEditor { Color = color, ShowPicker = true };
+        picker.PreviewChanged += next => Report(live.Preview(ColorEdit(next)) ?? "");
+        picker.PreviewEnded += () => live.End();
+        picker.EditCommitted += (_, e) =>
+        {
+            RememberColor(e.NewValue);
+            Report(live.Commit(ColorEdit(e.NewValue)) ?? "Updated color " + entry.Name);
+        };
+        var note = new TextBlock { Wrap = TextWrap.Word,
+            Text = $"Shared color. Changes apply everywhere it is used ({ResourceCatalog.UseText(_session.GetResourceUses(entry.Id).Length).TrimStart(' ', '·')})." };
+        Styling.SetClasses(note, ["secondary"]);
+        panel.AddChild(note);
+        panel.AddChild(ColorChoices(picker.ChooseColor));
+        panel.AddChild(picker);
+        ShowOwnedPanel(entry.Name, new(570, 620), new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            () => live.End(), null, ("Done", null, true));
+
+        DesignEdit? ColorEdit(ColorRgba32 next) => _session.Document.ResourceLibrary.TryGetValue(entry.Id, out var current)
+            ? new DesignEdit.SetResourceEntry(current with { Value = new DesignLiteral<ColorRgba32>(next) }) : null;
     }
 
     private static DesignValue WithEditedBrush(DesignValue previous, DrawingBrush? oldBrush, DrawingBrush newBrush)
@@ -377,7 +372,9 @@ internal sealed partial class DesignerWorkspace
         return edits.ToImmutable();
     }
 
-    private void ImportSvg()
+    private void ImportSvg() => ImportSvg(null);
+
+    private void ImportSvg(ResourceSlot? connect)
     {
         if (!Designing || _owner is null || _dialogs is null) { return; }
         string? path = _dialogs.ShowOpenFile(_owner, new("Import editable SVG", InitialDirectory(),
@@ -387,8 +384,10 @@ internal sealed partial class DesignerWorkspace
         var art = VectorAuthoring.FromAsset(SvgAssetCodec.Import(bytes));
         Guid id = Guid.NewGuid();
         string name = UniqueResourceName(Path.GetFileNameWithoutExtension(path));
-        if (Apply(new DesignEdit.SetResourceEntry(new(id, name, DesignResourceKind.VectorArtwork,
-            new DesignLiteral<DesignVectorArtwork>(art), [.. bytes]))))
+        DesignEdit edit = new DesignEdit.SetResourceEntry(new(id, name, DesignResourceKind.VectorArtwork,
+            new DesignLiteral<DesignVectorArtwork>(art), [.. bytes]));
+        if (connect is not null) { edit = new DesignEdit.Batch("Import editable SVG", [edit, AssignResourceEdit(connect, id, null)]); }
+        if (Apply(edit))
         {
             EditResource(id);
         }

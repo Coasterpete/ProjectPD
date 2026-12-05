@@ -82,7 +82,11 @@ public sealed record DesignPlotView(
     public DesignPlotDisplay? SharedRegionDisplay { get; init; }
 }
 public sealed record DesignPlotDisplay(string HorizontalUnit, string VerticalUnit, bool ShowGrid, bool ShowLabels);
-public sealed record DesignPlotStroke(DesignValue Brush, StrokeStyle Stroke);
+public sealed record DesignPlotStroke(DesignValue Brush, StrokeStyle Stroke)
+{
+    /// <summary>The unit of <see cref="Stroke"/>. Fixed strokes are stored in projectpd.form version 6.</summary>
+    public PlotStrokeWidthMode WidthMode { get; init; }
+}
 public abstract record DesignGraphSeries(string Id, DesignPlotStroke Appearance)
 {
     public sealed record Parametric(string Id, DesignPlotStroke Appearance, Curve2D Curve)

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <SelfContained>false</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../assets/branding/PDDesigner.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PD.Tests" />
@@ -13,6 +14,7 @@
     <ProjectReference Include="../PD.Serialization/PD.Serialization.csproj" />
     <ProjectReference Include="../PD.Platform.Windows/PD.Platform.Windows.csproj" />
     <ProjectReference Include="../PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
+    <EmbeddedResource Include="../../assets/branding/PDDesigner.png" LogicalName="ProjectPD.Branding.PDDesigner.png" />
     <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Regular.ttf;../../samples/PD.Samples.Rendering/Assets/Fonts/NotoSans-Bold.ttf"
                       LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets/Fonts/OverpassMono-*.ttf" LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />

@@ -75,7 +75,8 @@ internal sealed partial class DesignerWorkspace
         if (resource is not null)
         {
             var entry = _session.Document.ResourceLibrary.Values.Single(item => item.Name == resource);
-            EditResource(entry.Id);
+            // Evidence captures keep the separate editor window regardless of the docking preference.
+            OpenResourceInWindow(entry.Id);
         }
     }
 
@@ -348,7 +349,9 @@ internal sealed partial class DesignerWorkspace
             })), ("Cancel", null));
     }
 
-    private void ImportRaster()
+    private void ImportRaster() => ImportRaster(null);
+
+    private void ImportRaster(ResourceSlot? connect)
     {
         if (!Designing || _owner is null || _dialogs is null) { Report("Open a design and switch to Design mode first."); return; }
         string? path = _dialogs.ShowOpenFile(_owner, new("Import an image resource", InitialDirectory(),
@@ -381,7 +384,11 @@ internal sealed partial class DesignerWorkspace
             {
                 edits = edits.Add(new DesignEdit.SetAssetLicense(hash, new(notice.Text, grant.IsChecked)));
             }
-            if (Apply(new DesignEdit.Batch("Import image resource", edits))) { Report("Imported resource " + id); }
+            if (connect is not null) { edits = edits.Add(AssignResourceEdit(connect, null, id)); }
+            if (Apply(new DesignEdit.Batch("Import image resource", edits)))
+            {
+                Report(connect is null ? "Imported resource " + id : $"Imported resource {id} and connected it to {ElementLabel(connect.ElementId)}.");
+            }
         })), ("Cancel", null));
     }
 
@@ -725,6 +732,7 @@ internal sealed partial class DesignerWorkspace
         _propertyFilters.AddChild(_modifiedProperties);
         _propertyFilters.AddChild(_advancedProperties);
         Dock(panel, DockSide.Top, _propertyFilters);
+        Dock(panel, DockSide.Top, _resourceStrip);
         _inspector.Category = descriptor => _propertyView.SelectedIndex == 0 ? FilteredInspection.Category(descriptor).ToString() : null;
         _propertySearch.TextChanged += (_, _) => _propertySource?.Refresh();
         _propertyView.SelectionChanged += (_, _) => _propertySource?.Refresh();
@@ -733,6 +741,7 @@ internal sealed partial class DesignerWorkspace
         var pages = new OverlayPanel();
         pages.AddChild(_inspector);
         pages.AddChild(_events);
+        pages.AddChild(_brushPage);
         _events.Visibility = Visibility.Collapsed;
         panel.AddChild(pages);
         return panel;
@@ -740,6 +749,7 @@ internal sealed partial class DesignerWorkspace
 
     private void SetInspectorMode(bool events)
     {
+        CloseBrushPage();
         _showEvents = events;
         Styling.SetClasses(_commands["inspect-properties"], events ? ["icon-button"] : ["icon-button", "tool-selected"]);
         Styling.SetClasses(_commands["inspect-events"], events ? ["icon-button", "tool-selected"] : ["icon-button"]);
@@ -778,7 +788,7 @@ internal sealed partial class DesignerWorkspace
                 });
             }
         };
-        return choices;
+        return ResourceRowEditor(choices, context, source, type);
     }
 
     private void RefreshInspector(Guid id)
@@ -788,6 +798,7 @@ internal sealed partial class DesignerWorkspace
         if (_inspectedId == id && _inspectedVersion == version) { return; }
         _inspectedId = id;
         _inspectedVersion = version;
+        RefreshResourceStrip(id);
         if (!_showEvents && id != Guid.Empty)
         {
             var selection = _session.SelectedIds;
@@ -871,7 +882,7 @@ internal sealed partial class DesignerWorkspace
         {
             Project();
             string term = search().Trim();
-            var result = _rows.Values.Select(item => item.Row).Where(row =>
+            var result = _rows.Values.Select(item => item.Row).Where(row => !IsBrushKey(row) &&
                 (!modifiedOnly() || row.Value.Local.HasValue) &&
                 (includeAdvanced() || Category(row.Descriptor) != InspectorCategory.Advanced) &&
                 (term.Length == 0 || row.Descriptor.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -879,6 +890,11 @@ internal sealed partial class DesignerWorkspace
             return (categorized() ? result.OrderBy(row => Category(row.Descriptor)).ThenBy(row => row.Descriptor.Name, StringComparer.Ordinal)
                 : result.OrderBy(row => row.Descriptor.Name, StringComparer.Ordinal)).ToArray();
         }
+
+        // A DrawingBrush property links shared brushes from its own swatch editor, so its separate key row is omitted.
+        private bool IsBrushKey(PropertyRow row) => row.Descriptor.Id.StartsWith("resource/", StringComparison.Ordinal) &&
+            _rows.TryGetValue(row.Descriptor.Id["resource/".Length..], out var target) &&
+            (Nullable.GetUnderlyingType(target.Row.Descriptor.ValueType) ?? target.Row.Descriptor.ValueType) == typeof(PD.Rendering.DrawingBrush);
 
         public bool TrySetLocalValue(string id, object? value, out string? error) =>
             TryEdit(id, new(true, value), out _, out error);

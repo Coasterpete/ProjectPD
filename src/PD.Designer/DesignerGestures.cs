@@ -94,9 +94,37 @@ public sealed partial class DesignerSurface
             return;
         }
 
+        if (args.ClickCount == 2 && ElementActivated is { } activated)
+        {
+            // The first click selected and released without a drag. A handled second click opens authoring commands.
+            var activation = new DesignerActivation(id, local, placeholder: false);
+            activated(this, activation);
+            if (activation.Handled)
+            {
+                if (selected.Length != 1 || selected[0] != id) { _session.TrySelect([id]); }
+                args.Handled = true;
+                return;
+            }
+        }
+
         if (!selected.Contains(id)) { _session.TrySelect([id]); }
         args.Handled = true;
-        Begin(args, frame, GestureKind.Move, id);
+        var placeholder = _layer is Artboard board && board.PlaceholderAt(document) is { } badge && badge.Id == id ? badge.MenuAnchor : (Point2D?)null;
+        if (Begin(args, frame, GestureKind.Move, id) && placeholder is not null && _gesture is { } started)
+        {
+            _gesture = started with { PlaceholderAnchor = placeholder };
+        }
+    }
+
+    private void Hover(object? sender, PointerEventArgs args)
+    {
+        CursorShape? cursor = null;
+        if (Mode == DesignerMode.Design && _gesture is null && _layer is Artboard board && TryFrame(out var frame) &&
+            board.PlaceholderAt(frame.Inverse.Transform(args.Position)) is not null)
+        {
+            cursor = CursorShape.Hand;
+        }
+        if (Cursor != cursor) { Cursor = cursor; }
     }
 
     private Guid? Hit(Point2D document)
@@ -222,6 +250,13 @@ public sealed partial class DesignerSurface
             _session.TrySelect([gesture.Id]);
         }
         InteractionFinished?.Invoke(this, EventArgs.Empty);
+        // A click that stays on a resource placeholder opens its commands. A drag still moves the control.
+        if (gesture is { Kind: GestureKind.Move, Moved: false, PlaceholderAnchor: { } below } && Mode == DesignerMode.Design &&
+            _session.Realization.Model.Nodes.ContainsKey(gesture.Id) &&
+            gesture.Frame.Shell.TryConvertPoint(null, this, gesture.Frame.Transform.Transform(below), out var anchor))
+        {
+            ElementActivated?.Invoke(this, new(gesture.Id, anchor, placeholder: true));
+        }
     }
 
     private void ClearGesture(bool restorePan)
@@ -774,7 +809,7 @@ public sealed partial class DesignerSurface
         Rect2D SurfaceBounds, Affine2D SurfaceTransform, Affine2D Transform, Affine2D Inverse);
     private sealed record Gesture(GestureKind Kind, PointerId Pointer, PresentedFrame Frame, Point2D StartPointer,
         DesignerView StartView, ImmutableArray<Guid> Selection, Guid Id, string? TypeId, ResizeHandle? Handle,
-        bool Additive, bool Moved = false);
+        bool Additive, bool Moved = false, Point2D? PlaceholderAnchor = null);
     private sealed record GestureDraft(DesignEdit Edit, Point2D[][] Outlines, LineSegment2D[] Guides,
         Point2D[]? Footprint = null, string? Label = null);
 }

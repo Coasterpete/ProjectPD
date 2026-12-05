@@ -17,10 +17,43 @@ internal sealed partial class DesignerWorkspace
         var found = new HashSet<string>(StringComparer.Ordinal);
         var nodeIds = new HashSet<string>(StringComparer.Ordinal);
         Visit(layout.Root);
-        var absent = new[] { "output", "source" }.Where(pane => !found.Contains(pane)).ToImmutableArray();
+        DockNode root = layout.Root;
+        var hidden = layout.HiddenPaneIds;
+        // Arrangements saved before the resource panes existed receive the browser beside Hierarchy
+        // and a hidden editor area below the artboard.
+        if (!found.Contains("resources") && FindGroup(root, "hierarchy") is { Role: DockRole.Tool } objects)
+        {
+            root = Replace(root, objects.Id, objects with { PaneIds = objects.PaneIds.Add("resources") });
+            if (hidden.Contains("hierarchy")) { hidden = hidden.Add("resources"); }
+            found.Add("resources");
+        }
+        if (!found.Contains("resource-editor"))
+        {
+            var editors = new DockGroup(Unique("resource-editors"), DockRole.Document, ["resource-editor"]);
+            var area = Split(Orientation.Vertical, Star(3, 120), Star(2, 160));
+            root = FindGroup(root, "design") is { Role: DockRole.Document } document
+                ? Replace(root, document.Id, new DockSplit(Unique("document-area"), area, document, editors))
+                : new DockSplit(Unique("document-area"), area, root, editors);
+            hidden = hidden.Add("resource-editor");
+        }
+        layout = new(root, hidden);
+        var absent = new[] { "output", "source", "resources" }.Where(pane => !found.Contains(pane)).ToImmutableArray();
         if (absent.IsEmpty) { return layout; }
         return new(new DockSplit(Unique("designer-workspace"), Split(Orientation.Vertical, Star(1, 0), Fixed(240, 100)),
             layout.Root, new DockGroup(Unique("designer-panels"), DockRole.Tool, absent)), [.. layout.HiddenPaneIds, .. absent]);
+
+        static DockGroup? FindGroup(DockNode node, string pane) => node switch
+        {
+            DockGroup group when group.PaneIds.Contains(pane) => group,
+            DockSplit split => FindGroup(split.First, pane) ?? FindGroup(split.Second, pane),
+            _ => null
+        };
+
+        static DockNode Replace(DockNode node, string id, DockNode replacement) => node.Id == id ? replacement : node switch
+        {
+            DockSplit split => split with { First = Replace(split.First, id, replacement), Second = Replace(split.Second, id, replacement) },
+            _ => node
+        };
 
         string Unique(string basis)
         {

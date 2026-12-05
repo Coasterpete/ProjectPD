@@ -57,10 +57,11 @@ internal sealed partial class DesignerWorkspace
         var channelName = Field("New channel name");
         var legendLabel = Field("Channel legend label");
         var channelWidth = Field("Channel stroke width");
-        var channelBrush = ResourceChoices(item => item.Kind == DesignResourceKind.Brush);
-        channelBrush.Control.AccessibleName = "Channel stroke brush";
-        channelBrush.Control.Items = channelBrush.Control.Items.SetItem(0, new("Keep current brush"));
-        channelBrush.Control.SelectedIndex = 0;
+        BrushField? channelStroke = null;
+        PlotStrokeWidthMode[] widthModes = [PlotStrokeWidthMode.Fixed, PlotStrokeWidthMode.GraphCoordinates];
+        var widthMode = new ComboBox { AccessibleName = "Channel stroke width mode", MinHeight = 26,
+            Items = [new("Fixed (display units)"), new("Graph coordinates")] };
+        bool showingMode = false;
         var endpoint = Field("Boundary value");
         var applyEndpoint = new Button { Content = Label("Apply endpoint value"), Height = 28 };
         var sides = EnumChoices(EvaluationSide.Left, EvaluationSide.Left, EvaluationSide.Right);
@@ -97,9 +98,35 @@ internal sealed partial class DesignerWorkspace
         Add("Channel", channel);
         fields.AddChild(legend);
         Add("Legend label", legendLabel);
-        Add("Stroke brush", channelBrush.Control);
+        // The stroke brush edits live as one transaction per gesture. Label and width keep their explicit Apply.
+        channelStroke = new BrushField(this, new BrushBinding("Stroke brush",
+            () => SelectedChannel() is { } item ? item.Name + " · stroke" : "",
+            () => SelectedChannel()?.Appearance.Brush,
+            () => SelectedChannel() is { } item ? ResolveStroke(item.Appearance.Brush) : null,
+            value => value is null || SelectedChannel() is not { } item ? null : ChannelEdit(item with { Appearance = item.Appearance with { Brush = value } }),
+            Available: () => SelectedChannel() is not null, Applied: () => Refresh(true)));
+        fields.AddChild(channelStroke.Element);
+        // The width mode applies immediately. Fixed keeps a constant thickness in display-independent units.
+        widthMode.SelectionChanged += (_, args) =>
+        {
+            if (showingMode || args.NewValue < 0 || SelectedChannel() is not { } item || item.Appearance.WidthMode == widthModes[args.NewValue]) { return; }
+            var mode = widthModes[args.NewValue];
+            var stroke = item.Appearance.Stroke;
+            double width = mode == PlotStrokeWidthMode.Fixed ? 2 : Math.Max(double.Epsilon,
+                .006 * Math.Min(view.Viewport.Horizontal.Maximum - view.Viewport.Horizontal.Minimum,
+                    view.Viewport.Vertical.Maximum - view.Viewport.Vertical.Minimum));
+            RunAuthoring(() =>
+            {
+                if (ChannelEdit(item with { Appearance = item.Appearance with
+                    { WidthMode = mode, Stroke = new StrokeStyle(width, stroke.Cap, stroke.Join, stroke.MiterLimit) } }) is not { } edit) { return; }
+                bool accepted = _session.TryApply(edit, out string? failure);
+                Refresh(true);
+                status.Text = accepted ? "Updated the channel width mode." : failure ?? "The edit was rejected.";
+            }, status);
+        };
+        Add("Width mode", widthMode);
         Add("Stroke width", channelWidth);
-        fields.AddChild(ActionButton("Apply channel appearance", new(ApplyChannelAppearance)));
+        fields.AddChild(ActionButton("Apply label and width", new(ApplyChannelAppearance)));
         Add("New channel name", channelName);
         fields.AddChild(Commands(("Add channel", AddChannel), ("Remove channel", RemoveChannel)));
         Add("Boundary or region start", boundary);
@@ -214,7 +241,10 @@ internal sealed partial class DesignerWorkspace
             var definition = authored.Channels[channel.SelectedIndex];
             legendLabel.Text = definition.Name;
             channelWidth.Text = Number(definition.Appearance.Stroke.Width);
-            channelBrush.Control.SelectedIndex = 0;
+            showingMode = true;
+            try { widthMode.SelectedIndex = Array.IndexOf(widthModes, definition.Appearance.WidthMode); }
+            finally { showingMode = false; }
+            channelStroke?.Sync();
         }
 
         void Refresh(bool keepCamera)
@@ -309,6 +339,31 @@ internal sealed partial class DesignerWorkspace
             }
         }
 
+        DesignSharedRegionChannel? SelectedChannel() =>
+            authored is not null && (uint)channel.SelectedIndex < (uint)authored.Channels.Length ? authored.Channels[channel.SelectedIndex] : null;
+
+        DrawingBrush? ResolveStroke(DesignValue value)
+        {
+            try { return _session.Realization.Model.Resources.Resolve<DrawingBrush>(value); }
+            catch (DesignRejection) { return null; }
+        }
+
+        // Replaces only the selected channel, keeping the stored view and the current resource name.
+        DesignEdit? ChannelEdit(DesignSharedRegionChannel updated)
+        {
+            int index = channel.SelectedIndex;
+            if (_session.Document.ResourceLibrary.GetValueOrDefault(entry.Id) is not { } current ||
+                (uint)index >= (uint)authored.Channels.Length) { return null; }
+            var next = authored with { Channels = authored.Channels.SetItem(index, updated) };
+            DesignValue? value = current.Value.LiteralValue switch
+            {
+                DesignGraph g => new DesignLiteral<DesignGraph>(g with { SharedRegions = next }),
+                DesignTimeline t => new DesignLiteral<DesignTimeline>(t with { SharedRegions = next }),
+                _ => null
+            };
+            return value is null ? null : new DesignEdit.SetResourceEntry(current with { Value = value });
+        }
+
         void Commit(DesignSharedRegions next, DesignPlotView display, bool keepCamera)
         {
             DesignValue value = graph ? new DesignLiteral<DesignGraph>(new(display, []) { SharedRegions = next }) :
@@ -350,12 +405,12 @@ internal sealed partial class DesignerWorkspace
             var paint = current.Appearance;
             double width = ReadNumber(channelWidth.Text);
             var stroke = paint.Stroke;
-            var brush = channelBrush.Selected() is Guid id ? new DesignResourceIdReference(id) : paint.Brush;
-            if (label == current.Name && Equals(brush, paint.Brush) && width == stroke.Width) { return; }
+            var brush = paint.Brush;
+            if (label == current.Name && width == stroke.Width) { return; }
             var updated = current with
             {
                 Name = label,
-                Appearance = new(brush, width == stroke.Width ? stroke : new StrokeStyle(width, stroke.Cap, stroke.Join, stroke.MiterLimit))
+                Appearance = paint with { Brush = brush, Stroke = width == stroke.Width ? stroke : new StrokeStyle(width, stroke.Cap, stroke.Join, stroke.MiterLimit) }
             };
             Commit(authored with { Channels = authored.Channels.SetItem(index, updated) }, view, true);
         }, status);

@@ -378,6 +378,47 @@ internal sealed class DrawingConversion
         }
 
         RequireBudget("stroke parameters", offsets);
+        SetPen(paint, style, width, miter);
+    }
+
+    /// <summary>
+    /// Applies a stroke whose width is defined in <paramref name="frame"/>, the logical space outside a geometry scope,
+    /// for a path that is submitted in device coordinates. A frame that scales its axes equally scales the width exactly.
+    /// Another frame uses the geometric mean of its axis scales.
+    /// </summary>
+    internal void ApplyFrameStroke(SKPaint paint, StrokeStyle style, DeviceTransform frame)
+    {
+        ExactBinary scale = frame.B.Sign == 0 && frame.C.Sign == 0 && (frame.A.Abs() - frame.D.Abs()).Sign == 0
+            ? frame.A.Abs()
+            : Math.Sqrt(Math.Abs((frame.A * frame.D - frame.B * frame.C).ToDouble()));
+        ExactBinary deviceWidth = (ExactBinary)style.Width * scale;
+        float width = Single(deviceWidth, "frame stroke width");
+        if (!(width > 0) || width * 0.5f == 0 || width > DeviceLimit)
+        {
+            throw Failure("frame stroke width", "The native half-width collapses or the width exceeds the supported device range.");
+        }
+
+        float miter = style.Join == StrokeJoin.Miter ? PositiveSingle(style.MiterLimit, "miter limit") : 1;
+        ExactBinary sourceHalf = deviceWidth.Scale(-1);
+        double extentFactor = style.Cap == StrokeCap.Square ? 2 : 1;
+        if (style.Join == StrokeJoin.Miter)
+        {
+            extentFactor = Math.Max(extentFactor, Math.Max(style.MiterLimit, miter));
+        }
+
+        // Device coordinates use the identity matrix, so each offset is the half-width difference on both axes.
+        ExactBinary offsets = (sourceHalf - (ExactBinary)(width * 0.5f)).Abs() * 2 * extentFactor;
+        if (style.Join == StrokeJoin.Miter)
+        {
+            offsets += ((ExactBinary)style.MiterLimit - (double)miter).Abs() * sourceHalf * 2;
+        }
+
+        RequireBudget("frame stroke parameters", offsets);
+        SetPen(paint, style, width, miter);
+    }
+
+    private void SetPen(SKPaint paint, StrokeStyle style, float width, float miter)
+    {
         paint.StrokeWidth = width;
         paint.StrokeMiter = miter;
         paint.StrokeCap = style.Cap switch

@@ -10,7 +10,47 @@ using PD.Rendering.Text;
 namespace PD.Controls;
 
 public readonly record struct PlotViewport(ParameterInterval Horizontal, ParameterInterval Vertical);
-public readonly record struct PlotAppearance(DrawingBrush Brush, StrokeStyle Stroke);
+/// <summary>How a plot curve's stroke width is measured.</summary>
+public enum PlotStrokeWidthMode
+{
+    /// <summary>The width is in graph coordinates and follows the plot's horizontal and vertical scales.</summary>
+    GraphCoordinates = 0,
+    /// <summary>The width is in display-independent units of the control and stays constant while the plot zooms or pans.</summary>
+    Fixed = 1
+}
+
+public readonly record struct PlotAppearance(DrawingBrush Brush, StrokeStyle Stroke)
+{
+    /// <summary>The unit of <see cref="Stroke"/>. The default keeps the graph-coordinate behavior of earlier versions.</summary>
+    public PlotStrokeWidthMode WidthMode { get; init; }
+
+    internal bool IsValid => Brush is not null && Stroke is not null && Enum.IsDefined(WidthMode);
+}
+
+/// <summary>
+/// Draws plot strokes under the plot transform. Graph-coordinate strokes use an ordinary transform. Fixed strokes use a
+/// geometry scope, so their width stays in the control's display-independent units under independent axis scaling.
+/// </summary>
+internal sealed class PlotStrokeScope(DrawingContext context, Affine2D transform)
+{
+    private PlotStrokeWidthMode? _mode;
+
+    internal void Use(PlotStrokeWidthMode mode)
+    {
+        if (_mode == mode) { return; }
+        if (_mode is not null) { context.Pop(); }
+        if (mode == PlotStrokeWidthMode.Fixed) { context.PushGeometryTransform(transform); }
+        else { context.PushTransform(transform); }
+        _mode = mode;
+    }
+
+    internal void Close()
+    {
+        if (_mode is null) { return; }
+        context.Pop();
+        _mode = null;
+    }
+}
 
 public sealed record PlotAxisAppearance(
     DrawingBrush? GridBrush = null, DrawingBrush? LabelBrush = null, StrokeStyle? GridStroke = null);

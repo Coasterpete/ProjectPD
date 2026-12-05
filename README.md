@@ -4,6 +4,8 @@ ProjectPD is an original C# desktop GUI framework designed for multiple platform
 
 ## PD Designer
 
+<img src="assets/branding/PDDesigner.png" alt="PD Designer logo created in VectorCraft" width="96" height="96">
+
 [![PD Designer dark workspace with the Curve Lab artboard, Toolbox, Hierarchy, and Inspector](docs/screenshots/designer-dark.png)](docs/screenshots/designer-dark.png)
 
 - Lay out controls on a visual artboard, edit their properties, and preview the form using the same ProjectPD controls that run in the application.

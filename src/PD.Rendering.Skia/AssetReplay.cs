@@ -22,8 +22,9 @@ internal sealed class AssetReplay(GradientShaders gradients, PathReplayCache pat
     internal long LayerAllocations { get; private set; }
     internal int PeakLayerBytes { get; private set; }
 
-    internal void DrawScalar(SKCanvas canvas, DrawingCommand.ScalarPlot plot, DeviceTransform transform, SKPaint paint) =>
-        (_scalar ??= new(gradients)).Draw(canvas, plot, transform, paint);
+    internal void DrawScalar(SKCanvas canvas, DrawingCommand.ScalarPlot plot, DeviceTransform transform, SKPaint paint,
+        DeviceTransform? strokeFrame = null) =>
+        (_scalar ??= new(gradients)).Draw(canvas, plot, transform, paint, strokeFrame);
 
     internal void Text(SKCanvas canvas, TextDraw command, DeviceTransform transform)
     {

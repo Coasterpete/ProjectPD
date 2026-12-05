@@ -34,9 +34,11 @@ internal sealed partial class DesignerWorkspace
     private static WorkspaceLayout DefaultWorkspace() =>
         WithAuxiliaryPanes(new(new DockSplit("outer", Split(Orientation.Horizontal, Fixed(240, 135), Star(1, 330)),
             new DockSplit("left", Split(Orientation.Vertical, Star(3, 110), Star(2, 100)),
-                Group("tools", "toolbox"), Group("objects", "hierarchy")),
+                Group("tools", "toolbox"), new DockGroup("objects", DockRole.Tool, ["hierarchy", "resources"], "hierarchy")),
             new DockSplit("right", Split(Orientation.Horizontal, Star(1, 150), Fixed(330, 175)),
-                Group("document", "design", DockRole.Document), Group("properties", "inspector"))), []));
+                new DockSplit("document-area", Split(Orientation.Vertical, Star(3, 120), Star(2, 160)),
+                    Group("document", "design", DockRole.Document), new DockGroup("resource-editors", DockRole.Document, ["resource-editor"])),
+                Group("properties", "inspector"))), ["resource-editor"]));
 
     private void TogglePane(string id)
     {

@@ -13,6 +13,16 @@ namespace PD.Designer;
 public enum DesignerMode { Design, Preview }
 public readonly record struct DesignerView(double Zoom, Vector2D Pan);
 
+/// <summary>A Design-mode request to open an element's authoring commands, anchored at a surface-local point.</summary>
+internal sealed class DesignerActivation(Guid elementId, Point2D surfacePoint, bool placeholder) : EventArgs
+{
+    internal Guid ElementId { get; } = elementId;
+    internal Point2D SurfacePoint { get; } = surfacePoint;
+    internal bool Placeholder { get; } = placeholder;
+    /// <summary>Set when a handler accepts a double-click. An unhandled double-click begins an ordinary move gesture.</summary>
+    internal bool Handled { get; set; }
+}
+
 public sealed record DesignerSurfaceOptions(
     ColorRgba32 Background, bool ShowGrid = true, bool SnapToGrid = true,
     bool SnapToAlignment = true, double GridSpacing = 8, double AlignmentThresholdPixels = 6);
@@ -141,6 +151,7 @@ public sealed partial class DesignerSurface : LayoutElement
         AddChild(_adornments);
 
         AddHandler(InputEvents.PointerPressed, Press);
+        AddHandler(InputEvents.PointerMoved, Hover);
         AddHandler(InputEvents.PointerWheel, Wheel);
         AddHandler(InputEvents.DragUpdated, (_, e) => UpdateGesture(e.Position));
         AddHandler(InputEvents.DragCompleted, (_, e) => CompleteGesture(e.Position));
@@ -205,6 +216,9 @@ public sealed partial class DesignerSurface : LayoutElement
     internal string? LastInteractionError { get; private set; }
     internal event EventHandler? InteractionFinished;
 
+    /// <summary>Raised for a double-click on an authored element, or a click on a resource placeholder badge.</summary>
+    internal event EventHandler<DesignerActivation>? ElementActivated;
+
     public bool FitToView()
     {
         _session.VerifyLive();
@@ -238,6 +252,7 @@ public sealed partial class DesignerSurface : LayoutElement
         error = null;
         if (mode == Mode) { return true; }
         CancelGesture();
+        if (Cursor is not null) { Cursor = null; }
         if (mode == DesignerMode.Design)
         {
             ExitPreview();
@@ -456,26 +471,74 @@ public sealed partial class DesignerSurface : LayoutElement
         _ => null
     };
 
+    /// <summary>Placeholders that open resource commands when clicked in Design mode.</summary>
+    internal static bool IsResourcePlaceholder(LayoutElement visual) => visual is GraphEditor or TimelineEditor or ImageView or VectorView;
+
+    // A connected plot whose resource has no series or channels yet points at its editor rather than at assignment.
+    private static string? ArtboardHint(DesignRealization realization, LayoutElement visual)
+    {
+        string? hint = EmptyContentHint(visual);
+        if (hint is null || visual is not (GraphEditor or TimelineEditor) || !realization.Ids.TryGetValue(visual, out Guid id) ||
+            !realization.Model.Nodes.TryGetValue(id, out var node) || node.Element.PlotResourceId is null) { return hint; }
+        return visual is GraphEditor ? "Double-click to add graph series" : "Double-click to add timeline channels";
+    }
+
+    private static (Rect2D Badge, TextLayout Text, Rect2D Ink)? HintBadge(ControlTextServices services, string hint, Rect2D area)
+    {
+        TextLayout text = services.Engine.Layout(hint, services.Fonts, services.DefaultFormat, default);
+        Rect2D ink = text.Measurement.InkBounds;
+        if (area.Width < ink.Width + 12 || area.Height < ink.Height + 8) { return null; }
+        return (new Rect2D(area.X + (area.Width - ink.Width) / 2 - 6, area.Y + (area.Height - ink.Height) / 2 - 4,
+            ink.Width + 12, ink.Height + 8), text, ink);
+    }
+
     private sealed class Artboard : LayoutElement
     {
         private readonly DesignerSurface _owner;
         private readonly DrawingCommandList _commands;
-        private readonly (VisualPlacement Placement, string Text)[] _hints;
+        private readonly (VisualPlacement Placement, string Text, Guid Id, bool Resource)[] _hints;
+        private ControlTextServices? _badgeServices;
+        private (Guid Id, VisualPlacement Placement, Rect2D Badge)[] _badges = [];
 
         internal Artboard(DesignerSurface owner, DesignRealization realization)
         {
             _owner = owner;
             _commands = realization.Snapshot.Commands;
-            var hints = new List<(VisualPlacement, string)>();
-            foreach (var visual in realization.Visuals.Values)
+            var hints = new List<(VisualPlacement, string, Guid, bool)>();
+            foreach (var (id, visual) in realization.Visuals)
             {
-                if (EmptyContentHint(visual) is { } hint && realization.Snapshot.TryGetPlacement(visual, out var placement) &&
+                if (ArtboardHint(realization, visual) is { } hint && realization.Snapshot.TryGetPlacement(visual, out var placement) &&
                     placement.IsVisible && placement.LocalBounds is { Width: > 0, Height: > 0 })
                 {
-                    hints.Add((placement, hint));
+                    hints.Add((placement, hint, id, IsResourcePlaceholder(visual)));
                 }
             }
             _hints = [.. hints];
+        }
+
+        /// <summary>
+        /// Finds the resource placeholder badge under a document point and returns the document point below the badge
+        /// where its menu opens. A menu below the badge leaves the second click of a double-click on the control.
+        /// </summary>
+        internal (Guid Id, Point2D MenuAnchor)? PlaceholderAt(Point2D document)
+        {
+            if ((_owner.AdornmentText ?? _owner._session.Services.TextServices) is not { } services) { return null; }
+            if (!ReferenceEquals(services, _badgeServices))
+            {
+                _badgeServices = services;
+                _badges = [.. _hints.Where(hint => hint.Resource)
+                    .Select(hint => (hint.Id, hint.Placement, Badge: HintBadge(services, hint.Text, hint.Placement.LocalBounds)?.Badge))
+                    .Where(hint => hint.Badge is not null).Select(hint => (hint.Id, hint.Placement, hint.Badge!.Value))];
+            }
+            for (int index = _badges.Length - 1; index >= 0; index--)
+            {
+                var (id, placement, badge) = _badges[index];
+                if (placement.LocalToViewport.TryInvert(out var inverse) && DesignPlacement.Contains(badge, inverse.Transform(document)))
+                {
+                    return (id, placement.LocalToViewport.Transform(new Point2D(badge.X, badge.Bottom + 2)));
+                }
+            }
+            return null;
         }
 
         protected override void OnRender(DrawingContext context, Rect2D bounds)
@@ -486,14 +549,10 @@ public sealed partial class DesignerSurface : LayoutElement
             context.DrawCommands(_commands);
             if ((owner.AdornmentText ?? owner._session.Services.TextServices) is { } services)
             {
-                foreach (var (placement, hint) in _hints)
+                foreach (var (placement, hint, _, _) in _hints)
                 {
-                    Rect2D area = placement.LocalBounds;
-                    TextLayout text = services.Engine.Layout(hint, services.Fonts, services.DefaultFormat, default);
-                    Rect2D ink = text.Measurement.InkBounds;
-                    if (area.Width < ink.Width + 12 || area.Height < ink.Height + 8) { continue; }
-                    var badge = new Rect2D(area.X + (area.Width - ink.Width) / 2 - 6,
-                        area.Y + (area.Height - ink.Height) / 2 - 4, ink.Width + 12, ink.Height + 8);
+                    if (HintBadge(services, hint, placement.LocalBounds) is not { } shown) { continue; }
+                    var (badge, text, ink) = shown;
                     context.PushTransform(placement.LocalToViewport);
                     context.FillRectangle(badge, owner._adornmentPalette.HintBackground);
                     context.DrawText(text, new(badge.X + 6 - ink.X, badge.Y + 4 - ink.Y), owner._adornmentPalette.HintText);

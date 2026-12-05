@@ -34,6 +34,11 @@ internal abstract record DrawingCommand
     internal sealed record VectorDraw(VectorAsset Asset, Rect2D Destination, VectorFit Fit, double Opacity) : DrawingCommand;
     internal sealed record GridDraw(Rect2D Viewport, GridAppearance Appearance) : DrawingCommand;
     internal sealed record Transform(Affine2D LocalToParent) : DrawingCommand;
+    /// <summary>
+    /// Maps geometry like <see cref="Transform"/>. Strokes inside the scope keep their width, caps, and joins
+    /// in the space outside the scope, so the map can scale its axes independently without distorting strokes.
+    /// </summary>
+    internal sealed record GeometryTransform(Affine2D GeometryToLocal) : DrawingCommand;
     internal sealed record ClipRectangle(Rect2D Bounds) : DrawingCommand;
     internal sealed record ClipPath(Path2D Shape) : DrawingCommand;
     internal sealed record OpacityGroup(double Opacity) : DrawingCommand;

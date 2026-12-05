@@ -170,7 +170,7 @@ public sealed class TimelineEditor : Control
         set
         {
             VerifyAccess();
-            if (value.IsDefault || value.Any(style => style.Brush is null || style.Stroke is null))
+            if (value.IsDefault || value.Any(style => !style.IsValid))
             {
                 throw new ArgumentException("Supply initialized channel appearances.", nameof(value));
             }
@@ -213,8 +213,7 @@ public sealed class TimelineEditor : Control
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var channel in value)
             {
-                if (channel is null || !ids.Add(channel.Id) || channel.Appearance.Brush is null ||
-                    channel.Appearance.Stroke is null)
+                if (channel is null || !ids.Add(channel.Id) || !channel.Appearance.IsValid)
                 {
                     throw new ArgumentException("Channels need a unique ID and a stroke appearance.", nameof(value));
                 }
@@ -357,9 +356,14 @@ public sealed class TimelineEditor : Control
                 }
             }
         }
-        context.PushTransform(transform);
-        foreach (var channel in _channels) { frame.DrawScalar(context, Function(channel), channel.Appearance); }
-        context.Pop();
+        var scope = new PlotStrokeScope(context, transform);
+        scope.Use(PlotStrokeWidthMode.GraphCoordinates);
+        foreach (var channel in _channels)
+        {
+            scope.Use(channel.Appearance.WidthMode);
+            frame.DrawScalar(context, Function(channel), channel.Appearance);
+        }
+        scope.Close();
 
         foreach (var channel in _channels)
         {

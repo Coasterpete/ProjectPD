@@ -152,6 +152,7 @@ internal sealed class DesignerSettings(string path)
         nameof(value.GraphSnap) => value.GraphSnap is "Off" or "Grid" or "Interval",
         nameof(value.GraphSnapX) => InRange(value.GraphSnapX, .000001, 10_000),
         nameof(value.GraphSnapY) => InRange(value.GraphSnapY, .000001, 10_000),
+        nameof(value.ResourceEditorPlacement) => value.ResourceEditorPlacement is "Docked" or "Window",
         _ => true
     };
 

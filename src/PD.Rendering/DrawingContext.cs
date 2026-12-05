@@ -113,6 +113,17 @@ public sealed class DrawingContext
         Push(new Transform(localToParent), composition);
     }
 
+    /// <summary>
+    /// Maps subsequent geometry, fills, and clips through <paramref name="geometryToLocal"/>. Stroke widths, caps,
+    /// joins, and miter limits stay in the current local space. Pop the scope with <see cref="Pop"/>.
+    /// </summary>
+    internal void PushGeometryTransform(Affine2D geometryToLocal)
+    {
+        VerifyOpen();
+        Affine2D composition = geometryToLocal.Then(_localToScene);
+        Push(new GeometryTransform(geometryToLocal), composition);
+    }
+
     public void PushClip(Rect2D bounds)
     {
         VerifyOpen();

@@ -87,17 +87,8 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _inspector.Editors = InspectorEditors.Create(appearance.Text.DefaultFormat, Report, dispatcher, enumTypes,
             () => (_preferences.NumberFormat, _preferences.NumberCulture));
         _inspector.SpecializedEditor = ResourcePropertyEditor;
-        _inspector.Editors.Register(typeof(DrawingBrush), context => ActionButton("Edit brush", new(() =>
-        {
-            var editor = new BrushEditor { Brush = context.Row.Value.EffectiveValue as DrawingBrush, ShowPickers = true };
-            var panel = new StackPanel();
-            panel.AddChild(ColorChoices(editor.ChooseColor));
-            panel.AddChild(editor);
-            ShowPanel(context.Row.Descriptor.Name, new(540, 650), new ScrollViewer
-                { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
-                ("Apply", () => { _ = context.TryCommit(editor.Brush, out var error); if (error is not null) { Report(error); } }),
-                ("Cancel", null));
-        })));
+        // Brush rows show a swatch. The brush page edits live, links shared brushes, and records one Undo step per gesture.
+        _inspector.Editors.Register(typeof(DrawingBrush), BrushRowEditor);
         _inspector.Editors.Register(typeof(ColorRgba32), context => ActionButton("Edit color", new(() =>
         {
             var editor = new ColorEditor { Color = (ColorRgba32)context.Row.Value.EffectiveValue!, ShowPicker = true };
@@ -183,7 +174,8 @@ internal sealed partial class DesignerWorkspace : IDisposable
         _workspace.SetWorkspace(
             [Pane("toolbox", "Toolbox", palette), Pane("hierarchy", "Hierarchy", documentTree),
              Pane("inspector", "Inspector", CreateInspector()), Pane("design", "Artboard", _surfaceHost, DockRole.Document),
-             Pane("output", "Output", _outputText), Pane("source", "Generated Source", _sourcePane)],
+             Pane("output", "Output", _outputText), Pane("source", "Generated Source", _sourcePane),
+             Pane(BrowserPane, "Resources", CreateResourceBrowser()), CreateResourceEditorPane()],
             DefaultWorkspace());
         if (_preferences.Layout is not null)
         {
@@ -202,6 +194,7 @@ internal sealed partial class DesignerWorkspace : IDisposable
         if (preferenceError is not null) { Report(preferenceError); }
         foreach (string warning in (_settings?.Store.Diagnostics ?? []).Concat(_appearanceService.Notices)) { Report(warning); }
         _workspace.LayoutChanged += (_, _) => PreferenceControlChanged();
+        _workspace.LayoutChanged += (_, _) => QueueResourceBrowserRefresh();
     }
 
     internal ControlRoot Root { get; }
@@ -251,6 +244,9 @@ internal sealed partial class DesignerWorkspace : IDisposable
         surface.ShowLayoutGuides = _preferences.LayoutOverlays;
         surface.ArtboardGrid = _surface?.ArtboardGrid ?? _preferences.ArtboardGrid ?? GridAppearance.Artboard;
         var previous = _session;
+        // A docked resource editor and an open brush page belong to the outgoing document.
+        if (_editorResource is not null) { CloseResourceEditor(); }
+        CloseBrushPage();
         if (_surface is not null && !inProject) { _surface.TrySetMode(DesignerMode.Design, out _); }
         if (previous is not null) { previous.Changed -= SessionChanged; }
         _renameId = null;
@@ -270,11 +266,15 @@ internal sealed partial class DesignerWorkspace : IDisposable
             _surface.AddHandler(InputEvents.PointerPressed, TrackClipboardPointer, RoutingPhase.Tunnel);
         }
         ApplyInteractionPreferences(_preferences);
-        if (retained is null) { _surface.InteractionFinished += (_, _) =>
+        if (retained is null)
         {
-            if (_surface.LastInteractionError is { } error) { Report(error); }
-            else { Report("Design interaction complete"); }
-        }; }
+            _surface.InteractionFinished += (_, _) =>
+            {
+                if (_surface.LastInteractionError is { } error) { Report(error); }
+                else { Report("Design interaction complete"); }
+            };
+            _surface.ElementActivated += SurfaceActivated;
+        }
         _session.Changed += SessionChanged;
         _inspector.Source = null;
         if (inProject)
@@ -416,9 +416,13 @@ internal sealed partial class DesignerWorkspace : IDisposable
             _modeButton.IsEnabled = _documentOpen;
             ((TextBlock)_modeButton.Content!).Text = Designing ? "Preview" : "Design";
             _modeButton.AccessibleName = Designing ? "Preview" : "Design";
+            SyncResourceEditor();
+            SyncBrushPage();
             foreach (var entry in _commandRegistry.Values) { entry.Command.Refresh(); }
             UpdateCommandMenus();
             UpdateHierarchyMenu();
+            UpdateResourceEditMenu();
+            RefreshResourceBrowser();
         }
         finally { _synchronizing = false; }
     }
@@ -517,11 +521,13 @@ internal sealed partial class DesignerWorkspace : IDisposable
             }
         }
         if (Designing && !CanEditSelection()) { menu.Add(CommandMenu("edit.paste")); menu.Add(CommandMenu("edit.pasteInPlace")); }
+        if (ResourceContextMenu() is { } hierarchyResources) { menu.Add(hierarchyResources); }
         _hierarchyMenu.Items = menu.ToImmutable();
         _artboardContext.Items = Designing ?
             [CommandMenu("edit.cut"), CommandMenu("edit.copy"), Menu("Paste", () => PasteElements(false, fromPointer: true)),
              CommandMenu("edit.pasteInPlace"), CommandMenu("edit.duplicate"), CommandMenu("edit.delete"), Separator(),
-             AlignCommands(), OrderCommands(), CommandMenu("edit.parent")] : [];
+             AlignCommands(), OrderCommands(), CommandMenu("edit.parent"),
+             .. ResourceContextMenu() is { } artboardResources ? [Separator(), artboardResources] : Array.Empty<MenuItem>()] : [];
     }
 
     private IEnumerable<(DesignChildSite Site, bool Occupied, DesignSlotDescriptor Descriptor, LayoutElement? Owner)>

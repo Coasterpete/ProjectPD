@@ -23,7 +23,9 @@ internal static class DrawingReplay
         GradientShaders gradients, PathReplayCache paths, AssetReplay assets)
     {
         DeviceTransform transform = DeviceTransform.From(Affine2D.CreateScale(scale, scale)).Prepend(view);
-        var stack = new Stack<(DeviceTransform Transform, int SaveCount, long OpacityBytes)>();
+        var stack = new Stack<(DeviceTransform Transform, int SaveCount, long OpacityBytes, DeviceTransform? StrokeFrame)>();
+        // Inside a geometry scope, strokes keep their width in the frame outside the outermost scope.
+        DeviceTransform? strokeFrame = null;
         long opacityBytes = 0;
         int opacityGroups = 0;
         using var paint = new SKPaint { IsAntialias = true };
@@ -35,18 +37,23 @@ internal static class DrawingReplay
                 switch (command)
                 {
                     case Transform push:
-                        stack.Push((transform, canvas.Save(), 0));
+                        stack.Push((transform, canvas.Save(), 0, strokeFrame));
                         transform = transform.Prepend(push.LocalToParent);
                         break;
+                    case GeometryTransform geometry:
+                        stack.Push((transform, canvas.Save(), 0, strokeFrame));
+                        strokeFrame ??= transform;
+                        transform = transform.Prepend(geometry.GeometryToLocal);
+                        break;
                     case ClipRectangle or ClipPath:
-                        stack.Push((transform, canvas.Save(), 0));
+                        stack.Push((transform, canvas.Save(), 0, strokeFrame));
                         ReplayShape(canvas, command, transform, paint, gradients, paths);
                         break;
                     case OpacityGroup group:
                         SKRectI clip = canvas.DeviceClipBounds;
                         if (group.Opacity == 1 || group.Opacity == 0 || clip.IsEmpty)
                         {
-                            stack.Push((transform, canvas.Save(), 0));
+                            stack.Push((transform, canvas.Save(), 0, strokeFrame));
                             if (group.Opacity == 0) { canvas.ClipRect(SKRect.Empty); }
                             break;
                         }
@@ -59,13 +66,13 @@ internal static class DrawingReplay
                         {
                             canvas.ResetMatrix();
                             var bounds = new SKRect(clip.Left, clip.Top, clip.Right, clip.Bottom);
-                            stack.Push((transform, canvas.SaveLayer(bounds, composite), bytes));
+                            stack.Push((transform, canvas.SaveLayer(bounds, composite), bytes, strokeFrame));
                         }
                         opacityBytes += bytes;
                         opacityGroups++;
                         break;
                     case Restore:
-                        (transform, int saveCount, long released) = stack.Pop();
+                        (transform, int saveCount, long released, strokeFrame) = stack.Pop();
                         canvas.RestoreToCount(saveCount);
                         opacityBytes -= released;
                         if (released != 0) { opacityGroups--; }
@@ -80,13 +87,13 @@ internal static class DrawingReplay
                         assets.Vector(canvas, vector, transform);
                         break;
                     case ScalarPlot scalar:
-                        assets.DrawScalar(canvas, scalar, transform, paint);
+                        assets.DrawScalar(canvas, scalar, transform, paint, strokeFrame);
                         break;
                     case GridDraw grid:
                         GridReplay.Draw(canvas, grid, transform, paint, gradients, paths);
                         break;
                     case Draw:
-                        ReplayShape(canvas, command, transform, paint, gradients, paths);
+                        ReplayShape(canvas, command, transform, paint, gradients, paths, strokeFrame: strokeFrame);
                         break;
                 }
             }
@@ -98,7 +105,7 @@ internal static class DrawingReplay
     }
 
     internal static void ReplayShape(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, SKPaint paint,
-        GradientShaders gradients, PathReplayCache paths, VectorPaint? vector = null)
+        GradientShaders gradients, PathReplayCache paths, VectorPaint? vector = null, DeviceTransform? strokeFrame = null)
     {
         if (transform.IsSingular || IsEmpty(command))
         {
@@ -116,23 +123,23 @@ internal static class DrawingReplay
         if (Math.Abs(anchor.X) >= LargeLocalAnchor || Math.Abs(anchor.Y) >= LargeLocalAnchor ||
             (anchor != default && (transform.X.Abs() > LargePan || transform.Y.Abs() > LargePan)))
         {
-            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector);
+            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector, strokeFrame);
             return;
         }
 
         try
         {
-            Submit(canvas, command, transform, default, paint, gradients, paths, vector);
+            Submit(canvas, command, transform, default, paint, gradients, paths, vector, strokeFrame);
         }
         catch (DrawingConversionException) when (anchor != default)
         {
             // All conversion checks precede any change to canvas state.
-            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector);
+            Submit(canvas, command, transform, anchor, paint, gradients, paths, vector, strokeFrame);
         }
     }
 
     private static void Submit(SKCanvas canvas, DrawingCommand command, DeviceTransform transform, Point2D origin,
-        SKPaint paint, GradientShaders gradients, PathReplayCache paths, VectorPaint? vector)
+        SKPaint paint, GradientShaders gradients, PathReplayCache paths, VectorPaint? vector, DeviceTransform? strokeFrame)
     {
         var conversion = new DrawingConversion(transform, origin, command.GetType().Name);
         if (command is Draw draw)
@@ -154,7 +161,7 @@ internal static class DrawingReplay
                 paint.Shader = shader.Value;
                 try
                 {
-                    SubmitGeometry(canvas, command, conversion, paint, paths);
+                    SubmitGeometry(canvas, command, conversion, paint, paths, strokeFrame);
                 }
                 finally
                 {
@@ -164,12 +171,19 @@ internal static class DrawingReplay
             }
         }
 
-        SubmitGeometry(canvas, command, conversion, paint, paths);
+        SubmitGeometry(canvas, command, conversion, paint, paths, strokeFrame);
     }
 
     private static void SubmitGeometry(SKCanvas canvas, DrawingCommand command, DrawingConversion conversion, SKPaint paint,
-        PathReplayCache paths)
+        PathReplayCache paths, DeviceTransform? strokeFrame)
     {
+        if (strokeFrame is { } frame && command is Draw { Style: { } style })
+        {
+            using SKPath local = FramePath(command, conversion, paths);
+            StrokeInFrame(canvas, local, conversion, paint, style, frame);
+            return;
+        }
+
         switch (command)
         {
             case Rectangle rect:
@@ -226,6 +240,65 @@ internal static class DrawingReplay
                 }
                 break;
         }
+    }
+
+    // Builds the stroked outline source in the conversion's local coordinates, exactly as an ordinary stroke would.
+    private static SKPath FramePath(DrawingCommand command, DrawingConversion conversion, PathReplayCache paths)
+    {
+        if (command is PathDraw drawPath)
+        {
+            using var built = paths.Get(drawPath.Shape, conversion, filling: false);
+            return new SKPath(built.Value);
+        }
+        using var builder = new SKPathBuilder();
+        switch (command)
+        {
+            case Rectangle rect:
+                builder.AddRect(conversion.Rectangle(rect.Bounds));
+                break;
+            case RoundedRectangle rounded:
+                SKRect bounds = conversion.Rectangle(rounded.Shape.Bounds);
+                Size2D radii = rounded.Shape.CornerRadii;
+                if (radii.Width == 0 || radii.Height == 0) { builder.AddRect(bounds); break; }
+                (float rx, float ry) = conversion.Radii(radii, rounded.Shape.Bounds, bounds);
+                builder.AddRoundRect(new SKRoundRect(bounds, rx, ry));
+                break;
+            case Ellipse ellipse:
+                builder.AddOval(conversion.Rectangle(ellipse.Shape.Bounds));
+                break;
+            case Line line:
+                SKPoint start = conversion.Point(line.Shape.Start);
+                SKPoint end = conversion.Point(line.Shape.End);
+                if (start == end) { throw conversion.Failure("line endpoints", "Distinct endpoints collapse after narrowing."); }
+                builder.MoveTo(start);
+                builder.LineTo(end);
+                break;
+            default:
+                throw conversion.Failure("frame stroke", "The primitive has no stroked outline.");
+        }
+        return builder.Detach();
+    }
+
+    /// <summary>
+    /// Strokes a path whose geometry was converted with the full map, using a width defined in the logical frame.
+    /// The path is mapped to device coordinates with the same native matrix and stroked there, so independent
+    /// horizontal and vertical scaling of the geometry does not distort the pen. Shaders keep geometry coordinates.
+    /// </summary>
+    internal static void StrokeInFrame(SKCanvas canvas, SKPath local, DrawingConversion conversion, SKPaint paint,
+        StrokeStyle style, DeviceTransform frame)
+    {
+        conversion.ApplyFrameStroke(paint, style, frame);
+        using var device = new SKPath(local);
+        device.Transform(conversion.Matrix);
+        SKShader? shader = paint.Shader;
+        using SKShader? mapped = shader?.WithLocalMatrix(conversion.Matrix);
+        paint.Shader = mapped ?? shader;
+        try
+        {
+            canvas.ResetMatrix();
+            canvas.DrawPath(device, paint);
+        }
+        finally { paint.Shader = shader; }
     }
 
     internal static SKPath BuildPath(Path2D path, DrawingConversion conversion, bool filling)

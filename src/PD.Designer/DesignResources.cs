@@ -425,7 +425,10 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     }
 
     private PlotAppearance Stroke(DesignPlotStroke stroke) =>
-        new(Resolve<DrawingBrush>(stroke.Brush), stroke.Stroke ?? throw new DesignRejection("A graph series needs a stroke."));
+        new(Resolve<DrawingBrush>(stroke.Brush), stroke.Stroke ?? throw new DesignRejection("A graph series needs a stroke."))
+        {
+            WidthMode = Enum.IsDefined(stroke.WidthMode) ? stroke.WidthMode : throw new DesignRejection("Choose a defined stroke width mode.")
+        };
 
     private static void CheckPlotId(string id, HashSet<string> seen)
     {

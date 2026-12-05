@@ -153,12 +153,14 @@ internal sealed class SharedRegionPlot
             }
         }
         context.PushClip(frame.Bounds);
-        context.PushTransform(transform);
+        var scope = new PlotStrokeScope(context, transform);
+        scope.Use(PlotStrokeWidthMode.GraphCoordinates);
         for (int i = 0; i < model.Channels.Length; i++)
         {
             var channel = model.Channels[i];
             if (HiddenChannels.Contains(channel.Id)) { continue; }
             var appearance = ChannelPaint(i);
+            scope.Use(appearance.WidthMode);
             var stroke = appearance.Stroke;
             if (SelectedChannelId == channel.Id && stroke.Width <= double.MaxValue / 1.45)
             {
@@ -166,7 +168,7 @@ internal sealed class SharedRegionPlot
             }
             frame.DrawScalar(context, model.Function(channel.Id), appearance);
         }
-        context.Pop();
+        scope.Close();
         if (indicator is not null)
         {
             foreach (var boundary in model.Boundaries.Skip(1).SkipLast(1))

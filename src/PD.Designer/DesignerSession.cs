@@ -26,6 +26,7 @@ public sealed class DesignerSession : IDisposable
     private bool _busy;
     private bool _disposed;
     private DesignDocument? _sharedLibrary;
+    private DesignEditGesture? _gesture;
 
     public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
         DesignerPreviewServices previewServices, int historyCapacity = 100)
@@ -91,6 +92,7 @@ public sealed class DesignerSession : IDisposable
             ids.Any(id => !_realization.Model.Contains(id, _state.Document.Window.Id)) ||
             ids.Length > 1 && ids.Contains(_state.Document.Window.Id)) { return false; }
         if (_state.Selection.AsSpan().SequenceEqual(ids.AsSpan())) { return true; }
+        CompleteGesture();
         _state = _state with { Selection = ids };
         _inspectionVersion++;
         _busy = true;
@@ -119,6 +121,7 @@ public sealed class DesignerSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(edit);
         VerifyEditable();
+        CompleteGesture();
         _busy = true;
         try
         {
@@ -162,6 +165,7 @@ public sealed class DesignerSession : IDisposable
     private bool Replay(bool undo, out string? error)
     {
         VerifyEditable();
+        CompleteGesture();
         _busy = true;
         try
         {
@@ -184,6 +188,124 @@ public sealed class DesignerSession : IDisposable
             return changed;
         }
         finally { _busy = false; }
+    }
+
+    /// <summary>
+    /// Begins a live editing gesture, such as dragging a color picker. Each update replaces the gesture's previous preview
+    /// in the published document. Commit records one history entry for the whole gesture, and Cancel restores the
+    /// document from before the gesture. Another edit, an Undo or Redo, or a selection change completes a pending gesture first.
+    /// </summary>
+    internal DesignEditGesture BeginEditGesture(string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        VerifyEditable();
+        CompleteGesture();
+        return _gesture = new(this, description);
+    }
+
+    private void CompleteGesture()
+    {
+        if (_gesture is { } pending) { EndGesture(pending, commit: true); }
+    }
+
+    private bool UpdateGesture(DesignEditGesture gesture, DesignEdit edit, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        VerifyEditable();
+        if (!ReferenceEquals(_gesture, gesture))
+        {
+            error = "The editing gesture has ended.";
+            return false;
+        }
+        _busy = true;
+        try
+        {
+            if (!TryRecover(out error)) { return false; }
+            // Every preview starts from the state before the gesture, so updates replace one another.
+            var draft = new DesignDraft(gesture.Transaction?.Original ?? _state, Registry);
+            long before = _revision;
+            bool changed = false;
+            try
+            {
+                draft.Apply(edit);
+                draft.PruneRemovedAssetLicenses();
+                if (!DesignDraft.SameDocument(_state.Document, draft.Document))
+                {
+                    gesture.Transaction ??= new(gesture.Description, _state, Install, _history);
+                    DesignState next = new(draft.Document, draft.Selection);
+                    try { changed = gesture.Transaction.Update(next); }
+                    catch (Exception observerFailure) when (ReferenceEquals(_state.Document, draft.Document))
+                    {
+                        RememberPublicationError(observerFailure);
+                        changed = true;
+                    }
+                }
+            }
+            catch (Exception failure) when (_revision == before)
+            {
+                error = failure.Message;
+                return false;
+            }
+            error = null;
+            if (changed) { Publish(); }
+            return true;
+        }
+        finally { _busy = false; }
+    }
+
+    private bool EndGesture(DesignEditGesture gesture, bool commit)
+    {
+        VerifyEditable();
+        if (!ReferenceEquals(_gesture, gesture)) { return false; }
+        _gesture = null;
+        if (gesture.Transaction is not { IsActive: true } transaction) { return false; }
+        _busy = true;
+        try
+        {
+            bool recorded = false;
+            if (commit && !DesignDraft.SameDocument(transaction.Original.Document, transaction.Current.Document))
+            {
+                recorded = transaction.Commit();
+            }
+            else
+            {
+                // A gesture that ends where it started restores the original document without a history entry.
+                try { transaction.Cancel(); }
+                catch (Exception observerFailure) when (ReferenceEquals(_state.Document, transaction.Original.Document))
+                {
+                    RememberPublicationError(observerFailure);
+                }
+                catch (DesignRejection failure) { RememberPublicationError(failure); }
+            }
+            Publish();
+            return recorded;
+        }
+        finally { _busy = false; }
+    }
+
+    /// <summary>A live editing gesture created by <see cref="BeginEditGesture"/>.</summary>
+    internal sealed class DesignEditGesture
+    {
+        private readonly DesignerSession _session;
+
+        internal DesignEditGesture(DesignerSession session, string description)
+        {
+            _session = session;
+            Description = description;
+        }
+
+        internal string Description { get; }
+        internal EditTransaction<DesignState>? Transaction { get; set; }
+        internal bool IsActive => !_session._disposed && ReferenceEquals(_session._gesture, this);
+
+        /// <summary>Previews an edit relative to the document before the gesture.</summary>
+        internal bool TryUpdate(DesignEdit edit, out string? error) => _session.UpdateGesture(this, edit, out error);
+
+        /// <summary>Ends the gesture. Returns true when one history entry was recorded.</summary>
+        internal bool Commit() => _session.EndGesture(this, commit: true);
+
+        /// <summary>Ends the gesture and restores the document from before it.</summary>
+        internal void Cancel() => _session.EndGesture(this, commit: false);
     }
 
     private void Install(DesignState state)
@@ -322,6 +444,7 @@ public sealed class DesignerSession : IDisposable
         if (_disposed) { return; }
         if (_busy) { throw new InvalidOperationException("The designer is publishing an edit."); }
         _disposed = true;
+        _gesture = null;
         _changed = null;
         _history.Clear();
         _realization.Dispose();

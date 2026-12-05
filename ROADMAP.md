@@ -157,6 +157,9 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Consolidate Designer commands, menu organization, shortcuts, preferences, appearance, and workspace management.
 - Add shareable Designer themes, independent interface scaling, clipboard authoring, improved artboard and plot navigation, and dockable Output and Generated Source. [Architecture, verification, and owner acceptance](docs/M7PhaseA.md)
 - Ship Overpass Mono as the Designer's default and document the workspace with actual Windows application captures. [PD Designer showcase](README.md#pd-designer)
+- Make resources discoverable where they are used: double-click and placeholder activation, contextual commands, Inspector selectors, a dockable Resources browser, and graph, timeline, and vector editors docked beside the artboard. [Resource authoring](docs/M7PhaseA.md#resource-authoring-and-discovery)
+- Edit brushes visually everywhere they are used, with swatches, live preview, one Undo step per gesture, and explicit shared-brush editing. [Brush editing](docs/M7PhaseA.md#brush-editing)
+- Add fixed-width plot strokes that stay uniform under independent axis zoom, stored in `.pdform` v6 only when used. [Fixed-width strokes](docs/M7PhaseA.md#fixed-width-plot-strokes) · [Form version 6](docs/PdformV6.md)
 
 ## M7 Phase B SDK packaging, distribution, and application integration
 

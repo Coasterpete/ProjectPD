@@ -68,7 +68,7 @@ internal sealed partial class DesignerWorkspace
         Register("view.palette", "Command palette…", "View", ShowCommandPalette, "Ctrl+Shift+P", use: files);
         Register("appearance.toggle", "Switch light or dark appearance", "Appearance", ToggleShellTheme, use: shell);
         foreach (var (pane, label) in new[] { ("toolbox", "Toolbox"), ("hierarchy", "Hierarchy"), ("inspector", "Inspector"),
-                     ("output", "Output"), ("source", "Generated Source") })
+                     ("output", "Output"), ("source", "Generated Source"), ("resources", "Resources"), ("resource-editor", "Resource Editor") })
         {
             Register("pane." + pane, label, "Panes", () => TogglePane(pane), use: shell,
                 check: () => _workspace.Layout?.HiddenPaneIds.Contains(pane) == false);
@@ -96,6 +96,7 @@ internal sealed partial class DesignerWorkspace
         }
         Register("resources.manage", "Resource manager…", "Resources", ShowResourceLibrary, can: () => Designing);
         Register("resources.licenses", "Asset licenses…", "Resources", () => FileCommand(EditAssetLicenses), can: () => Designing);
+        RegisterResourceCommands();
         Register("application.build", "Build…", "Application", () => FileCommand(ChooseBuild), "Ctrl+Shift+B", use: shell);
         Register("application.run", "Run", "Application", () => FileCommand(RunApplication), "Ctrl+F5", use: shell);
         Register("plot.frameAll", "Frame all", "Plot", new(() => FramePlot(_activePlot, false), () => _activePlot is not null),
@@ -134,6 +135,9 @@ internal sealed partial class DesignerWorkspace
             if (visual == _surface) { context = DesignerCommandContext.Artboard; inPreview = !Designing; }
             if (visual == _hierarchy) { context = DesignerCommandContext.Hierarchy; }
         }
+        // A docked resource editor receives shell commands and document Undo and Redo, but not artboard
+        // clipboard, duplicate, or delete commands, which would act on the artboard selection.
+        bool editor = InResourceEditor(args.OriginalSource);
         foreach (var scope in context == DesignerCommandContext.Global ? [context] :
                      new[] { context, DesignerCommandContext.Global })
         {
@@ -144,6 +148,7 @@ internal sealed partial class DesignerWorkspace
                     args.Input.IsRepeat && !command.Use.HasFlag(CommandUse.Repeat) ||
                     text && (!command.Use.HasFlag(CommandUse.Text) || !args.Input.Modifiers.HasFlag(KeyModifiers.Control)) ||
                     inPreview && !command.Use.HasFlag(CommandUse.Preview) ||
+                    editor && !command.Use.HasFlag(CommandUse.Preview) && command.Id is not ("edit.undo" or "edit.redo") ||
                     !command.Command.CanExecute(null)) { continue; }
                 args.Handled = true;
                 command.Command.Execute(null);
@@ -226,14 +231,15 @@ internal sealed partial class DesignerWorkspace
                     CommandMenu("view.zoom100"), CommandMenu("view.zoomSelection")), Separator(), CommandMenu("view.grid"),
                  CommandMenu("view.snap"), CommandMenu("view.guides"), CommandMenu("view.rulers"), CommandMenu("view.overlays"), Separator(),
                  Submenu("Panes", CommandMenu("pane.toolbox"), CommandMenu("pane.hierarchy"), CommandMenu("pane.inspector"),
-                     CommandMenu("pane.output"), CommandMenu("pane.source")), _workspaceMenu,
+                     CommandMenu("pane.resources"), CommandMenu("pane.resource-editor"), CommandMenu("pane.output"),
+                     CommandMenu("pane.source")), _workspaceMenu,
                  Submenu("Appearance", CommandMenu("appearance.system"), CommandMenu("appearance.light"), CommandMenu("appearance.dark"),
                      CommandMenu("appearance.highcontrast"), Menu("Customize…", () => ShowPreferences("Appearance"))),
                  CommandMenu("appearance.toggle"), Menu("Grid options…", () => ShowPreferences("Artboard and Snapping")),
                  Separator(), CommandMenu("view.preview"),
                  CommandMenu("view.output"), CommandMenu("view.source"), CommandMenu("view.palette")] },
             new MenuItem { Header = "Arrange", AccessKey = Key.A, Items = [AlignCommands(), OrderCommands()] },
-            new MenuItem { Header = "Resources", Items = [CommandMenu("resources.manage"), CommandMenu("resources.licenses")] },
+            ResourcesMenu(),
             new MenuItem { Header = "Application", Items = application },
             new MenuItem { Header = "Help", Items = [CommandMenu("help.shortcuts"), CommandMenu("help.about")] }
         ];

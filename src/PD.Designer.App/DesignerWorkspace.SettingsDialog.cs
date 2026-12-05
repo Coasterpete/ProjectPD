@@ -117,6 +117,10 @@ internal sealed partial class DesignerWorkspace
                 () => Change("Toolbar", draft.Value with { Toolbar = _toolbarGroups.Keys.ToArray() }, false), false);
             Row("workspace.names", "Named workspaces", "Save, rename and restore arrangements from View › Workspaces.",
                 Label(_preferences.ActiveWorkspace ?? "Default"), null, false);
+            Choice("ResourceEditorPlacement", "Resource editors",
+                "Open graph, timeline, and vector editors docked below the artboard or in a separate window.",
+                ["Docked", "Window"], draft.Value.ResourceEditorPlacement == "Window" ? "Window" : "Docked",
+                value => draft.Value with { ResourceEditorPlacement = value }, "Docked");
 
             page = "Keyboard";
             Row("keymap", "Command bindings", "Search commands, choose a context and record a new keyboard gesture.",

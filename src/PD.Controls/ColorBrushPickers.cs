@@ -40,7 +40,7 @@ public sealed partial class ColorEditor
             Focusable = true;
             AddHandler(InputEvents.PointerPressed, Press);
             AddHandler(InputEvents.DragUpdated, (_, e) => Move(e));
-            AddHandler(InputEvents.DragCanceled, (_, _) => Reset());
+            AddHandler(InputEvents.DragCanceled, (_, _) => End());
             AddHandler(InputEvents.DragCompleted, (_, e) =>
             {
                 Move(e);
@@ -48,13 +48,14 @@ public sealed partial class ColorEditor
                 var gesture = _gesture;
                 bool current = gesture?.Original == _owner.Color;
                 Reset();
-                if (!current || completed is not { } hsv) { return; }
-                _owner._hue = hsv.Hue;
-                ColorRgba32 color = gesture is { Channel: 2, Original: var original }
-                    ? new(original.Red, original.Green, original.Blue, hsv.Alpha)
-                    : FromHsv(hsv.Hue, hsv.Saturation, hsv.Value, hsv.Alpha);
-                _owner.Commit(color);
-                _owner.Refresh();
+                try
+                {
+                    if (!current || completed is not { } hsv || gesture is null) { return; }
+                    _owner._hue = hsv.Hue;
+                    _owner.Commit(DraftColor(gesture, hsv));
+                    _owner.Refresh();
+                }
+                finally { if (gesture is not null) { _owner.PreviewEnded?.Invoke(); } }
             });
             AddHandler(InputEvents.KeyPressed, (_, e) =>
             {
@@ -62,7 +63,7 @@ public sealed partial class ColorEditor
                     InputManager.GetForTree(tree) is { } input)
                 {
                     _ = input.CancelDrag(_gesture.Pointer, this);
-                    Reset();
+                    End();
                     e.Handled = true;
                 }
             });
@@ -124,10 +125,24 @@ public sealed partial class ColorEditor
             if (_gesture is not { } pick) { return; }
             double x = Math.Clamp((point.X - pick.Area.X) / pick.Area.Width, 0, 1);
             double y = Math.Clamp((point.Y - pick.Area.Y) / pick.Area.Height, 0, 1);
-            _draft = (pick.Channel == 1 ? x == 1 ? 0 : x * 360 : pick.Hue,
+            var draft = (pick.Channel == 1 ? x == 1 ? 0 : x * 360 : pick.Hue,
                 pick.Channel == 0 ? x : pick.Saturation, pick.Channel == 0 ? 1 - y : pick.Value,
                 pick.Channel == 2 ? Channel(x) : pick.Original.Alpha);
+            _draft = draft;
             InvalidateRender();
+            _owner.PreviewChanged?.Invoke(DraftColor(pick, draft));
+        }
+
+        // The alpha strip keeps the original color channels. The plane and hue strip keep the original alpha.
+        private static ColorRgba32 DraftColor(Pick pick, (double Hue, double Saturation, double Value, byte Alpha) hsv) =>
+            pick.Channel == 2 ? new(pick.Original.Red, pick.Original.Green, pick.Original.Blue, hsv.Alpha)
+                : FromHsv(hsv.Hue, hsv.Saturation, hsv.Value, hsv.Alpha);
+
+        private void End()
+        {
+            bool active = _gesture is not null;
+            Reset();
+            if (active) { _owner.PreviewEnded?.Invoke(); }
         }
 
         private void Reset() { _gesture = null; _draft = null; InvalidateRender(); }
@@ -159,13 +174,15 @@ public sealed partial class BrushEditor
             Visibility = Visibility.Collapsed;
             AddHandler(InputEvents.PointerPressed, Press);
             AddHandler(InputEvents.DragUpdated, (_, e) => Update(e));
-            AddHandler(InputEvents.DragCanceled, (_, _) => Clear());
+            AddHandler(InputEvents.DragCanceled, (_, _) => End());
             AddHandler(InputEvents.DragCompleted, (_, e) =>
             {
                 Update(e);
                 var result = _draft;
+                bool active = _gesture is not null;
                 Clear();
                 if (result is not null) { _owner.TryCommit(() => result); }
+                if (active) { _owner.PreviewEnded?.Invoke(); }
             });
             AddHandler(InputEvents.KeyPressed, (_, e) =>
             {
@@ -173,7 +190,7 @@ public sealed partial class BrushEditor
                     Tree is { } tree && InputManager.GetForTree(tree) is { } input)
                 {
                     _ = input.CancelDrag(drag.Pointer, this);
-                    Clear();
+                    End();
                     e.Handled = true;
                 }
             });
@@ -249,6 +266,14 @@ public sealed partial class BrushEditor
             }
             catch (Exception error) when (error is ArgumentException or ArithmeticException) { _draft = null; }
             InvalidateRender();
+            if (_draft is not null) { _owner.PreviewChanged?.Invoke(_draft); }
+        }
+
+        private void End()
+        {
+            bool active = _gesture is not null;
+            Clear();
+            if (active) { _owner.PreviewEnded?.Invoke(); }
         }
 
         private void Clear() { _gesture = null; _draft = null; InvalidateRender(); }

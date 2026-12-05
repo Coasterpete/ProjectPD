@@ -22,7 +22,8 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
     bool SnapEdges = true, bool SnapSiblings = true, bool SnapCenters = true, bool SnapEqualSpacing = false,
     double AlignThreshold = 6, double NudgeSmall = 1, double NudgeLarge = 10, bool NudgeByGrid = false,
     bool WheelScrolls = false, double WheelStep = 1.18, bool InvertPlotWheel = false, double PlotWheelStep = 1.2,
-    double FramePadding = .05, string GraphSnap = "Off", double GraphSnapX = 1, double GraphSnapY = 1)
+    double FramePadding = .05, string GraphSnap = "Off", double GraphSnapX = 1, double GraphSnapY = 1,
+    string ResourceEditorPlacement = "Docked")
 {
     private const int MaximumBytes = 64 * 1024;
     internal static readonly JsonSerializerOptions Json = new()
@@ -94,7 +95,8 @@ internal sealed record WorkspacePreferences(int Version = 1, WorkspacePreference
     {
         if (Layout is null) { throw new FormatException("Workspace layout data is missing."); }
         string[] hidden = Hidden ?? [];
-            if (hidden.Any(id => id is not ("toolbox" or "hierarchy" or "inspector" or "output" or "source")))
+        if (hidden.Any(id => id is not ("toolbox" or "hierarchy" or "inspector" or "output" or "source" or
+                "resources" or "resource-editor")))
         {
             throw new FormatException("The artboard must remain visible.");
         }

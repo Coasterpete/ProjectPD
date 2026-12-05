@@ -18,7 +18,8 @@ using PD.Rendering.Vector;
 
 namespace PD.Serialization;
 
-internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false)
+internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false,
+    bool phaseE = false)
 {
     private sealed record Field(string Name, PropertyInfo Property);
     private sealed record Shape(Type Type, string Tag, Field[] Fields,
@@ -27,6 +28,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
     private static readonly Dictionary<Type, Shape> Shapes = CreateShapes(false);
     private static readonly Dictionary<Type, Shape> PhaseCShapes = CreateShapes(true);
     private static readonly Dictionary<Type, Shape> PhaseDShapes = CreateShapes(true, phaseD: true);
+    private static readonly Dictionary<Type, Shape> PhaseEShapes = CreateShapes(true, phaseD: true, phaseE: true);
     private static readonly Dictionary<Type, string> Tags = new()
     {
         [typeof(string)] = "string", [typeof(bool)] = "bool",
@@ -41,6 +43,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         [typeof(WindowChromeMode)] = "enum:window-chrome", [typeof(ScrollBarVisibility)] = "enum:scrollbar-visibility",
         [typeof(ImageFilter)] = "enum:image-filter", [typeof(VectorFit)] = "enum:vector-fit",
         [typeof(SplitPane)] = "enum:split-pane", [typeof(StrokeCap)] = "enum:stroke-cap",
+        [typeof(PlotStrokeWidthMode)] = "enum:plot-stroke-width",
         [typeof(StrokeJoin)] = "enum:stroke-join", [typeof(FillRule)] = "enum:fill-rule",
         [typeof(CatmullRomParameterization)] = "enum:catmull-rom-parameterization",
         [typeof(CatmullRomBoundary)] = "enum:catmull-rom-boundary",
@@ -371,6 +374,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         if (!phaseB && tag.StartsWith("phase-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
         if (!phaseC && tag.StartsWith("v4-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
         if (!phaseD && tag.StartsWith("v5-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
+        if (!phaseE && tag.StartsWith("v6-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
     }
 
     private static string EnumName(Enum value, string path) =>
@@ -382,11 +386,15 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
 
     private Shape ShapeFor(Type type, string path)
     {
-        if (!(phaseC && phaseD ? PhaseDShapes : phaseC ? PhaseCShapes : Shapes).TryGetValue(type, out var shape))
+        if (!(phaseC && phaseD && phaseE ? PhaseEShapes : phaseC && phaseD ? PhaseDShapes : phaseC ? PhaseCShapes : Shapes)
+            .TryGetValue(type, out var shape))
         {
             throw Unsupported(path, type.Name);
         }
-        if (shape.Tag.StartsWith("v5-", StringComparison.Ordinal)) { CheckVersion(shape.Tag, path); }
+        if (shape.Tag.StartsWith("v5-", StringComparison.Ordinal) || shape.Tag.StartsWith("v6-", StringComparison.Ordinal))
+        {
+            CheckVersion(shape.Tag, path);
+        }
         return shape;
     }
 
@@ -406,6 +414,19 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
                 (TransitionTriggers.Focus | TransitionTriggers.Selection | TransitionTriggers.Expanded)) != 0),
         _ => false
     };
+
+    /// <summary>True for authored values that need version 6: plot strokes with a fixed display width.</summary>
+    internal static bool UsesVersion6(object? value) => value switch
+    {
+        DesignValue authored => UsesVersion6(authored.LiteralValue),
+        DesignGraph graph => graph.Series.Any(series => Fixed(series.Appearance)) || UsesVersion6(graph.SharedRegions),
+        DesignTimeline timeline => timeline.Channels.Any(channel => Fixed(channel.Appearance)) || UsesVersion6(timeline.SharedRegions),
+        DesignSharedRegions shared => shared.Channels.Any(channel => Fixed(channel.Appearance)),
+        DesignPlotStroke stroke => Fixed(stroke),
+        _ => false
+    };
+
+    private static bool Fixed(DesignPlotStroke stroke) => stroke.WidthMode != PlotStrokeWidthMode.GraphCoordinates;
 
     internal static bool UsesVersion4(object? value, int depth = 0)
     {

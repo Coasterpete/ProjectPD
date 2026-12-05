@@ -6,6 +6,7 @@ using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
+using PD.Themes;
 
 namespace PD.Designer.App;
 
@@ -23,6 +24,7 @@ internal sealed partial class DesignerWorkspace
         var inspector = new Border();
         var surface = new VectorWorkspaceSurface(artwork, Compile);
         bool syncing = false;
+        BrushField? fillField = null, strokeField = null;
         Dock(page, DockSide.Top, toolbar);
         Dock(page, DockSide.Bottom, status);
         Dock(page, DockSide.Right, new ScrollViewer { Content = pane, Width = 300,
@@ -75,18 +77,40 @@ internal sealed partial class DesignerWorkspace
                 status.Text = "Select one editable control or interpolation point.";
             }
         }, status))));
+        // Fill and stroke stay in place while the inspector below rebuilds, so a live brush gesture is not interrupted.
+        var paintHeading = Label("Paint");
+        Styling.SetClasses(paintHeading, ["heading"]);
+        pane.AddChild(paintHeading);
+        fillField = new BrushField(this, PaintBinding(fill: true));
+        strokeField = new BrushField(this, PaintBinding(fill: false));
+        pane.AddChild(fillField.Element);
+        pane.AddChild(strokeField.Element);
         pane.AddChild(inspector);
         RefreshTree();
         status.Text = "Drag to create. Select a shape to edit its points. Ctrl selects multiple, and middle drag pans.";
-        ShowPanel("Vector artwork — " + entry.Name, new(1100, 690), page,
+        PresentResourceEditor(entry.Id, "Vector artwork", new(1100, 690), page, Sync,
             ("Close", null), ("Use on selected controls", () => ApplyResource(entry.Id)));
+
+        // Docked editors follow document changes made elsewhere, such as Undo, Redo, or a rename.
+        void Sync()
+        {
+            if (_session.Document.ResourceLibrary.GetValueOrDefault(entry.Id)?.Value.LiteralValue is DesignVectorArtwork updated &&
+                !ReferenceEquals(updated, artwork))
+            {
+                artwork = updated;
+                surface.SetArtwork(artwork);
+                RefreshTree();
+            }
+        }
+
+        DesignResource Current() => _session.Document.ResourceLibrary.GetValueOrDefault(entry.Id) ?? entry;
 
         VectorAsset Compile(DesignVectorArtwork value)
         {
             var document = _session.Document with
             {
                 ResourceLibrary = _session.Document.ResourceLibrary.SetItem(entry.Id,
-                    entry with { Value = new DesignLiteral<DesignVectorArtwork>(value) })
+                    Current() with { Value = new DesignLiteral<DesignVectorArtwork>(value) })
             };
             return (VectorAsset)new DesignResources(document, _registry).Get(entry.Id);
         }
@@ -94,7 +118,7 @@ internal sealed partial class DesignerWorkspace
         bool Commit(DesignVectorArtwork next)
         {
             if (ReferenceEquals(next, artwork) || next == artwork) { return false; }
-            if (!_session.TryApply(new DesignEdit.SetResourceEntry(entry with { Value = new DesignLiteral<DesignVectorArtwork>(next) }),
+            if (!_session.TryApply(new DesignEdit.SetResourceEntry(Current() with { Value = new DesignLiteral<DesignVectorArtwork>(next) }),
                 out string? error))
             {
                 status.Text = error ?? "The artwork was rejected.";
@@ -161,8 +185,40 @@ internal sealed partial class DesignerWorkspace
             RefreshInspector();
         }
 
+        BrushBinding PaintBinding(bool fill) => new(fill ? "Fill" : "Stroke",
+            () => SelectedShape() is { } shape ? $"{NameOf(shape)} · {(fill ? "fill" : "stroke")}" : "",
+            () => PaintOf(SelectedShape(), fill)?.Brush,
+            () => ResolvePaint(PaintOf(SelectedShape(), fill)),
+            value => ShapeEdit(shape => fill
+                ? shape with { Fill = WithBrush(shape.Fill, value) }
+                : shape with { Stroke = WithBrush(shape.Stroke, value), StrokeStyle = value is null ? null : shape.StrokeStyle ?? new StrokeStyle(2) }),
+            AllowNone: true, ResetText: fill ? "No fill" : "No stroke",
+            Available: () => SelectedShape() is not null,
+            Opacity: () => PaintOf(SelectedShape(), fill)?.Opacity ?? 1,
+            EditOpacity: opacity => PaintOf(SelectedShape(), fill) is null ? null :
+                ShapeEdit(shape => fill ? shape with { Fill = shape.Fill! with { Opacity = opacity } } : shape with { Stroke = shape.Stroke! with { Opacity = opacity } }),
+            Applied: Sync);
+
+        static DesignVectorPaint? PaintOf(DesignVectorShape? shape, bool fill) => shape is null ? null : fill ? shape.Fill : shape.Stroke;
+
+        DesignVectorShape? SelectedShape() => surface.Selected.IsEmpty || !surface.CanEditLayer(surface.Selected[^1]) ? null :
+            VectorWorkspaceSurface.Nodes(artwork.Root).FirstOrDefault(item => item.Node.Id == surface.Selected[^1]).Node as DesignVectorShape;
+
+        DesignEdit? ShapeEdit(Func<DesignVectorShape, DesignVectorShape> change)
+        {
+            if (SelectedShape() is not { } selected || _session.Document.ResourceLibrary.GetValueOrDefault(entry.Id) is not { } current) { return null; }
+            var root = (DesignVectorGroup)VectorWorkspaceSurface.Rewrite(artwork.Root, node => node.Id == selected.Id ? change(selected) : node);
+            return new DesignEdit.SetResourceEntry(current with { Value = new DesignLiteral<DesignVectorArtwork>(artwork with { Root = root }) });
+        }
+
+        static DesignVectorPaint? WithBrush(DesignVectorPaint? original, DesignValue? brush) => brush is null ? null :
+            new(brush, original?.BrushToLocal ?? Affine2D.Identity, original?.Opacity ?? 1,
+                original?.Interpolation ?? VectorGradientInterpolation.PremultipliedSrgb);
+
         void RefreshInspector()
         {
+            fillField?.Sync();
+            strokeField?.Sync();
             var fields = new StackPanel { Spacing = 3 };
             inspector.Child = fields;
             if (surface.Selected.IsEmpty) { fields.AddChild(Label("Select a shape or group.")); return; }
@@ -183,38 +239,22 @@ internal sealed partial class DesignerWorkspace
             Func<DesignVectorShape, DesignVectorShape> applyShape = shape => shape;
             if (selected is DesignVectorShape authored)
             {
-                var fill = new BrushEditor { Brush = ResolvePaint(authored.Fill), ShowPickers = true };
-                var stroke = new BrushEditor { Brush = ResolvePaint(authored.Stroke), ShowPickers = true };
-                var fillResource = ResourceChoices(resource => resource.Kind == DesignResourceKind.Brush);
-                var strokeResource = ResourceChoices(resource => resource.Kind == DesignResourceKind.Brush);
-                DrawingBrush? fillBrush = fill.Brush, strokeBrush = stroke.Brush;
-                bool fillEdited = false, strokeEdited = false;
-                fill.EditCommitted += (_, args) => { fillBrush = args.NewValue; fillEdited = true; };
-                stroke.EditCommitted += (_, args) => { strokeBrush = args.NewValue; strokeEdited = true; };
                 var width = Editor("Stroke width", Number(authored.StrokeStyle?.Width ?? 2), fields);
                 var cap = EnumChoices(authored.StrokeStyle?.Cap ?? StrokeCap.Butt);
                 var join = EnumChoices(authored.StrokeStyle?.Join ?? StrokeJoin.Miter);
                 var miter = Editor("Miter limit", Number(authored.StrokeStyle?.MiterLimit ?? 4), fields);
                 fields.AddChild(Label("Line cap")); fields.AddChild(cap.Control);
                 fields.AddChild(Label("Line join")); fields.AddChild(join.Control);
-                var fillOpacity = Editor("Fill opacity", Number(authored.Fill?.Opacity ?? 1), fields);
-                var strokeOpacity = Editor("Stroke opacity", Number(authored.Stroke?.Opacity ?? 1), fields);
-                fields.AddChild(Label("Named fill brush")); fields.AddChild(fillResource.Control);
-                fields.AddChild(Label("Named stroke brush")); fields.AddChild(strokeResource.Control);
                 var rule = EnumChoices((authored.Geometry as VectorGeometry.Path)?.Shape.FillRule ?? FillRule.NonZero);
                 fields.AddChild(Label("Fill rule")); fields.AddChild(rule.Control);
-                fields.AddChild(Label("Edit fill brush")); fields.AddChild(fill);
-                fields.AddChild(Label("Edit stroke brush")); fields.AddChild(stroke);
                 applyShape = shape =>
                 {
-                    var newFill = Paint(shape.Fill, fillBrush, fillEdited, fillResource.Selected(), ReadNumber(fillOpacity.Text));
-                    var newStroke = Paint(shape.Stroke, strokeBrush, strokeEdited, strokeResource.Selected(), ReadNumber(strokeOpacity.Text));
                     var geometry = shape.Geometry is VectorGeometry.Path path && path.Shape.FillRule != rule.Selected()
                         ? new VectorGeometry.Path(new(path.Shape.Contours.ToArray(), rule.Selected())) : shape.Geometry;
                     return shape with
                     {
-                        Geometry = geometry, Fill = newFill, Stroke = newStroke,
-                        StrokeStyle = newStroke is null ? null : new StrokeStyle(ReadNumber(width.Text), cap.Selected(), join.Selected(), ReadNumber(miter.Text))
+                        Geometry = geometry,
+                        StrokeStyle = shape.Stroke is null ? null : new StrokeStyle(ReadNumber(width.Text), cap.Selected(), join.Selected(), ReadNumber(miter.Text))
                     };
                 };
                 if (authored.Geometry is VectorGeometry.Path)
@@ -255,14 +295,6 @@ internal sealed partial class DesignerWorkspace
 
         DrawingBrush? ResolvePaint(DesignVectorPaint? paint) => paint is null ? null :
             _session.Realization.Model.Resources.Resolve<DrawingBrush>(paint.Brush);
-
-        static DesignVectorPaint? Paint(DesignVectorPaint? original, DrawingBrush? editor, bool edited, Guid? reference, double opacity)
-        {
-            DesignValue? value = reference is Guid id ? new DesignResourceIdReference(id) :
-                edited ? (editor is null ? null : new DesignLiteral<DrawingBrush>(editor)) : original?.Brush;
-            return value is null ? null : new(value, original?.BrushToLocal ?? Affine2D.Identity, opacity,
-                original?.Interpolation ?? VectorGradientInterpolation.PremultipliedSrgb);
-        }
 
         void Replace(Guid id, Func<DesignVectorNode, DesignVectorNode> change)
         {

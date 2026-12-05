@@ -13,7 +13,7 @@ namespace PD.Serialization;
 
 internal sealed partial class ValueCodec
 {
-    private static Dictionary<Type, Shape> CreateShapes(bool phaseC, bool phaseD = false)
+    private static Dictionary<Type, Shape> CreateShapes(bool phaseC, bool phaseD = false, bool phaseE = false)
     {
         var shapes = new Dictionary<Type, Shape>();
         Add<Point2D>("point", "X Y");
@@ -207,6 +207,11 @@ internal sealed partial class ValueCodec
         {
             Add<DesignTheme>("design-theme", "PaletteIds StyleIds ReferenceDark", a =>
                 new((ImmutableArray<Guid>)a[0]!, (ImmutableArray<Guid>)a[1]!) { ReferenceDark = (bool?)a[2] });
+        }
+        if (phaseE)
+        {
+            Add<DesignPlotStroke>("v6-plot-stroke", "Brush Stroke WidthMode", a =>
+                new((DesignValue)a[0]!, (StrokeStyle)a[1]!) { WidthMode = (PlotStrokeWidthMode)a[2]! });
         }
         return shapes;
 
