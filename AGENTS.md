@@ -2,14 +2,13 @@
 
 ## 1. Project identity and purpose
 
-ProjectPD is an original C#/.NET desktop GUI framework designed for multiple platforms, with Windows as the first implementation target.
+ProjectPD is a C#/.NET framework for mathematical desktop interfaces and visual authoring built on the MIT Avalonia UI framework. Windows is the first qualification target.
 
 The project provides:
 
-- Native desktop windowing.
+- Desktop windows and general controls through Avalonia.
 - Vector-first rendering.
-- Retained visual trees.
-- Layout and input infrastructure.
+- Portable layout and input through Avalonia.
 - Customizable controls and appearances.
 - Mathematical vector and graph editing.
 - Data binding, commands, and animation.
@@ -134,21 +133,13 @@ Do not claim successful graphical behavior solely from automated tests or progra
 
 Automated code-level tests, native integration tests, and offscreen rendering verification remain permitted within the approved scope.
 
-## 6. Framework independence
+## 6. Avalonia foundation
 
-Design and implement ProjectPD independently.
+Use the approved open-source MIT Avalonia packages for windowing, layout, input, general controls, binding, styling, and presentation. Keep WPF, WinForms, MAUI, and unapproved UI frameworks out of the dependency graph.
 
-Keep Avalonia, WPF, WinForms, MAUI, and other existing GUI frameworks out of the dependency graph.
+Keep PD Designer usable without commercial tools, accounts, license activation, trials, or mandatory AXAML. Keep ProjectPD's mathematical controls, document model, and generation independent of commercial authoring tools.
 
-Existing frameworks may be studied as architectural references.
-
-Do not copy third-party implementations without evaluating their licenses and obtaining approval where necessary.
-
-Do not replace ProjectPD's native windowing, layout, controls, input, property system, or designer with another GUI framework without explicit owner approval.
-
-Approved low-level graphics and mathematical libraries may be used where they provide appropriate functionality.
-
-ProjectPD is not required to reinvent every low-level graphics or operating-system capability.
+Evaluate licenses and obtain approval where necessary before incorporating third-party implementations. Preserve the retired native framework at the annotated `pd-native-final` tag.
 
 ## 7. Dependencies
 
@@ -175,7 +166,7 @@ Do not modify QuantumDynamixLib as part of ProjectPD development without separat
 
 ProjectPD is Windows-first and cross-platform by design.
 
-Keep Windows-specific APIs, native handles, interop implementations, and operating-system dependencies inside PD.Platform.Windows.
+Select the Avalonia Windows backend at executable composition roots. Keep operating-system APIs and native handles out of portable ProjectPD libraries.
 
 Keep platform-independent assemblies free of Windows-specific dependencies.
 
@@ -211,7 +202,7 @@ Maintain clear separation between:
 - Rasterization.
 - Native presentation.
 
-SkiaSharp CPU rasterization remains the approved rendering implementation.
+Avalonia software rendering and ProjectPD's certified Skia replay bridge are the approved baseline. Preserve the supported Avalonia rendering boundary for future backend qualification.
 
 Do not replace the renderer or introduce GPU acceleration, Vulkan, DirectX, Metal, OpenGL, or a rendering hardware interface without explicit approval.
 
@@ -258,7 +249,7 @@ Do not silently reduce precision, round authored values, or modify mathematical 
 
 ## 11. Designer architecture
 
-PD Designer must use the actual ProjectPD framework.
+PD Designer must realize the same Avalonia controls and ProjectPD mathematical controls that generated applications use.
 
 Do not create a separate incompatible designer-only control or layout system.
 
@@ -389,7 +380,7 @@ Preserve existing supported ProjectPD document formats and their compatibility g
 
 Maintain:
 
-- `.pdform` documents.
+- `.pdform` v7 and the legacy v1–v6 formats.
 - `.pdproject` application projects.
 - Stable document and element identities.
 - Shared resource identities.
@@ -399,7 +390,7 @@ Maintain:
 - Resource references.
 - Authored events, bindings, commands, and transitions.
 
-Use the lowest compatible format version when supported by the established codec policy.
+Use the lowest compatible format version for automatic codec writes. Designer saves Avalonia forms as v7. Require a distinct file for edited standalone legacy forms and preserve a backup before an approved in-place legacy project upgrade.
 
 Do not rewrite existing documents merely because they are opened.
 
@@ -538,7 +529,7 @@ Use targeted automated tests during ordinary implementation and defect correctio
 
 Run the complete approved regression matrix at meaningful milestone completion or when substantial architectural changes justify it.
 
-Preserve existing regression test identities and assertions unless an explicitly approved change requires updating them.
+Preserve applicable regression identities and their assertions. Retired native framework tests remain available at `pd-native-final`. Document replacement coverage for migrated authoring and runtime paths and record any missing coverage.
 
 Do not remove, weaken, skip, or replace failing assertions merely to report success.
 
@@ -565,7 +556,7 @@ Avoid repeating the full regression matrix for every minor source change.
 
 ## 21. Accessibility and international input
 
-Preserve existing accessibility semantics, keyboard navigation, Windows UI Automation integration, and international input infrastructure.
+Preserve accessibility semantics and keyboard navigation through Avalonia. Windows UI Automation and international input require native qualification on the migrated build.
 
 Keep native accessibility and input implementation details within the appropriate platform boundaries.
 
