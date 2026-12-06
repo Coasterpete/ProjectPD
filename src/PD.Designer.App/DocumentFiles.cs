@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using PD.Designer;
 using PD.Serialization;
 
@@ -21,6 +22,14 @@ internal sealed class DocumentFiles(DesignDocumentCodec codec)
         return Convert.ToHexString(SHA256.HashData(stream.GetBuffer().AsSpan(0, checked((int)stream.Length))));
     }
 
+    internal static bool IsLegacy(string path)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length > FormatRules.MaximumBytes) { throw new IOException("The form is too large."); }
+        using var json = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = FormatRules.MaximumJsonDepth });
+        return json.RootElement.GetProperty("version").GetInt32() < 7;
+    }
+
     internal string Save(string path, DesignDocument document, string? expected)
     {
         path = Path.GetFullPath(path);
@@ -29,7 +38,7 @@ internal sealed class DocumentFiles(DesignDocumentCodec codec)
         {
             using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                codec.Write(output, document);
+                codec.Write(output, document, DesignDocumentFormatVersion.Version7);
                 output.Flush(flushToDisk: true);
             }
             string identity = FilePublication.Fingerprint(pending)!;

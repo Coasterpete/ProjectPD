@@ -1,6 +1,4 @@
-using PD.Core;
 using PD.Geometry;
-using PD.Layout;
 using PD.Rendering;
 
 namespace PD.Controls;
@@ -60,25 +58,5 @@ internal sealed class StrokeGlyph
         return new(Open(At(7, 3), At(3, 7), At(7, 11)),
             new(At(3, 7), [new LinePathSegment2D(At(11, 7)),
                 new CubicBezierSegment2D(At(15, 7), At(16, 10), At(15, 14))]));
-    }
-}
-
-internal sealed class GlyphIcon : Control
-{
-    private readonly StrokeGlyph _glyph;
-    private readonly double _size;
-
-    internal GlyphIcon(StrokeGlyph glyph, double size = 15)
-    {
-        _glyph = glyph;
-        _size = size;
-        HitTestMode = HitTestMode.None;
-    }
-
-    protected override Size2D MeasureContent(LayoutConstraint available) => new(_size, _size);
-
-    protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
-    {
-        if (Foreground is { } brush) { _glyph.Draw(context, bounds, brush, _size); }
     }
 }

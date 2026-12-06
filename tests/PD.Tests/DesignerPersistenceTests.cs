@@ -6,7 +6,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PD.Controls;
 using PD.Designer;
 using PD.Geometry;
-using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Skia;
@@ -110,7 +109,7 @@ public sealed class DesignerPersistenceTests
         Assert.IsInstanceOfType<CatmullRomCurve2D>(((CurvePathSegment2D)restoredPath.Contours[2].Segments[0]).Curve);
         string source = Generate(restored);
         StringAssert.Contains(source, "SplineDefinition.UniformPeriodic");
-        Assert.AreEqual(2, source.Split("SourceProperty, __resource1", StringSplitOptions.None).Length - 1);
+        Assert.AreEqual(2, source.Split(".Source = __resource1;", StringSplitOptions.None).Length - 1, source);
     }
 
     [TestMethod]
@@ -137,12 +136,12 @@ public sealed class DesignerPersistenceTests
         finally { CultureInfo.CurrentCulture = culture; }
 
         StringAssert.Contains(first, "this.@record");
-        StringAssert.Contains(first, "this.@OnSelected");
-        StringAssert.Contains(first, "__window.Closed += this.@OnClosed");
+        StringAssert.Contains(first, ".SelectionChanged += @OnSelected");
+        StringAssert.Contains(first, "Closed += @OnClosed");
         StringAssert.Contains(first, "\\u2028");
         StringAssert.Contains(first, "\\\"Header\\\"");
         Assert.ThrowsExactly<DesignAuthoringException>(() => new CSharpFormGenerator(Registry).Generate(document, new("Bad namespace")));
-        var reserved = document with { Window = document.Window with { Name = "ConnectWindowEvents" } };
+        var reserved = document with { Window = document.Window with { Name = "InitializeComponent" } };
         Assert.ThrowsExactly<DesignAuthoringException>(() => Generate(reserved));
     }
 
@@ -179,7 +178,7 @@ public sealed class DesignerPersistenceTests
 
     [TestMethod]
     [TestCategory("WindowsIntegration")]
-    public void OriginalRasterBytesAndLicensingAreChecked()
+    public Task OriginalRasterBytesAndLicensingAreChecked() => AvaloniaDesignerTests.Ui(() =>
     {
         const string png = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAaCAIAAAB+V0iAAAAAXklEQVR4nGPQCCrCimzru7Ciq0tCsaJnDy9hRaSazzDqoFEHUeqggbIYl/mjDhp1EMUOGiiLcZk/6qBRB1HsoIGyGJf5ow4adRDFDhooi3GZP+qgUQdR7KCBshiX+QDTAdz6ey0haQAAAABJRU5ErkJggg==";
         byte[] bytes = Convert.FromBase64String(png);
@@ -201,7 +200,7 @@ public sealed class DesignerPersistenceTests
         CollectionAssert.AreEqual(bytes, output.Files.Single(file => file.RelativePath.EndsWith(".png")).Bytes.ToArray());
         var unavailable = document with { Resources = Values.Add("image", new DesignLiteral<RasterImage>(assets.Images.Decode(bytes))) };
         Assert.AreEqual("PD1101", Assert.ThrowsExactly<DesignAuthoringException>(() => Save(unavailable, codec)).Diagnostic.Code);
-    }
+    });
 
     private static DesignDocument Document(DesignElement? root) =>
         new(Guid.NewGuid(), new(Guid.NewGuid(), "MainWindow", new(740, 550), root, Values), Values);

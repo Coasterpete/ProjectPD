@@ -1,8 +1,9 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using PD.Core;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
 using PD.Geometry;
-using PD.Layout;
 using PD.Rendering;
 
 namespace PD.Controls;
@@ -68,19 +69,26 @@ public sealed record TimelineChannel(string Id, string Name, ImmutableArray<Time
 public enum TimelineSelectionKind { Keyframe, Region, RegionStart, RegionEnd }
 public readonly record struct TimelineSelection(string ChannelId, TimelineSelectionKind Kind, string ItemId);
 
-public sealed class TimelineEditor : Control
+public sealed class TimelineEditor : PdControl
 {
-    public static readonly Property<PlotPresentationOptions?> PlotAppearanceProperty = Appearance<TimelineEditor, PlotPresentationOptions?>(
+    public static readonly StyledProperty<PlotPresentationOptions?> PlotAppearanceProperty = AvaloniaProperty.Register<TimelineEditor, PlotPresentationOptions?>(
         nameof(PlotAppearance), null, validate: value => value is null or { IsValid: true });
-    public static readonly Property<GridAppearance?> GridAppearanceProperty = Appearance<TimelineEditor, GridAppearance?>(
+    public static readonly StyledProperty<GridAppearance?> GridAppearanceProperty = AvaloniaProperty.Register<TimelineEditor, GridAppearance?>(
         nameof(GridAppearance), null, validate: value => value is null or { IsValid: true });
-    public static readonly Property<string> HorizontalUnitProperty = Appearance<TimelineEditor, string>(
+    public static readonly StyledProperty<string> HorizontalUnitProperty = AvaloniaProperty.Register<TimelineEditor, string>(
         nameof(HorizontalUnit), "", validate: value => value is not null);
-    public static readonly Property<string> VerticalUnitProperty = Appearance<TimelineEditor, string>(
+    public static readonly StyledProperty<string> VerticalUnitProperty = AvaloniaProperty.Register<TimelineEditor, string>(
         nameof(VerticalUnit), "", validate: value => value is not null);
 
-    public static readonly Property<bool> ShowGridProperty = Appearance<TimelineEditor, bool>(nameof(ShowGrid), true);
-    public static readonly Property<bool> ShowAxisLabelsProperty = Appearance<TimelineEditor, bool>(nameof(ShowAxisLabels), true);
+    public static readonly StyledProperty<bool> ShowGridProperty = AvaloniaProperty.Register<TimelineEditor, bool>(nameof(ShowGrid), true);
+    public static readonly StyledProperty<bool> ShowAxisLabelsProperty = AvaloniaProperty.Register<TimelineEditor, bool>(nameof(ShowAxisLabels), true);
+
+    static TimelineEditor()
+    {
+        AffectsRender<TimelineEditor>(PlotAppearanceProperty, GridAppearanceProperty, ShowGridProperty, ShowAxisLabelsProperty,
+            HorizontalUnitProperty, VerticalUnitProperty);
+    }
+
     public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
     public bool ShowAxisLabels { get => GetValue(ShowAxisLabelsProperty); set => SetValue(ShowAxisLabelsProperty, value); }
 
@@ -100,7 +108,8 @@ public sealed class TimelineEditor : Control
         _shared = new(this, () => _view, SetViewport, () => EditSink);
         _surface = new(this, () => _view, SetViewport, () => _channels, SetChannels, () => EditSink,
             Choose, (state, point) => _selection is { } selection ? Move(state, selection, point.X, point.Y) : state,
-            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Edit timeline", () => SharedRegions is null);
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Edit timeline", () => SharedRegions is null,
+            anchor: Anchor);
         _surface.Connect();
     }
 
@@ -274,7 +283,7 @@ public sealed class TimelineEditor : Control
         set
         {
             VerifyAccess();
-            if (value is double interval && !IsPositive(interval)) { throw new ArgumentOutOfRangeException(nameof(value)); }
+            if (value is double interval && !(interval > 0 && double.IsFinite(interval))) { throw new ArgumentOutOfRangeException(nameof(value)); }
             _snapInterval = value;
         }
     }
@@ -301,15 +310,24 @@ public sealed class TimelineEditor : Control
         Commit(new(channelId, isStart ? TimelineSelectionKind.RegionStart : TimelineSelectionKind.RegionEnd, regionId),
             coordinate, 0);
 
-    protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Timeline;
-    protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
-    internal override object? CaptureInteractionState() =>
-        SharedRegions is null ? _surface.Recording : _shared.Recording;
+    protected override Size MeasureOverride(Size availableSize) => new(220, 145);
 
-    protected override void OnDetachedFromTree(VisualTree tree)
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         try { _shared.Cancel(); _surface.Cancel(); }
-        finally { base.OnDetachedFromTree(tree); }
+        finally { base.OnDetachedFromVisualTree(e); }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == PlotAppearanceProperty || change.Property == GridAppearanceProperty)
+        {
+            // Input uses the same frame as drawing, so presentation changes apply before the next render.
+            _surface.ReferencePresentation = PlotAppearance;
+            _surface.GridAppearance = GridAppearance;
+            _shared.ConfigurePresentation(PlotAppearance, GridAppearance);
+        }
     }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
@@ -329,7 +347,7 @@ public sealed class TimelineEditor : Control
             (channel.Id, channel.Name, channel.Appearance.Brush, _selection?.ChannelId == channel.Id, false)));
         if (!frame.TryTransform(out var transform))
         {
-            if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
+            if (PdForeground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
             return;
         }
         context.PushClip(frame.Bounds);
@@ -342,7 +360,7 @@ public sealed class TimelineEditor : Control
                 if (l >= r) { continue; }
                 double x = frame.ToLocal(new(l, _view.Vertical.Minimum)).X;
                 double right = frame.ToLocal(new(r, _view.Vertical.Minimum)).X;
-                DrawingBrush brush = IndicatorBrush ?? channel.Appearance.Brush;
+                DrawingBrush brush = PdIndicatorBrush ?? channel.Appearance.Brush;
                 _surface.LabelIn(context, region.Name, new(x + 4, frame.Bounds.Y + 4, Math.Max(0, right - x - 8), 16), brush);
                 if (_selection is { } selected && selected.ItemId == region.Id && selected.ChannelId == channel.Id &&
                     selected.Kind != TimelineSelectionKind.Keyframe)
@@ -373,12 +391,12 @@ public sealed class TimelineEditor : Control
                 if (graph.Coordinate < _view.Horizontal.Minimum || graph.Coordinate > _view.Horizontal.Maximum ||
                     graph.Value < _view.Vertical.Minimum || graph.Value > _view.Vertical.Maximum) { continue; }
                 var local = frame.ToLocal(new(graph.Coordinate, graph.Value));
-                PlotFrame.Handle(context, local, IndicatorBrush ?? channel.Appearance.Brush,
+                PlotFrame.Handle(context, local, PdIndicatorBrush ?? channel.Appearance.Brush,
                     _selection == new TimelineSelection(channel.Id, TimelineSelectionKind.Keyframe, key.Id));
             }
         }
         if (_position is double position && position >= _view.Horizontal.Minimum && position <= _view.Horizontal.Maximum &&
-            (IndicatorBrush ?? Foreground) is { } indicator)
+            (PdIndicatorBrush ?? PdForeground) is { } indicator)
         {
             double x = frame.ToLocal(new(position, _view.Vertical.Minimum)).X;
             context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), indicator, new(1.5));
@@ -445,6 +463,25 @@ public sealed class TimelineEditor : Control
                 channel.Regions.Any(region => region.Id == selection.ItemId),
             _ => false
         });
+    }
+
+    /// <summary>The graph position of the selected handle, so a drag keeps its grab offset.</summary>
+    private Point2D? Anchor(Point2D pressed)
+    {
+        if (_selection is not { } selection || _channels.FirstOrDefault(item => item.Id == selection.ChannelId) is not { } channel)
+        {
+            return null;
+        }
+        return selection.Kind switch
+        {
+            TimelineSelectionKind.Keyframe => channel.Keys.FirstOrDefault(key => key.Id == selection.ItemId) is { } key
+                ? new Point2D(key.Keyframe.Coordinate, key.Keyframe.Value) : null,
+            TimelineSelectionKind.RegionStart => channel.Regions.FirstOrDefault(region => region.Id == selection.ItemId) is { } start
+                ? new Point2D(start.Domain.Minimum, pressed.Y) : null,
+            TimelineSelectionKind.RegionEnd => channel.Regions.FirstOrDefault(region => region.Id == selection.ItemId) is { } end
+                ? new Point2D(end.Domain.Maximum, pressed.Y) : null,
+            _ => null
+        };
     }
 
     private bool Choose(Point2D point)

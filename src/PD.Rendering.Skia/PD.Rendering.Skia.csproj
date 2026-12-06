@@ -16,8 +16,6 @@
     <None Include="$(PkgSkiaSharp_NativeAssets_Win32)/THIRD-PARTY-NOTICES.txt"
           Link="ThirdParty/SkiaSharp/THIRD-PARTY-NOTICES.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <InternalsVisibleTo Include="PD.Samples.Rendering" />
-    <InternalsVisibleTo Include="PD.Samples.Controls" />
     <InternalsVisibleTo Include="PD.Tests" />
     <PackageReference Include="HarfBuzzSharp" Version="[15.0.0]" />
     <PackageReference Include="HarfBuzzSharp.NativeAssets.Win32" Version="[15.0.0]" GeneratePathProperty="true" />

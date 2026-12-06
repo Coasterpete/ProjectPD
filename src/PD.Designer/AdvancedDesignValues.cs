@@ -1,11 +1,9 @@
 using System.Collections.Immutable;
 using PD.Controls;
 using PD.Geometry;
-using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
-using PD.Themes;
 
 namespace PD.Designer;
 

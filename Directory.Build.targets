@@ -3,6 +3,15 @@
     <MSBuildAllProjects>$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
   </PropertyGroup>
 
+  <!--
+    Disable Avalonia's optional build-time telemetry. Avalonia.props adds a product marker to
+    UsedAvaloniaProducts, and the Avalonia.BuildServices AvaloniaStats target runs only when that
+    property is non-empty. Nothing else reads it. This file is imported after package props.
+  -->
+  <PropertyGroup>
+    <UsedAvaloniaProducts></UsedAvaloniaProducts>
+  </PropertyGroup>
+
   <!-- Keep vendor native symbols in the shared store. Opt in when packaging symbols with a build. -->
   <Target Name="ExcludeVendorNativeSymbolsFromBuild"
           AfterTargets="ResolvePackageAssets"

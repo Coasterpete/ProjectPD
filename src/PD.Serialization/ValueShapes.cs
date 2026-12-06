@@ -1,10 +1,7 @@
 using PD.Controls;
-using PD.Core;
 using System.Collections.Immutable;
 using PD.Designer;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;

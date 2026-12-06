@@ -41,6 +41,8 @@ internal static class ApplicationBuild
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
         foreach (string argument in new[] { "build", project, "-c", config, "-r", "win-" + arch,
             "-o", output, "-p:UseAppHost=true", "--nologo", "--verbosity", "minimal" })
         {

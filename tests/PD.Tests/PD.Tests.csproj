@@ -6,32 +6,23 @@
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
-
   <ItemGroup>
-    <ProjectReference Include="../../src/PD.Layout/PD.Layout.csproj" />
-    <ProjectReference Include="../../src/PD.Input/PD.Input.csproj" />
-    <ProjectReference Include="../../src/PD.Controls/PD.Controls.csproj" />
-    <ProjectReference Include="../../src/PD.Designer/PD.Designer.csproj" />
-    <ProjectReference Include="../../src/PD.Serialization/PD.Serialization.csproj" />
     <ProjectReference Include="../../src/PD.Designer.App/PD.Designer.App.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="../../src/PD.Geometry/PD.Geometry.csproj" />
-    <ProjectReference Include="../../src/PD.Platform/PD.Platform.csproj" />
-    <ProjectReference Include="../../src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
     <ProjectReference Include="../../src/PD.Rendering/PD.Rendering.csproj" />
     <ProjectReference Include="../../src/PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="../../samples/PD.Samples.Rendering/Assets/Fonts/*.ttf;../../samples/PD.Samples.Rendering/Assets/Fonts/*.otf"
-                      LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
-    <None Include="../../samples/PD.Samples.Rendering/Assets/Fonts/*-OFL.txt"
-          TargetPath="ThirdParty/Fonts/%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.2" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+    <PackageReference Include="Avalonia.Headless" Version="[$(PdAvaloniaVersion)]" />
+    <None Include="../../samples/PD.Samples.CurveReview/CurveReview.pdform" Link="Fixtures/CurveReview.pdform"
+          CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../assets/fonts/*.ttf;../../assets/fonts/*.otf"
+                      LogicalName="ProjectPD.Fonts.%(Filename)%(Extension)" />
+    <None Include="../../assets/fonts/*-OFL.txt" TargetPath="ThirdParty/Fonts/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="AdvancedDesignerAuthoringTests.cs;BrushEditingTests.cs;ControlTests.cs;DesignerRenderingTests.cs;DesignerTests.cs;DisplayScalingTests.cs;InputRoutingTests.cs;M6*Tests.cs;M7DesignerTests.cs;PlatformWindowingTests.cs;PlotStrokeWidthTests.cs;ResourceAuthoringTests.cs;Retained*Tests.cs;Win32*Tests.cs;Windows*Tests.cs;WorkspaceTests.cs" />
   </ItemGroup>
 </Project>

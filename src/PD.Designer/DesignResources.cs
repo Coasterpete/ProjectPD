@@ -1,12 +1,18 @@
 using System.Collections.Immutable;
 using PD.Controls;
-using PD.Core;
 using PD.Geometry;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
-using PD.Themes;
+using Avalonia.Styling;
+using AvaloniaControl = Avalonia.Controls.Control;
+using DrawingBrush = PD.Rendering.DrawingBrush;
+using GradientStop = PD.Rendering.GradientStop;
+using LinearGradientBrush = PD.Rendering.LinearGradientBrush;
+using RadialGradientBrush = PD.Rendering.RadialGradientBrush;
+using SolidBrush = PD.Rendering.SolidBrush;
+using Style = Avalonia.Styling.Style;
 
 namespace PD.Designer;
 
@@ -15,13 +21,71 @@ internal sealed record CompiledGraph(DesignPlotView View, PlotAxisAppearance Axe
 internal sealed record CompiledTimeline(DesignPlotView View, PlotAxisAppearance Axes, ImmutableArray<TimelineChannel> Channels,
     CompiledSharedRegions? Shared = null);
 internal sealed record CompiledSharedRegions(SharedRegionModel Model, ImmutableArray<PlotAppearance> Appearances);
-internal sealed record CompiledStyle(StyleSelector Selector, ImmutableArray<(PropertyDefinition Property, object? Value)> Values)
+/// <summary>
+/// An authored style compiled to an Avalonia selector and setters. State requirements become pseudo-classes;
+/// properties without an Avalonia setter stay in the document and are listed in <see cref="NotRealized"/>.
+/// </summary>
+internal sealed record CompiledStyle(Type Target, string? StyleClass, StyleStates Required, StyleStates Excluded,
+    ImmutableArray<(DesignPropertyDescriptor Property, object? Value)> Values)
 {
-    internal Style Create() => new(Selector, Values.Select(entry => MakeSetter(entry.Property, entry.Value)).ToArray());
+    internal ImmutableArray<string> NotRealized =>
+        [.. Values.Where(entry => !AvaloniaRealization.StyleSetters(Target, entry.Property, entry.Value).Any()).Select(entry => entry.Property.Id)];
 
-    private static StyleSetter MakeSetter(PropertyDefinition property, object? value) =>
-        (StyleSetter)typeof(StyleSetter).GetMethod(nameof(StyleSetter.Value))!.MakeGenericMethod(property.ValueType)
-            .Invoke(null, [property, value])!;
+    internal Style Create()
+    {
+        var style = new Style(Select);
+        foreach (var (property, value) in Values)
+        {
+            foreach (var setter in AvaloniaRealization.StyleSetters(Target, property, value)) { style.Setters.Add(setter); }
+        }
+        return style;
+    }
+
+    private Selector Select(Selector? previous)
+    {
+        var selector = previous.OfType(Target);
+        if (!string.IsNullOrEmpty(StyleClass)) { selector = selector.Class(StyleClass); }
+        foreach (StyleStates state in Enum.GetValues<StyleStates>())
+        {
+            if (state == StyleStates.None) { continue; }
+            if (Required.HasFlag(state) && State(selector, state) is { } required) { selector = required; }
+            if (Excluded.HasFlag(state) && State(null, state) is not null)
+            {
+                selector = selector.Not(inner => State(inner, state)!);
+            }
+        }
+        return selector;
+    }
+
+    /// <summary>The Avalonia pseudo-class or property selector of a legacy interaction state.</summary>
+    internal Selector? State(Selector? selector, StyleStates state) => state switch
+    {
+        StyleStates.Disabled or StyleStates.CommandUnavailable => selector.Class(":disabled"),
+        StyleStates.Hovered => selector.Class(":pointerover"),
+        StyleStates.Pressed => selector.Class(":pressed"),
+        StyleStates.Focused => selector.Class(":focus"),
+        StyleStates.Selected => selector.Class(":selected"),
+        StyleStates.Checked => selector.Class(":checked"),
+        StyleStates.Expanded => selector.Class(":expanded"),
+        StyleStates.ReadOnly when AvaloniaRealization.FindAvaloniaProperty(Target, "IsReadOnly") is { } readOnly =>
+            selector.PropertyEquals(readOnly, true),
+        _ => null
+    };
+}
+
+/// <summary>An authored theme: named palette resources and ordered styles over an optional reference variant.</summary>
+internal sealed record CompiledTheme(ImmutableArray<(string Name, object Value)> Palette, ImmutableArray<CompiledStyle> Styles,
+    bool? ReferenceDark)
+{
+    internal ThemeVariant? Variant => ReferenceDark is bool dark ? (dark ? ThemeVariant.Dark : ThemeVariant.Light) : null;
+
+    internal Styles Create()
+    {
+        var styles = new Styles();
+        foreach (var (name, value) in Palette) { styles.Resources[name] = AvaloniaRealization.Resource(value); }
+        foreach (var style in Styles) { styles.Add(style.Create()); }
+        return styles;
+    }
 }
 
 internal sealed class DesignResources(DesignDocument document, DesignControlRegistry registry)
@@ -109,7 +173,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             }
             _ = Get(entry.Key);
         }
-        if (document.ThemeId is Guid theme && Get(theme) is not ControlTheme)
+        if (document.ThemeId is Guid theme && Get(theme) is not CompiledTheme)
         {
             throw new DesignRejection("The active theme reference needs a theme resource.");
         }
@@ -145,7 +209,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
                 DesignResourceKind.VectorArtwork or DesignResourceKind.Icon => value is VectorAsset,
                 DesignResourceKind.Appearance => value is ControlTemplate,
                 DesignResourceKind.Style => value is CompiledStyle,
-                DesignResourceKind.Theme => value is ControlTheme,
+                DesignResourceKind.Theme => value is CompiledTheme,
                 DesignResourceKind.Graph => value is CompiledGraph,
                 DesignResourceKind.Timeline => value is CompiledTimeline,
                 DesignResourceKind.GridAppearance => value is GridAppearance { IsValid: true },
@@ -190,9 +254,9 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
 
     internal T Resolve<T>(DesignValue value) => (T)Resolve(value, typeof(T))!;
 
-    internal ControlTheme? Theme => document.ThemeId is Guid id ? (ControlTheme)Get(id) : null;
+    internal CompiledTheme? Theme => document.ThemeId is Guid id ? (CompiledTheme)Get(id) : null;
 
-    internal void ApplyPlot(Control control, Guid id)
+    internal void ApplyPlot(AvaloniaControl control, Guid id)
     {
         switch (control, Get(id))
         {
@@ -293,75 +357,66 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
     {
         Type target;
         IEnumerable<DesignPropertyDescriptor> properties;
-        if (style.TargetTypeId == "pd.menu-item")
+        if (registry.TryGet(style.TargetTypeId, out var descriptor))
         {
-            target = typeof(MenuItem);
-            properties = registry.Get("pd.button").Properties.Concat(
-                [new("header", "Header", MenuItem.HeaderProperty), new("icon", "Icon", MenuItem.IconProperty)]);
-        }
-        else
-        {
-            var descriptor = registry.Get(style.TargetTypeId);
-            target = descriptor.RuntimeType;
+            target = descriptor!.RuntimeType;
             properties = descriptor.Properties;
         }
+        else if (style.TargetTypeId == "pd.menu-item")
+        {
+            target = typeof(Avalonia.Controls.MenuItem);
+            properties = registry.Get("pd.button").Properties.Where(property => AvaloniaRealization.CanTarget(target, property)).Concat(
+                [new("header", "Header", typeof(string), "") { Target = new DesignPropertyTarget.Member("Header") },
+                 new("icon", "Icon", typeof(ControlIcon)) { Target = new DesignPropertyTarget.Composite("icon") }]);
+        }
+        else { throw new DesignRejection($"Unknown control type '{style.TargetTypeId}'."); }
         var allowed = properties.ToDictionary(property => property.Id, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var compiled = new CompiledStyle(new StyleSelector(target, style.StyleClass, style.Required, style.Excluded),
+        var compiled = new CompiledStyle(target, style.StyleClass, style.Required, style.Excluded,
             [.. style.Setters.Select(setter =>
             {
                 Charge();
-                if (!seen.Add(setter.PropertyId) || !allowed.TryGetValue(setter.PropertyId, out var descriptor))
+                if (!seen.Add(setter.PropertyId) || !allowed.TryGetValue(setter.PropertyId, out var property))
                 {
                     throw new DesignRejection($"The style property '{setter.PropertyId}' is unknown or repeated.");
                 }
-                return (descriptor.Property, Resolve(setter.Value, descriptor.Property.ValueType));
+                return (property, Resolve(setter.Value, property.ValueType));
             })]);
         _ = compiled.Create();
         return compiled;
     }
 
-    private ControlTheme BuildTheme(DesignTheme theme)
+    private CompiledTheme BuildTheme(DesignTheme theme)
     {
-        var resources = ResourceDictionary.Empty;
+        var palette = ImmutableArray.CreateBuilder<(string, object)>();
         var seen = new HashSet<Guid>();
         foreach (Guid id in theme.PaletteIds)
         {
             Charge();
             var value = Get(id);
-            if (!seen.Add(id) || value is ControlTheme or CompiledStyle or CompiledGraph or CompiledTimeline)
+            if (!seen.Add(id) || value is CompiledTheme or CompiledStyle or CompiledGraph or CompiledTimeline)
             {
                 throw new DesignRejection("Theme palette entries must be distinct reusable resource values.");
             }
-            resources = AddPalette(resources, document.ResourceLibrary[id].Name, value);
+            if (value is not (DrawingBrush or ColorRgba32 or FontFace or FontDescription or TextFormat or VectorAsset or
+                RasterImage or ControlTemplate or GridAppearance))
+            {
+                throw new DesignRejection("Unsupported theme palette value.");
+            }
+            palette.Add((document.ResourceLibrary[id].Name, value));
         }
         seen.Clear();
-        var authored = new ControlTheme(resources, new StyleSheet(theme.StyleIds.Select(id =>
+        var styles = theme.StyleIds.Select(id =>
         {
             Charge();
             if (!seen.Add(id) || Get(id) is not CompiledStyle style)
             {
                 throw new DesignRejection("A theme requires an ordered list of distinct styles.");
             }
-            return style.Create();
-        }).ToArray()));
-        return theme.ReferenceDark is bool dark
-            ? (dark ? ReferenceControlThemes.Dark : ReferenceControlThemes.Light).WithOverlay(authored) : authored;
+            return style;
+        }).ToImmutableArray();
+        return new(palette.ToImmutable(), styles, theme.ReferenceDark);
     }
-
-    private static ResourceDictionary AddPalette(ResourceDictionary resources, string name, object value) => value switch
-    {
-        DrawingBrush brush => resources.With(new ResourceKey<DrawingBrush>(name), brush),
-        ColorRgba32 color => resources.With(new ResourceKey<ColorRgba32>(name), color),
-        FontFace face => resources.With(new ResourceKey<FontFace>(name), face),
-        FontDescription font => resources.With(new ResourceKey<FontDescription>(name), font),
-        TextFormat text => resources.With(new ResourceKey<TextFormat>(name), text),
-        VectorAsset vector => resources.With(new ResourceKey<VectorAsset>(name), vector),
-        RasterImage image => resources.With(new ResourceKey<RasterImage>(name), image),
-        ControlTemplate template => resources.With(new ResourceKey<ControlTemplate>(name), template),
-        GridAppearance grid => resources.With(new ResourceKey<GridAppearance>(name), grid),
-        _ => throw new DesignRejection("Unsupported theme palette value.")
-    };
 
     private CompiledGraph Graph(DesignGraph graph)
     {

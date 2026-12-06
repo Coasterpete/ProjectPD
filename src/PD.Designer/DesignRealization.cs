@@ -1,46 +1,68 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Styling;
+using Avalonia.VisualTree;
 using PD.Controls;
-using PD.Core;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
-using PD.Themes;
+using AvaloniaControl = Avalonia.Controls.Control;
 
 namespace PD.Designer;
 
-internal sealed partial class DesignRealization : IDisposable
-{
-    private readonly VisualTree _tree;
-    private readonly ControlRoot _root;
-    private bool _ownsVisuals = true;
-    internal DesignModel Model { get; private set; }
-    internal Dictionary<Guid, LayoutElement> Visuals { get; } = [];
-    internal Dictionary<Visual, Guid> Ids { get; } = new(ReferenceEqualityComparer.Instance);
-    internal VisualSnapshot Snapshot { get; private set; } = null!;
+internal sealed class IncrementalRealizationFailure(Exception inner) : Exception("Incremental preparation failed.", inner);
 
-    private DesignRealization(IPlatformDispatcher dispatcher, DesignerPreviewServices services, DesignModel model)
+/// <summary>
+/// The design-time realization of an authored document: real Avalonia controls built from the document, the map
+/// between controls and element IDs, and the validated model. The designer surface hosts <see cref="Root"/>; the
+/// controls never receive application callbacks.
+/// </summary>
+internal sealed class DesignRealization : IDisposable
+{
+    private bool _ownsVisuals = true;
+
+    private DesignRealization(DesignerPreviewServices services, DesignModel model, WindowSize client)
     {
         Model = model;
-        _root = new() { TextServices = services.TextServices, Background = null };
-        Styling.SetTheme(_root, model.Resources.Theme ?? services.Theme);
-        _tree = new(dispatcher);
+        Frame = new Border();
+        Root = new ThemeVariantScope { Child = Frame, Width = client.Width, Height = client.Height };
+        PdControl.SetTextServices(Root, services.TextServices);
+        if (model.Resources.Theme is { } theme)
+        {
+            Root.Styles.Add(theme.Create());
+            Root.RequestedThemeVariant = theme.Variant ?? services.Variant;
+        }
+        else { Root.RequestedThemeVariant = services.Variant; }
     }
 
+    internal DesignModel Model { get; private set; }
+    internal Dictionary<Guid, AvaloniaControl> Visuals { get; } = [];
+    internal Dictionary<AvaloniaControl, Guid> Ids { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The authored window's client area, sized to the authored client size.</summary>
+    internal ThemeVariantScope Root { get; }
+
+    /// <summary>The window background that hosts the authored content.</summary>
+    internal Border Frame { get; }
+
+    internal AvaloniaControl? Content => Frame.Child as AvaloniaControl;
+
+    /// <summary>Paints the theme's window background behind the content, as a generated window shows it.</summary>
+    internal void ShowWindowBackground() =>
+        Frame.Bind(Border.BackgroundProperty, Frame.GetResourceObservable("SystemControlBackgroundAltHighBrush"));
+
     internal static DesignRealization Build(DesignDocument document, DesignControlRegistry registry,
-        IPlatformDispatcher dispatcher, DesignerPreviewServices services, ConditionalWeakTable<LayoutElement, object> created,
+        DesignerPreviewServices services, ConditionalWeakTable<AvaloniaControl, object> created,
         DesignDocument? sharedLibrary = null)
     {
-        var candidate = new DesignRealization(dispatcher, services, DesignModel.Read(document, registry, sharedLibrary: sharedLibrary));
+        var candidate = new DesignRealization(services, DesignModel.Read(document, registry, sharedLibrary: sharedLibrary),
+            document.Window.ClientSize);
         try
         {
             if (document.Window.Content is { } content)
             {
-                candidate._root.Content = BuildElement(content, registry, candidate.Model, created, candidate.Visuals, candidate.Ids,
-                    document.Features);
+                candidate.Frame.Child = candidate.BuildElement(content, registry, created, document.Features);
             }
-            candidate._tree.Root = candidate._root;
-            candidate.Snapshot = candidate._tree.Update(new(document.Window.ClientSize.Width, document.Window.ClientSize.Height));
             return candidate;
         }
         catch (Exception failure)
@@ -49,56 +71,45 @@ internal sealed partial class DesignRealization : IDisposable
             catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
             throw;
         }
-
     }
 
-    private static LayoutElement BuildElement(DesignElement element, DesignControlRegistry registry, DesignModel model,
-        ConditionalWeakTable<LayoutElement, object> created, Dictionary<Guid, LayoutElement> visuals, Dictionary<Visual, Guid> ids,
-        DesignFormFeatures? features = null)
+    private AvaloniaControl BuildElement(DesignElement element, DesignControlRegistry registry,
+        ConditionalWeakTable<AvaloniaControl, object> created, DesignFormFeatures? features)
     {
         var descriptor = registry.Get(element.TypeId);
         if (RealizationDiagnostics.Current is { } work) { work.Visuals++; }
-        LayoutElement visual = descriptor.CreateVisual() ??
+        AvaloniaControl visual = descriptor.CreateVisual() ??
             throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned null.");
-        if (!visual.CheckAccess() || visual.Tree is not null || visual.Parent is not null ||
+        if (!visual.CheckAccess() || visual.Parent is not null || visual.GetVisualParent() is not null ||
             !created.TryAdd(visual, new object()))
         {
-            throw new DesignRejection($"The '{descriptor.DisplayName}' factory must return a fresh, detached visual.");
+            throw new DesignRejection($"The '{descriptor.DisplayName}' factory must return a fresh, detached control.");
         }
-        visuals.Add(element.Id, visual);
-        ids.Add(visual, element.Id);
+        Visuals.Add(element.Id, visual);
+        Ids.Add(visual, element.Id);
         if (!descriptor.RuntimeType.IsInstanceOfType(visual))
         {
-            throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned an incompatible visual.");
+            throw new DesignRejection($"The '{descriptor.DisplayName}' factory returned an incompatible control.");
         }
 
-        if (element.PlotResourceId is Guid plot) { model.Resources.ApplyPlot((Control)visual, plot); }
-        ApplyProperties(visual, element, descriptor, model.Get(element.Id).Slot, model.Resources);
-        if (visual is GridPanel grid) { grid.CaptureTrackLayout = true; }
-        if (features is { IsEmpty: false }) { InstallSamples(visual, element, descriptor, model, features); }
+        var node = Model.Get(element.Id);
+        if (element.PlotResourceId is Guid plot) { Model.Resources.ApplyPlot(visual, plot); }
+        ApplyProperties(visual, element, descriptor, node.Slot, Model.Resources, Samples(element, descriptor, node.Slot, features));
+        if (features is { IsEmpty: false }) { InstallSamples(visual, element, features); }
 
         var children = element.Children.Select(child => new DesignSlotChild(
-            ResolveSlot(child, descriptor, model.Resources), BuildElement(child.Element, registry, model, created, visuals, ids, features))).ToArray();
+            ResolveSlot(child, descriptor, Model.Resources), BuildElement(child.Element, registry, created, features))).ToArray();
         foreach (var slot in descriptor.Slots)
         {
             slot.AttachChildren(visual, [.. children.Where(child => child.Child.SlotId == slot.Id)]);
         }
-        if (visual is WorkspaceHost workspace)
+        if (element.TypeId == "pd.workspace-host" && visual is ContentControl workspace)
         {
-            var panes = children.Where(child => child.Child.SlotId == "panes").Select(child =>
-            {
-                var properties = child.Child.Properties;
-                return new DockPane(DesignApplicationFeatures.Read(properties, "dock-role", DockRole.Document),
-                    new TabItem(child.Child.Element.Id.ToString("N"),
-                        DesignApplicationFeatures.Read(properties, "header", "Pane"), child.Visual)
-                    {
-                        IsClosable = DesignApplicationFeatures.Read(properties, "is-closable", false),
-                        HeaderTemplate = DesignApplicationFeatures.Read<ControlTemplate?>(properties, "header-template", null)
-                    });
-            }).ToImmutableArray();
-            WorkspaceLayout layout = features?.Workspaces.FirstOrDefault(item => item.TargetId == element.Id)?.Layout ??
-                DefaultWorkspace(panes);
-            workspace.SetWorkspace(panes, layout);
+            var panes = DesignApplicationFeatures.Panes(element);
+            var layout = features?.Workspaces.FirstOrDefault(item => item.TargetId == element.Id)?.Layout ??
+                DesignApplicationFeatures.DefaultWorkspace(panes);
+            var paneViews = children.ToDictionary(child => child.Child.Element.Id.ToString("N"), StringComparer.Ordinal);
+            workspace.Content = ArrangeWorkspace(layout.Root, layout.HiddenPaneIds.ToHashSet(StringComparer.Ordinal), paneViews);
         }
         foreach (var child in children)
         {
@@ -106,78 +117,91 @@ internal sealed partial class DesignRealization : IDisposable
             {
                 throw new DesignRejection($"Slot '{child.Child.SlotId}' did not attach its authored child.");
             }
-            if (visual is GridPanel gridParent) { ValidateGridCell(gridParent, child.Visual); }
+            if (element.TypeId == "pd.grid" && visual is Grid grid) { ValidateGridCell(grid, child.Visual); }
         }
         return visual;
+    }
 
-        bool OwnedBy(LayoutElement owner, LayoutElement child)
+    private bool OwnedBy(AvaloniaControl owner, AvaloniaControl child)
+    {
+        if (child is ContextMenu context) { return ReferenceEquals(owner.ContextMenu, context); }
+        for (var parent = child.Parent; parent is not null; parent = parent.Parent)
         {
-            if (child is ContextMenu context && ContextMenu.GetMenu(owner) == context) { return true; }
-            if (child is MenuItem menu && (owner is ContextMenu contextOwner && contextOwner.Items.Contains(menu) ||
-                owner is MenuItem item && item.Items.Contains(menu))) { return true; }
-            if (owner is WorkspaceHost workspace && workspace.Panes.Any(pane => pane.Tab.Content == child)) { return true; }
-            if (owner is TabControl tabs && tabs.Items.Any(tab => tab.Content == child)) { return true; }
-            for (Visual? visual = child.Parent; visual is not null; visual = visual.Parent)
-            {
-                if (ReferenceEquals(visual, owner)) { return true; }
-                if (ids.ContainsKey(visual)) { return false; }
-            }
-            return false;
+            if (ReferenceEquals(parent, owner)) { return true; }
+            if (parent is AvaloniaControl control && Ids.ContainsKey(control)) { return false; }
         }
+        return false;
     }
 
-    internal static WorkspaceLayout DefaultWorkspace(ImmutableArray<DockPane> panes)
+    /// <summary>Realizes each docking group as tabs and each split as a resizable Avalonia grid.</summary>
+    private static AvaloniaControl ArrangeWorkspace(DockNode node, HashSet<string> hidden,
+        IReadOnlyDictionary<string, DesignSlotChild> panes)
     {
-        ImmutableArray<string> documents = [.. panes.Where(pane => pane.Role == DockRole.Document).Select(pane => pane.Tab.Id)];
-        ImmutableArray<string> tools = [.. panes.Where(pane => pane.Role == DockRole.Tool).Select(pane => pane.Tab.Id)];
-        var documentGroup = new DockGroup("documents", DockRole.Document, documents, documents.FirstOrDefault());
-        var toolGroup = new DockGroup("tools", DockRole.Tool, tools, tools.FirstOrDefault());
-        return new(tools.IsEmpty ? documentGroup : documents.IsEmpty ? toolGroup :
-            new DockSplit("workspace", new(Orientation.Horizontal, new(GridUnit.Star, 3), new(GridUnit.Star, 1)),
-                documentGroup, toolGroup), []);
+        if (node is DockSplit split)
+        {
+            var grid = SplitLayout.Create();
+            SplitLayout.Configure(grid, split.Definition, 6);
+            SplitLayout.SetPane(grid, ArrangeWorkspace(split.First, hidden, panes), first: true);
+            SplitLayout.SetPane(grid, ArrangeWorkspace(split.Second, hidden, panes), first: false);
+            return grid;
+        }
+
+        var group = (DockGroup)node;
+        var tabs = new TabControl();
+        foreach (string id in group.PaneIds)
+        {
+            var pane = panes[id];
+            var tab = new TabItem
+            {
+                Header = DesignApplicationFeatures.Read(pane.Child.Properties, BuiltInDesignControls.TabHeader, "Pane"),
+                Content = pane.Visual, IsVisible = !hidden.Contains(id)
+            };
+            tabs.Items.Add(tab);
+            if (id == group.SelectedPaneId) { tabs.SelectedItem = tab; }
+        }
+        if (group.SelectedPaneId is null) { tabs.SelectedItem = tabs.Items.OfType<TabItem>().FirstOrDefault(tab => tab.IsVisible); }
+        return tabs;
     }
 
-    private static void InstallSamples(LayoutElement visual, DesignElement element, DesignControlDescriptor descriptor,
-        DesignModel model, DesignFormFeatures features)
+    /// <summary>The design-time sample values of bound properties, which replace the authored values in the realization.</summary>
+    private Dictionary<string, object?>? Samples(DesignElement element, DesignControlDescriptor descriptor, DesignSlotDescriptor slot,
+        DesignFormFeatures? features)
     {
+        if (features is null || features.IsEmpty) { return null; }
+        Dictionary<string, object?>? samples = null;
         foreach (var binding in features.Bindings)
         {
             if (binding.TargetId != element.Id || binding.SampleValue is not { } sample) { continue; }
-            var property = DesignModel.FindProperty(descriptor, model.Get(element.Id).Slot, binding.PropertyId)!.Property;
-            if (!visual.TrySetBoundValue(property, model.Resources.Resolve(sample, property.ValueType), out string? error))
-            {
-                throw new DesignRejection(error!);
-            }
+            var property = DesignModel.FindProperty(descriptor, slot, binding.PropertyId)!;
+            (samples ??= new(StringComparer.Ordinal))[property.Id] = Model.Resources.Resolve(sample, property.ValueType);
         }
-        if (visual is PropertyGrid grid && features.Inspections.FirstOrDefault(item => item.TargetId == element.Id) is { } inspection)
+        return samples;
+    }
+
+    private void InstallSamples(AvaloniaControl visual, DesignElement element, DesignFormFeatures features)
+    {
+        if (visual is PD.Controls.PropertyGrid grid &&
+            features.Inspections.FirstOrDefault(item => item.TargetId == element.Id) is { } inspection)
         {
-            grid.Source = new SampleInspection([.. inspection.SampleRows.Select(row =>
-            {
-                object? value = DesignValues.ReadLiteral(row.SampleValue);
-                return new PropertyRow(new(row.Id, row.Label, row.SampleValue.LiteralType!, true),
-                    new(value, PropertyValueSource.Default, default, default, default, default, value));
-            })]);
+            grid.Rows = [.. inspection.SampleRows.Select(row => new PropertyGridRow(row.Id, row.Label, DesignValues.Display(DesignValues.ReadLiteral(row.SampleValue))))];
         }
         if (visual is TreeView tree && features.Trees.FirstOrDefault(item => item.TargetId == element.Id) is { } definition)
         {
-            tree.Items = [.. definition.Roots.Select(BuildTree)];
+            tree.Items.Clear();
+            foreach (var root in definition.Roots) { tree.Items.Add(BuildTree(root)); }
         }
 
-        TreeItem BuildTree(DesignTreeItem item) => new(item.Id, item.Text, [.. item.Children.Select(BuildTree)],
-            item.IconResourceId is Guid id
-                ? (ControlIcon?)model.Resources.Resolve(new DesignResourceIdReference(id), typeof(ControlIcon)) : null);
+        TreeViewItem BuildTree(DesignTreeItem item)
+        {
+            ControlIcon? icon = item.IconResourceId is Guid id
+                ? (ControlIcon?)Model.Resources.Resolve(new DesignResourceIdReference(id), typeof(ControlIcon)) : null;
+            var result = new TreeViewItem { Header = AvaloniaRealization.TreeHeader(item.Text, icon) };
+            foreach (var child in item.Children) { result.Items.Add(BuildTree(child)); }
+            return result;
+        }
     }
 
-    private sealed class SampleInspection(ImmutableArray<PropertyRow> rows) : IPropertyInspectionSource
-    {
-        public event EventHandler? Changed { add { } remove { } }
-        public IReadOnlyList<PropertyRow> GetProperties() => rows;
-        public bool TrySetLocalValue(string id, object? value, out string? error) { error = "Sample row"; return false; }
-        public bool TryClearLocalValue(string id, out string? error) { error = "Sample row"; return false; }
-    }
-
-    private static DesignChild ResolveSlot(DesignChild child, DesignControlDescriptor descriptor,
-        DesignResources resources)
+    private static DesignChild ResolveSlot(DesignChild child, DesignControlDescriptor descriptor, DesignResources resources)
     {
         var properties = child.Properties;
         foreach (var pair in properties)
@@ -190,93 +214,236 @@ internal sealed partial class DesignRealization : IDisposable
         return child with { Properties = properties };
     }
 
-    private static void ValidateGridCell(GridPanel grid, LayoutElement visual)
+    private static void ValidateGridCell(Grid grid, AvaloniaControl visual)
     {
-        int rows = Math.Max(1, grid.Rows.Length), columns = Math.Max(1, grid.Columns.Length);
-        if (GridPanel.GetRowSpan(visual) > rows - GridPanel.GetRow(visual) ||
-            GridPanel.GetColumnSpan(visual) > columns - GridPanel.GetColumn(visual))
+        int rows = Math.Max(1, grid.RowDefinitions.Count), columns = Math.Max(1, grid.ColumnDefinitions.Count);
+        if (Grid.GetRowSpan(visual) > rows - Grid.GetRow(visual) || Grid.GetColumnSpan(visual) > columns - Grid.GetColumn(visual))
         {
             throw new DesignRejection("A grid cell and its spans must fit the authored tracks.");
         }
     }
 
-    internal static void ApplyProperties(LayoutElement visual, DesignElement element,
-        DesignControlDescriptor descriptor, DesignSlotDescriptor slot, DesignResources resources)
+    /// <summary>Applies every authored property of an element, resolving resources, and clears the absent ones.</summary>
+    internal static void ApplyProperties(AvaloniaControl visual, DesignElement element, DesignControlDescriptor descriptor,
+        DesignSlotDescriptor slot, DesignResources resources, IReadOnlyDictionary<string, object?>? overrides = null)
     {
-        var pending = element.Properties.Select(pair =>
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var pair in element.Properties)
         {
-            var definition = DesignModel.FindProperty(descriptor, slot, pair.Key)!.Property;
-            return (Property: definition, Value: resources.Resolve(pair.Value, definition.ValueType));
-        }).ToArray();
-
-        bool rangeBounds = visual is RangeControl && pending.Any(item =>
-            item.Property == RangeControl.MinimumProperty || item.Property == RangeControl.MaximumProperty);
-        if (rangeBounds && visual is RangeControl range)
-        {
-            double min = (double?)pending.FirstOrDefault(item => item.Property == RangeControl.MinimumProperty).Value ?? range.Minimum;
-            double max = (double?)pending.FirstOrDefault(item => item.Property == RangeControl.MaximumProperty).Value ?? range.Maximum;
-            range.SetRange(min, max);
+            var definition = DesignModel.FindProperty(descriptor, slot, pair.Key)!;
+            object? value = resources.Resolve(pair.Value, definition.ValueType);
+            if (definition.Validate is { } validate && !validate(value))
+            {
+                throw new DesignRejection($"{definition.DisplayName}: the value is outside its valid range.");
+            }
+            values[pair.Key] = value;
         }
-
-        foreach (var item in pending.OrderBy(item => PropertyOrder(item.Property)).ThenBy(item => item.Property.Name, StringComparer.Ordinal))
+        if (overrides is not null)
         {
-            if (rangeBounds && (item.Property == RangeControl.MinimumProperty || item.Property == RangeControl.MaximumProperty)) { continue; }
-            if (rangeBounds && item.Property == RangeControl.ValueProperty &&
-                item.Value is double value && BitConverter.DoubleToInt64Bits(value) == long.MinValue)
-            {
-                // SetRange authors a local value. Clear the numeric-equal positive zero before
-                // assigning the document's explicit negative zero.
-                visual.ClearLocalValue(item.Property);
-            }
-            if (!visual.TrySetLocalValue(item.Property, item.Value, out string? error))
-            {
-                throw new DesignRejection($"{item.Property.Name}: {error}");
-            }
+            foreach (var pair in overrides) { values[pair.Key] = pair.Value; }
         }
-
-        if (rangeBounds)
+        try { AvaloniaRealization.Apply(visual, descriptor, DesignModel.ApplicableProperties(descriptor, slot), values); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or InvalidCastException or
+            System.Reflection.TargetInvocationException)
         {
-            foreach (var property in new[] { RangeControl.MinimumProperty, RangeControl.MaximumProperty, RangeControl.ValueProperty })
-            {
-                if (!pending.Any(item => item.Property == property)) { visual.ClearLocalValue(property); }
-            }
+            throw new DesignRejection(error.GetBaseException().Message);
         }
     }
 
-    internal static int PropertyOrder(PropertyDefinition property)
+    /// <summary>
+    /// Updates the realization in place when an edit changes only element properties or metadata. Structural, resource
+    /// and slot changes return false, and the caller performs full realization, which remains the reference.
+    /// </summary>
+    internal bool TryPatch(DesignDocument current, DesignDocument candidate, DesignControlRegistry registry, out string? path)
     {
-        if (property == ItemsControl.ItemsProperty || property == TextBox.MaxLengthProperty ||
-            property == LayoutElement.MinWidthProperty || property == LayoutElement.MinHeightProperty) { return -1; }
-        if (property == ItemsControl.SelectedIndexProperty || property == TextBox.TextProperty ||
-            property == RangeControl.ValueProperty) { return 1; }
-        return 0;
+        path = null;
+        if (!registry.IsBuiltIn || !ReferenceEquals(current.ResourceLibrary, candidate.ResourceLibrary) ||
+            !ReferenceEquals(current.Resources, candidate.Resources) || current.ThemeId != candidate.ThemeId)
+        {
+            return false;
+        }
+
+        RealizationDiagnostics.Current?.Probe?.Invoke("validation");
+        var next = DesignModel.Read(candidate, registry, Model.Resources);
+        next.ValidateRelationships(candidate, registry);
+        List<DesignElement> changed = [];
+        if (!Same(current.Window.Content, candidate.Window.Content)) { return false; }
+        try
+        {
+            foreach (var element in changed)
+            {
+                RealizationDiagnostics.Current?.Probe?.Invoke("assignment");
+                var descriptor = registry.Get(element.TypeId);
+                ApplyProperties(Visuals[element.Id], element, descriptor, next.Get(element.Id).Slot, next.Resources);
+            }
+            if (current.Window.ClientSize != candidate.Window.ClientSize)
+            {
+                Root.Width = candidate.Window.ClientSize.Width;
+                Root.Height = candidate.Window.ClientSize.Height;
+            }
+            RealizationDiagnostics.Current?.Probe?.Invoke("publication");
+            Model = next;
+            path = changed.Count == 0 ? "metadata" : "properties";
+            return true;
+        }
+        catch (Exception error) { throw new IncrementalRealizationFailure(error); }
+
+        bool Same(DesignElement? old, DesignElement? future)
+        {
+            if (ReferenceEquals(old, future)) { return true; }
+            if (old is null || future is null || old.Id != future.Id || old.TypeId != future.TypeId ||
+                old.PlotResourceId != future.PlotResourceId || old.Children.Length != future.Children.Length) { return false; }
+            if (!ReferenceEquals(old.Properties, future.Properties) && !SameValues(old.Properties, future.Properties))
+            {
+                if (changed.Count >= 64) { return false; }
+                changed.Add(future);
+            }
+            for (int i = 0; i < old.Children.Length; i++)
+            {
+                var a = old.Children[i];
+                var b = future.Children[i];
+                if (a.SlotId != b.SlotId || !SameValues(a.Properties, b.Properties) || !Same(a.Element, b.Element)) { return false; }
+            }
+            return true;
+        }
+
+        static bool SameValues(ImmutableDictionary<string, DesignValue> a, ImmutableDictionary<string, DesignValue> b) =>
+            ReferenceEquals(a, b) || a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var other) && DesignValues.Equal(pair.Value, other));
     }
 
-    internal LayoutElement? ExtractContent()
+    // Geometry queries. The document coordinate space is the client area of the authored window, the local space of
+    // Root. Avalonia lays the realization out when the designer surface hosts it; EnsureLayout runs a pending pass first.
+
+    /// <summary>The authored client size.</summary>
+    internal Size2D ViewportSize => new(Root.Width, Root.Height);
+
+    /// <summary>Completes any pending Avalonia layout pass so that bounds reflect the current document.</summary>
+    internal void EnsureLayout()
     {
-        LayoutElement? result = _root.Content;
-        _tree.Root = null;
-        _root.Content = null;
+        if (TopLevel.GetTopLevel(Root) is not null) { Root.UpdateLayout(); }
+    }
+
+    /// <summary>Whether a control is attached under Root, visible, and arranged.</summary>
+    internal bool IsShown(Visual visual) =>
+        visual.IsEffectivelyVisible && (ReferenceEquals(visual, Root) || Root.IsVisualAncestorOf(visual));
+
+    internal static Rect2D LocalBounds(Visual visual) => new(0, 0, visual.Bounds.Width, visual.Bounds.Height);
+
+    /// <summary>Converts a point between two controls' local spaces; null denotes the document space.</summary>
+    internal bool TryConvertPoint(Visual? from, Visual? to, Point2D point, out Point2D result)
+    {
+        result = default;
+        if (!TryGetTransform(from, to, out var transform)) { return false; }
+        result = transform.Transform(point);
+        return true;
+    }
+
+    /// <summary>The affine map from one control's local space to another's, including render transforms.</summary>
+    internal bool TryGetTransform(Visual? from, Visual? to, out Affine2D transform)
+    {
+        transform = Affine2D.Identity;
+        from ??= Root;
+        to ??= Root;
+        if (ReferenceEquals(from, to)) { return true; }
+        if (!IsShown(from) && !ReferenceEquals(from, Root) || !IsShown(to) && !ReferenceEquals(to, Root)) { return false; }
+        if (from.TransformToVisual(to) is not { } matrix) { return false; }
+        transform = new Affine2D(matrix.M11, matrix.M21, matrix.M12, matrix.M22, matrix.M31, matrix.M32);
+        return double.IsFinite(transform.M11) && double.IsFinite(transform.OffsetX);
+    }
+
+    /// <summary>The document-space bounding box of a control's local rectangle, clipped by clipping ancestors.</summary>
+    internal Rect2D GetClippedBounds(Visual visual, Rect2D local)
+    {
+        if (!TryQuadBounds(visual, local, out var bounds)) { return default; }
+        for (var parent = visual.GetVisualParent(); parent is not null && !ReferenceEquals(parent, Root.GetVisualParent());
+            parent = parent.GetVisualParent())
+        {
+            if (!parent.ClipToBounds || !TryQuadBounds(parent, LocalBounds(parent), out var clip)) { continue; }
+            double left = Math.Max(bounds.X, clip.X), top = Math.Max(bounds.Y, clip.Y);
+            double right = Math.Min(bounds.Right, clip.Right), bottom = Math.Min(bounds.Bottom, clip.Bottom);
+            bounds = right > left && bottom > top ? new(left, top, right - left, bottom - top) : default;
+        }
+        return bounds;
+    }
+
+    private bool TryQuadBounds(Visual visual, Rect2D local, out Rect2D bounds)
+    {
+        bounds = default;
+        if (!TryGetTransform(visual, null, out var transform)) { return false; }
+        Point2D[] points = [transform.Transform(new Point2D(local.X, local.Y)), transform.Transform(new Point2D(local.Right, local.Y)),
+            transform.Transform(new Point2D(local.Right, local.Bottom)), transform.Transform(new Point2D(local.X, local.Bottom))];
+        double left = points.Min(point => point.X), top = points.Min(point => point.Y);
+        bounds = new(left, top, points.Max(point => point.X) - left, points.Max(point => point.Y) - top);
+        return true;
+    }
+
+    /// <summary>
+    /// The deepest authored control under a document point, honoring visibility, clipping and z-order. Template parts
+    /// resolve to the authored control that owns them.
+    /// </summary>
+    internal AvaloniaControl? HitTest(Point2D document) => Content is { } content ? Hit(content, document) : null;
+
+    private AvaloniaControl? Hit(Visual visual, Point2D document)
+    {
+        if (!visual.IsVisible || !TryConvertPoint(null, visual, document, out var local)) { return null; }
+        bool inside = local.X >= 0 && local.Y >= 0 && local.X < visual.Bounds.Width && local.Y < visual.Bounds.Height;
+        if (visual.ClipToBounds && !inside) { return null; }
+        var children = visual.GetVisualChildren().Select((child, index) => (child, index))
+            .OrderByDescending(entry => entry.child.ZIndex).ThenByDescending(entry => entry.index);
+        foreach (var (child, _) in children)
+        {
+            if (Hit(child, document) is { } hit) { return hit; }
+        }
+        return inside && visual is AvaloniaControl control && Ids.ContainsKey(control) ? control : null;
+    }
+
+    /// <summary>The arranged row heights and column widths of a grid, with a single track for an axis without definitions.</summary>
+    internal static (ImmutableArray<double> Rows, ImmutableArray<double> Columns) Tracks(Grid grid)
+    {
+        ImmutableArray<double> rows = grid.RowDefinitions.Count == 0 ? [grid.Bounds.Height] :
+            [.. grid.RowDefinitions.Select(row => row.ActualHeight)];
+        ImmutableArray<double> columns = grid.ColumnDefinitions.Count == 0 ? [grid.Bounds.Width] :
+            [.. grid.ColumnDefinitions.Select(column => column.ActualWidth)];
+        return (rows, columns);
+    }
+
+    /// <summary>The padding and border insets of a container's content area.</summary>
+    internal static Thickness ContentInsets(AvaloniaControl control)
+    {
+        var padding = control switch
+        {
+            Decorator decorator => decorator.Padding,
+            Avalonia.Controls.Primitives.TemplatedControl templated => templated.Padding,
+            _ => default
+        };
+        var border = control switch
+        {
+            Border frame => frame.BorderThickness,
+            Avalonia.Controls.Primitives.TemplatedControl templated => templated.BorderThickness,
+            _ => default
+        };
+        return new(Math.Max(0, padding.Left + border.Left), Math.Max(0, padding.Top + border.Top),
+            Math.Max(0, padding.Right + border.Right), Math.Max(0, padding.Bottom + border.Bottom));
+    }
+
+    /// <summary>Detaches the authored content for hosting in a preview window. The realization no longer owns it.</summary>
+    internal AvaloniaControl? ExtractContent()
+    {
+        var result = Content;
+        Frame.Child = null;
         _ownsVisuals = false;
         return result;
     }
 
-    internal LayoutElement[] OwnableVisuals() => [.. Visuals.Values];
-
     public void Dispose()
     {
-        try { _tree.Dispose(); }
-        finally
-        {
-            if (_ownsVisuals)
-            {
-                try { _root.Content = null; }
-                finally { DisposeVisuals(Visuals.Values.Reverse()); }
-            }
-        }
+        if (!_ownsVisuals) { return; }
+        _ownsVisuals = false;
+        Frame.Child = null;
+        DisposeVisuals(Visuals.Values.Reverse());
     }
 
-    internal static void DisposeVisuals(IEnumerable<LayoutElement> visuals)
+    internal static void DisposeVisuals(IEnumerable<AvaloniaControl> visuals)
     {
         List<Exception>? errors = null;
         foreach (var visual in visuals)

@@ -1,15 +1,11 @@
 using System.Globalization;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using PD.Controls;
-using PD.Layout;
 using PD.Rendering;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
 using PD.Serialization;
-using PD.Themes;
 
 namespace PD.Designer.App;
 
@@ -17,7 +13,7 @@ internal sealed record ShellFont(string Family, double Size, int Weight = 400,
     FontSlant Slant = FontSlant.Normal, FontStretch Stretch = FontStretch.Normal)
 {
     internal bool IsValid => !string.IsNullOrWhiteSpace(Family) && Family.Length <= 128 &&
-        DesignerSettings.InRange(Size, 10, 20) && Weight is >= 1 and <= 1000 &&
+        double.IsFinite(Size) && Size is >= 10 and <= 20 && Weight is >= 1 and <= 1000 &&
         Enum.IsDefined(Slant) && Enum.IsDefined(Stretch);
 
     internal FontStyle Style => new(Weight, Slant, Stretch);
@@ -31,8 +27,17 @@ internal sealed class ShellTheme
     {
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(allowIntegerValues: false) }
     };
-    internal static readonly IReadOnlyDictionary<string, object> ReferenceKeys = typeof(ReferenceControlThemes)
-        .GetFields(BindingFlags.Public | BindingFlags.Static).ToDictionary(field => field.Name, field => field.GetValue(null)!);
+    internal static readonly IReadOnlyDictionary<string, Type> ReferenceKeys =
+        new Dictionary<string, Type>(StringComparer.Ordinal)
+        {
+            ["Window"] = typeof(DrawingBrush), ["Panel"] = typeof(DrawingBrush), ["Field"] = typeof(DrawingBrush),
+            ["Raised"] = typeof(DrawingBrush), ["Text"] = typeof(DrawingBrush), ["MutedText"] = typeof(DrawingBrush),
+            ["DisabledText"] = typeof(DrawingBrush), ["Outline"] = typeof(DrawingBrush), ["Divider"] = typeof(DrawingBrush),
+            ["Accent"] = typeof(DrawingBrush), ["Selection"] = typeof(DrawingBrush), ["Hover"] = typeof(DrawingBrush),
+            ["Pressed"] = typeof(DrawingBrush), ["Danger"] = typeof(DrawingBrush), ["OnDanger"] = typeof(DrawingBrush),
+            ["FieldPadding"] = typeof(Thickness), ["ButtonPadding"] = typeof(Thickness), ["PanelPadding"] = typeof(Thickness),
+            ["Radius"] = typeof(double), ["RowHeight"] = typeof(double), ["ShadowDepth"] = typeof(double), ["Heading"] = typeof(ShellFont)
+        };
     internal static readonly string[] DesignerKeys =
     [
         "Workspace", "Artboard", "SelectionOutline", "HandleFill", "HandleOutline", "Marquee", "DropRegion",
@@ -88,16 +93,16 @@ internal sealed class ShellTheme
         if (!Tokens.TryGetPropertyValue(key, out var node)) { return null; }
         try
         {
-            if (key == nameof(ReferenceControlThemes.Heading))
+            if (key == "Heading")
             {
                 if (node.Deserialize<ShellFont>(Fonts) is { IsValid: true } font) { return font; }
             }
-            else if (ReferenceKeys.TryGetValue(key, out var reference) && reference is ResourceKey<double>)
+            else if (ReferenceKeys.TryGetValue(key, out var reference) && reference == typeof(double))
             {
                 if (node is JsonValue scalar && scalar.TryGetValue<double>(out var number) &&
-                    DesignerSettings.InRange(number, key == nameof(ReferenceControlThemes.RowHeight) ? 12 : 0, 100)) { return number; }
+                    double.IsFinite(number) && number >= (key == "RowHeight" ? 12 : 0) && number <= 100) { return number; }
             }
-            else if (ReferenceKeys.TryGetValue(key, out reference) && reference is ResourceKey<Thickness>)
+            else if (ReferenceKeys.TryGetValue(key, out reference) && reference == typeof(Thickness))
             {
                 return new ValueCodec(new(), advanced: true, phaseD: true).Read(typeof(Thickness),
                     JsonSerializer.SerializeToElement(node), key);

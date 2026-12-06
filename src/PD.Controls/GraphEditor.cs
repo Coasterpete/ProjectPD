@@ -1,10 +1,9 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using PD.Core;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
 using PD.Geometry;
-using PD.Input;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering;
 
 namespace PD.Controls;
@@ -18,21 +17,26 @@ public sealed record ScalarGraphSeries(string Id, IScalarFunction Function, Plot
 public sealed record ParametricGraphSeries(string Id, Curve2D Curve, PlotAppearance Appearance)
     : GraphSeries(Id, Appearance);
 
-public sealed class GraphEditor : Control
+public sealed class GraphEditor : PdControl
 {
-    public static readonly Property<PlotPresentationOptions?> PlotAppearanceProperty = Appearance<GraphEditor, PlotPresentationOptions?>(
+    public static readonly StyledProperty<PlotPresentationOptions?> PlotAppearanceProperty = AvaloniaProperty.Register<GraphEditor, PlotPresentationOptions?>(
         nameof(PlotAppearance), null, validate: value => value is null or { IsValid: true });
-    public static readonly Property<GridAppearance?> GridAppearanceProperty = Appearance<GraphEditor, GridAppearance?>(
+    public static readonly StyledProperty<GridAppearance?> GridAppearanceProperty = AvaloniaProperty.Register<GraphEditor, GridAppearance?>(
         nameof(GridAppearance), null, validate: value => value is null or { IsValid: true });
-    public static readonly Property<bool> ShowGridProperty = Appearance<GraphEditor, bool>(nameof(ShowGrid), true);
-    public static readonly Property<bool> ShowAxisLabelsProperty = Appearance<GraphEditor, bool>(nameof(ShowAxisLabels), true);
-    public static readonly Property<string> HorizontalUnitProperty = Appearance<GraphEditor, string>(
+    public static readonly StyledProperty<bool> ShowGridProperty = AvaloniaProperty.Register<GraphEditor, bool>(nameof(ShowGrid), true);
+    public static readonly StyledProperty<bool> ShowAxisLabelsProperty = AvaloniaProperty.Register<GraphEditor, bool>(nameof(ShowAxisLabels), true);
+    public static readonly StyledProperty<string> HorizontalUnitProperty = AvaloniaProperty.Register<GraphEditor, string>(
         nameof(HorizontalUnit), "", validate: value => value is not null);
-    public static readonly Property<string> VerticalUnitProperty = Appearance<GraphEditor, string>(
+    public static readonly StyledProperty<string> VerticalUnitProperty = AvaloniaProperty.Register<GraphEditor, string>(
         nameof(VerticalUnit), "", validate: value => value is not null);
-    public static readonly Property<double?> PositionProperty = Property<double?>.Register<GraphEditor>(
-        nameof(Position), new(null, PropertyEffects.Render, value => value is null || double.IsFinite(value.Value))
-        { IsAnimatable = true });
+    public static readonly StyledProperty<double?> PositionProperty = AvaloniaProperty.Register<GraphEditor, double?>(
+        nameof(Position), null, validate: value => value is null || double.IsFinite(value.Value));
+
+    static GraphEditor()
+    {
+        AffectsRender<GraphEditor>(PlotAppearanceProperty, GridAppearanceProperty, ShowGridProperty, ShowAxisLabelsProperty,
+            HorizontalUnitProperty, VerticalUnitProperty, PositionProperty);
+    }
 
     private readonly PlotSurface<ImmutableArray<GraphSeries>> _surface;
     private readonly SharedRegionPlot _shared;
@@ -53,9 +57,10 @@ public sealed class GraphEditor : Control
         _shared = new(this, () => _view, SetViewport, () => EditSink);
         _surface = new(this, () => _view, SetViewport, () => _series, SetSeries, () => EditSink,
             Choose, (series, point) => _selection is { } selected ? Move(series, selected, point) : series,
-            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Move graph point", () => SharedRegions is null);
+            (a, b) => WorkspaceEditing.Notify(EditCommitted, this, a, b), "Move graph point", () => SharedRegions is null,
+            anchor: pressed => _selection is { } selected && TryGetPoint(selected, out var point, out _) ? point : null);
         _surface.Connect();
-        AddHandler(InputEvents.KeyPressed, KeyPress);
+        AddHandler(KeyDownEvent, KeyPress);
     }
 
     public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
@@ -248,15 +253,24 @@ public sealed class GraphEditor : Control
         return committed;
     }
 
-    protected override AccessibleRole DefaultAccessibleRole => AccessibleRole.Graph;
-    protected override Size2D MeasureContent(LayoutConstraint available) => new(220, 145);
-    internal override object? CaptureInteractionState() =>
-        SharedRegions is null ? _surface.Recording : _shared.Recording;
+    protected override Size MeasureOverride(Size availableSize) => new(220, 145);
 
-    protected override void OnDetachedFromTree(VisualTree tree)
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         try { _shared.Cancel(); _surface.Cancel(); }
-        finally { base.OnDetachedFromTree(tree); }
+        finally { base.OnDetachedFromVisualTree(e); }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == PlotAppearanceProperty || change.Property == GridAppearanceProperty)
+        {
+            // Input uses the same frame as drawing, so presentation changes apply before the next render.
+            _surface.ReferencePresentation = PlotAppearance;
+            _surface.GridAppearance = GridAppearance;
+            _shared.ConfigurePresentation(PlotAppearance, GridAppearance);
+        }
     }
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
@@ -276,7 +290,7 @@ public sealed class GraphEditor : Control
             (series.Id, series.Id, series.Appearance.Brush, _selectedSeries == series.Id, false)));
         if (!frame.TryTransform(out var transform))
         {
-            if (Foreground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
+            if (PdForeground is { } ink) { _surface.LabelIn(context, "Viewport is too narrow to draw curves.", frame.Bounds, ink); }
             return;
         }
         context.PushClip(frame.Bounds);
@@ -304,11 +318,11 @@ public sealed class GraphEditor : Control
             for (int index = 0; TryPoint(series, index, out var point, out _); index++)
             {
                 if (!TryPlace(frame, point, out var local) || !frame.Contains(local)) { continue; }
-                PlotFrame.Handle(context, local, IndicatorBrush ?? series.Appearance.Brush, _selection == new GraphPointSelection(series.Id, index));
+                PlotFrame.Handle(context, local, PdIndicatorBrush ?? series.Appearance.Brush, _selection == new GraphPointSelection(series.Id, index));
             }
         }
         if (Position is double position && position >= _view.Horizontal.Minimum &&
-            position <= _view.Horizontal.Maximum && (IndicatorBrush ?? Foreground) is { } indicator)
+            position <= _view.Horizontal.Maximum && (PdIndicatorBrush ?? PdForeground) is { } indicator)
         {
             double x = frame.ToLocal(new(position, _view.Vertical.Minimum)).X;
             context.DrawLine(new(new(x, frame.Bounds.Y), new(x, frame.Bounds.Bottom)), indicator, new(1.5));
@@ -429,11 +443,11 @@ public sealed class GraphEditor : Control
     {
         if (e.Handled || _selection is not { } point || !TryGetPoint(point, out var current, out _) ||
             !_surface.TryGetPresented(out var frame) ||
-            e.Input.Modifiers != KeyModifiers.None && !(Navigation.AxisModifiers && e.Input.Modifiers == KeyModifiers.Shift)) { return; }
-        double scale = e.Input.Modifiers == KeyModifiers.Shift ? Navigation.LargeNudge : 1;
+            e.KeyModifiers != KeyModifiers.None && !(Navigation.AxisModifiers && e.KeyModifiers == KeyModifiers.Shift)) { return; }
+        double scale = e.KeyModifiers == KeyModifiers.Shift ? Navigation.LargeNudge : 1;
         double x = _view.Horizontal.Width / frame.Bounds.Width * scale;
         double y = _view.Vertical.Width / frame.Bounds.Height * scale;
-        Point2D? next = e.Input.LogicalKey switch
+        Point2D? next = e.Key switch
         {
             Key.Left => new(current.X - x, current.Y),
             Key.Right => new(current.X + x, current.Y),
@@ -443,7 +457,7 @@ public sealed class GraphEditor : Control
         };
         if (next is { } destination)
         {
-            e.Handled = TryMovePoint(point, e.Input.Modifiers == KeyModifiers.Shift ? destination : _surface.SnapPoint(destination));
+            e.Handled = TryMovePoint(point, e.KeyModifiers == KeyModifiers.Shift ? destination : _surface.SnapPoint(destination));
         }
     }
 

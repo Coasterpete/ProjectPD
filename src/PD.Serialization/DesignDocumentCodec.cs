@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using PD.Designer;
-using PD.Platform;
 using PD.Rendering;
 
 namespace PD.Serialization;
@@ -15,12 +14,13 @@ public sealed class DesignAuthoringException(DesignDiagnostic diagnostic, Except
     public DesignDiagnostic Diagnostic { get; } = diagnostic;
 }
 
-public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2, Version3 = 3, Version4 = 4, Version5 = 5, Version6 = 6 }
+public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2, Version3 = 3, Version4 = 4, Version5 = 5, Version6 = 6, Version7 = 7 }
 
 public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetServices? assets = null)
 {
-    public const int CurrentVersion = 6;
+    public const int CurrentVersion = 7;
     public const string FileExtension = ".pdform";
+    private const string AvaloniaCatalog = "avalonia";
 
     private readonly DesignControlRegistry _registry = registry?.IsBuiltIn == true ? DesignControlRegistry.CreateApplicationCatalog() :
         registry ?? throw new ArgumentNullException(nameof(registry));
@@ -53,12 +53,18 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                 throw FormatRules.Fail("PD1002", "$.version", $"Expected projectpd.form version 1 through {CurrentVersion}.");
             }
             bool advanced = version >= 2, phaseB = version >= 3, phaseC = version >= 4;
-            var root = new ObjectFields(json.RootElement, "$", !advanced ? "format version id window resources assets" :
+            var root = new ObjectFields(json.RootElement, "$", version >= 7 ?
+                "format version catalog id window resources library theme features assets" :
+                !advanced ? "format version id window resources assets" :
                 phaseB ? "format version id window resources library theme features assets" :
                 "format version id window resources library theme assets");
             if (root.Text("format") != "projectpd.form")
             {
                 throw FormatRules.Fail("PD1002", "$.format", "Expected projectpd.form.");
+            }
+            if (version >= 7 && root.Text("catalog") != AvaloniaCatalog)
+            {
+                throw FormatRules.Fail("PD1002", "$.catalog", "Expected the Avalonia control catalog.");
             }
             var binary = BinaryAssets.Read(root["assets"], assets, advanced);
             var reader = new DocumentReader(binary, advanced, phaseB, phaseC, version >= 5, version >= 6);
@@ -127,6 +133,7 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                 DesignDocumentFormatVersion.Version4 when !needsPhaseD => 4,
                 DesignDocumentFormatVersion.Version5 when !needsPhaseE => 5,
                 DesignDocumentFormatVersion.Version6 => 6,
+                DesignDocumentFormatVersion.Version7 => 7,
                 _ => throw FormatRules.Fail("PD1002", "$.version", "This document cannot be written in the requested version.")
             };
             bool advanced = selected >= 2, phaseB = selected >= 3, phaseC = selected >= 4;
@@ -140,6 +147,7 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                 json.WriteStartObject();
                 json.WriteString("format", "projectpd.form");
                 json.WriteNumber("version", selected);
+                if (selected >= 7) { json.WriteString("catalog", AvaloniaCatalog); }
                 json.WriteString("id", document.Id);
                 json.WritePropertyName("window");
                 writer.Window(json, document.Window);

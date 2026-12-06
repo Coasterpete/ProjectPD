@@ -95,8 +95,8 @@ internal sealed class ApplicationProjectFiles(DesignDocumentCodec forms, CSharpA
             }
             if (expected is not null && !dirty.Contains(form.FormId)) { continue; }
             using var stream = new MemoryStream();
-            if (project.Library is null) { forms.Write(stream, project.Documents[form.FormId]); }
-            else { forms.Write(stream, project.Documents[form.FormId], DesignDocumentFormatVersion.Automatic, project.Library); }
+            if (project.Library is null) { forms.Write(stream, project.Documents[form.FormId], DesignDocumentFormatVersion.Version7); }
+            else { forms.Write(stream, project.Documents[form.FormId], DesignDocumentFormatVersion.Version7, project.Library); }
             writes.Insert(writes.Count - 1, (form.RelativePath, expected, stream.ToArray()));
         }
         if (project.Manifest.SharedLibraryPath is { } libraryPath)
@@ -155,6 +155,32 @@ internal sealed class ApplicationProjectFiles(DesignDocumentCodec forms, CSharpA
         var files = generator.Generate(project.Manifest, project.Documents, project.Library);
         GeneratedPublication.PublishProject(output, project.Manifest.Id, files.Files);
         return files;
+    }
+
+    internal CSharpProjectOutput ExportApplication(Project project, string directory)
+    {
+        string root = GeneratedPublication.RequireRoot(directory);
+        string output = Resolve(root, "Generated");
+        Directory.CreateDirectory(output);
+        var files = generator.Generate(project.Manifest, project.Documents, project.Library);
+        GeneratedPublication.PublishProject(output, project.Manifest.Id, files.Files);
+        return files;
+    }
+
+    internal string CreateApplication(Project project, string directory)
+    {
+        string root = GeneratedPublication.RequireRoot(directory);
+        if (Directory.EnumerateFileSystemEntries(root).Any())
+        {
+            throw new IOException("Choose an empty folder for the new C# application.");
+        }
+        var output = ExportApplication(project, root);
+        string projectName = CSharpProjectScaffold.ProjectFileName(project.Manifest.Name);
+        string sourceNamespace = CSharpFormGenerator.SourceNamespace(project.Manifest.Namespace,
+            project.Manifest.Generation.SourceStyle == DesignSourceStyle.Readable);
+        ProjectExporter.WriteNew(root, CSharpProjectScaffold.ForProject(sourceNamespace, projectName, "Generated", output,
+            id => $"Form_{id:N}.cs", id => !project.Documents[id].Features.Bindings.IsEmpty));
+        return Resolve(root, projectName);
     }
 
     internal static string Resolve(string root, string relative)

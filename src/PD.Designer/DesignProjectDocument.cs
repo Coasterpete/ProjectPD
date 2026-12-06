@@ -1,7 +1,5 @@
 using System.Collections.Immutable;
 using PD.Controls;
-using PD.Core;
-using PD.Platform;
 
 namespace PD.Designer;
 
