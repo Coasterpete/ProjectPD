@@ -1,0 +1,59 @@
+<Project>
+  <PropertyGroup>
+    <MSBuildAllProjects>$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
+  </PropertyGroup>
+
+  <!-- Keep vendor native symbols in the shared store. Opt in when packaging symbols with a build. -->
+  <Target Name="ExcludeVendorNativeSymbolsFromBuild"
+          AfterTargets="ResolvePackageAssets"
+          Condition="'$(CopyVendorNativeDebugSymbols)' != 'true'">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+          Condition="('%(NativeCopyLocalItems.NuGetPackageId)' == 'SkiaSharp.NativeAssets.Win32' and '%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'libSkiaSharp.pdb')
+                  or ('%(NativeCopyLocalItems.NuGetPackageId)' == 'HarfBuzzSharp.NativeAssets.Win32' and '%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'libHarfBuzzSharp.pdb')" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+          Condition="('%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'SkiaSharp.NativeAssets.Win32' and '%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)' == 'libSkiaSharp.pdb')
+                  or ('%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'HarfBuzzSharp.NativeAssets.Win32' and '%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)' == 'libHarfBuzzSharp.pdb')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Store-layout publish can independently resolve the same assets from the lock file. -->
+  <Target Name="ExcludeVendorNativeSymbolsFromPublish"
+          AfterTargets="_ResolveCopyLocalAssetsForPublish"
+          Condition="'$(CopyVendorNativeDebugSymbols)' != 'true'">
+    <ItemGroup>
+      <_ResolvedCopyLocalPublishAssets Remove="@(_ResolvedCopyLocalPublishAssets)"
+          Condition="('%(_ResolvedCopyLocalPublishAssets.NuGetPackageId)' == 'SkiaSharp.NativeAssets.Win32' and '%(_ResolvedCopyLocalPublishAssets.Filename)%(_ResolvedCopyLocalPublishAssets.Extension)' == 'libSkiaSharp.pdb')
+                  or ('%(_ResolvedCopyLocalPublishAssets.NuGetPackageId)' == 'HarfBuzzSharp.NativeAssets.Win32' and '%(_ResolvedCopyLocalPublishAssets.Filename)%(_ResolvedCopyLocalPublishAssets.Extension)' == 'libHarfBuzzSharp.pdb')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- An opt-in copy must never overwrite a path that can be linked to other outputs. -->
+  <Target Name="CheckVendorNativeSymbolBuildDestination"
+          BeforeTargets="_CopyFilesMarkedCopyLocal"
+          Condition="'$(CopyVendorNativeDebugSymbols)' == 'true' and '$(UseCommonOutputDirectory)' != 'true'">
+    <ItemGroup>
+      <_VendorNativeSymbolBuildCopy Include="@(ReferenceCopyLocalPaths)"
+          Condition="('%(ReferenceCopyLocalPaths.NuGetPackageId)' == 'SkiaSharp.NativeAssets.Win32' and '%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'libSkiaSharp.pdb')
+                  or ('%(ReferenceCopyLocalPaths.NuGetPackageId)' == 'HarfBuzzSharp.NativeAssets.Win32' and '%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'libHarfBuzzSharp.pdb')" />
+    </ItemGroup>
+    <Error Condition="'@(_VendorNativeSymbolBuildCopy)' != '' and ('$(CreateHardLinksForCopyLocalIfPossible)' == 'true' or '$(CreateSymbolicLinksForCopyLocalIfPossible)' == 'true')"
+           Text="Vendor native symbol opt-in requires independent build copies." />
+    <Error Condition="'@(_VendorNativeSymbolBuildCopy)' != '' and Exists('$(OutDir)%(_VendorNativeSymbolBuildCopy.DestinationSubDirectory)%(_VendorNativeSymbolBuildCopy.Filename)%(_VendorNativeSymbolBuildCopy.Extension)')"
+           Text="Vendor native symbol destination already exists: $(OutDir)%(_VendorNativeSymbolBuildCopy.DestinationSubDirectory)%(_VendorNativeSymbolBuildCopy.Filename)%(_VendorNativeSymbolBuildCopy.Extension). Use a fresh artifacts directory for the opt-in build." />
+  </Target>
+
+  <Target Name="CheckVendorNativeSymbolPublishDestination"
+          BeforeTargets="_CopyResolvedFilesToPublishPreserveNewest;_CopyResolvedFilesToPublishAlways;_CopyResolvedFilesToPublishIfDifferent"
+          Condition="'$(CopyVendorNativeDebugSymbols)' == 'true'">
+    <ItemGroup>
+      <_VendorNativeSymbolPublishCopy Include="@(ResolvedFileToPublish)"
+          Condition="('%(ResolvedFileToPublish.NuGetPackageId)' == 'SkiaSharp.NativeAssets.Win32' and '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libSkiaSharp.pdb')
+                  or ('%(ResolvedFileToPublish.NuGetPackageId)' == 'HarfBuzzSharp.NativeAssets.Win32' and '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libHarfBuzzSharp.pdb')" />
+    </ItemGroup>
+    <Error Condition="'@(_VendorNativeSymbolPublishCopy)' != '' and ('$(CreateHardLinksForPublishFilesIfPossible)' == 'true' or '$(CreateSymbolicLinksForPublishFilesIfPossible)' == 'true')"
+           Text="Vendor native symbol opt-in requires independent publish copies." />
+    <Error Condition="'@(_VendorNativeSymbolPublishCopy)' != '' and Exists('$(PublishDir)%(_VendorNativeSymbolPublishCopy.RelativePath)')"
+           Text="Vendor native symbol destination already exists: $(PublishDir)%(_VendorNativeSymbolPublishCopy.RelativePath). Use a fresh publish directory for the opt-in." />
+  </Target>
+</Project>

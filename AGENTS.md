@@ -597,6 +597,13 @@ Do not commit changes, push to GitHub, publish packages, create releases, or dis
 
 Temporary build and verification artifacts may use appropriate ignored artifact directories.
 
+### Build output and symbol retention
+
+- Keep the repository's native symbol policy in `Directory.Build.targets`. Ordinary builds and publishes exclude the approved vendor native PDBs from copy lists and generated dependency manifests. Preserve the native DLLs, managed C# symbols, and package versions, notices, and provenance.
+- Retain one independently verified debugger copy per PDB name, CodeView GUID, and age in `C:\DEV1\NativeSymbols`. Preserve legacy symbol paths required by retained outputs. Use separate same-volume hard-link anchors for those paths and never overwrite shared file contents in place.
+- Use a fresh, isolated output directory for `CopyVendorNativeDebugSymbols=true`. Keep benchmark evidence, launchable historical outputs, local feeds, and approved verification records. Reuse representative build outputs when verifying changes.
+- Measure storage before cleanup and review an exact path-and-hash manifest. Verify the manifest and retained copies again before applying it. Follow the [native symbol maintenance guide](tools/NativeSymbolStorage/README.md).
+
 Do not overwrite the owner's unrelated work.
 
 Review the working-tree state before beginning substantial changes.
