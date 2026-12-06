@@ -14,12 +14,12 @@ The Windows x64 Release acceptance build is in `artifacts/M8-Avalonia/publish/wi
 
 | Windows configuration | Passed | Failed | Skipped by runner |
 | --- | ---: | ---: | ---: |
-| Release x64, including exported application verification | 148 | 0 | 0 |
+| Release x64, final suite including exported application verification | 149 | 0 | 0 |
 | Debug x64, desktop-independent regression suite | 146 | 0 | 0 |
 | Release x86, desktop-independent regression suite | 146 | 0 | 0 |
 | Debug x86, desktop-independent regression suite | 146 | 0 | 0 |
 
-The matrix runs the two export integration cases once on Release x64. A final Release x64 regression rerun passed 146 tests after the shell's clipboard, palette and theme additions. A targeted Release x86 rerun passed all five Designer cases on the final source. An earlier test run was interrupted after a child build retained redirected process handles. The verification and Designer build runner now disable MSBuild worker reuse for subprocess builds.
+The matrix runs the two export integration cases on Release x64. A final desktop-independent Release x64 regression rerun passed 147 tests. A targeted Release x86 rerun passed all six Designer cases on the final source. An earlier test run was interrupted after a child build retained redirected process handles. The verification and Designer build runner now disable MSBuild worker reuse for subprocess builds.
 
 ## Generated application verification
 
@@ -37,7 +37,7 @@ The exports' runtime dependency manifests exclude the Designer, serialization, a
 
 - Original geometry, rendering, typography, asset, vector fidelity, and diagnostic frame tests continue on the retained CPU path.
 - The migrated persistence and publication suites retain their file-safety and numerical assertions. C# assertions map to Avalonia placement, member assignments, and event connections.
-- The Avalonia suite exercises real toolbox pointer placement, property transactions, Undo/Redo, clipboard duplication, preview, and graph/timeline drag coordinates at three render scales.
+- The Avalonia suite exercises real toolbox pointer placement, property transactions, Undo/Redo, clipboard duplication, preview, and graph/timeline drag coordinates at three render scales. It verifies that moving a vector control point preserves the conic weight and that a solid brush edit is undoable.
 - Retained-tree and native platform suites still exist for comparison at `pd-native-final`. Their Win32, old input manager, native accessibility, and legacy control tests are outside the active Avalonia test project. Several legacy Designer-specific suites also remain excluded pending individual ports.
 
 ## Owner desktop acceptance
@@ -47,4 +47,4 @@ The exports' runtime dependency manifests exclude the Designer, serialization, a
 3. Drag a graph point and timeline key from slightly off center, including at a second Windows display scale. Check the marker and pointer relationship through the drag.
 4. Create a runnable application in an empty folder. Build and run the generated C# application. Change a design property, regenerate, and check that the handwritten file keeps its changes.
 
-The shell offers split panes, a command palette, a theme definition editor, and visual graph and timeline editors. Some legacy authoring conveniences still need parity, including dock rearrangement, the full keymap editor, live brush tools, visual editing of existing vector control points, and shared-library authoring. Current definition editors expose detailed resource and application values through validated data. Some native styling, shortcut, and custom chrome declarations are retained with compatibility notes. Mixed-DPI desktop behavior, native accessibility, real IME input, Snap Layouts, and comparative M7 performance are pending. Owner acceptance is pending.
+The shell offers split panes, a command palette, a theme definition editor, and visual graph, timeline, and vector editing. Some legacy authoring conveniences still need parity, including dock rearrangement, the full keymap editor, visual gradient editing, and shared-library authoring. Current definition editors expose detailed resource and application values through validated data. Some native styling, shortcut, and custom chrome declarations are retained with compatibility notes. Mixed-DPI desktop behavior, native accessibility, real IME input, Snap Layouts, and comparative M7 performance are pending. Owner acceptance is pending.

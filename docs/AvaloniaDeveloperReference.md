@@ -55,7 +55,7 @@ Readable and FullyQualified generation produce the same interface. Readable uses
 
 Graph and timeline resources store functions, keyframes, shared boundaries, and their domains. Vector artwork stores mathematical definitions including Bézier controls, weights, and knots. Binary64 remains the authoritative representation. The Skia bridge uses the 0.25 physical-pixel conversion budget.
 
-Open a plot resource to drag a control point, keyframe, or shared boundary. Apply commits the result. Edit definition gives access to exact parameters. The vector editor creates shapes through pointer drags and exposes the mathematical definition for exact edits.
+Open a plot resource to drag a control point, keyframe, or shared boundary. Apply commits the result. In a vector resource, the Select tool moves existing handles and the shape tools add geometry. Edit definition gives access to exact parameters.
 
 Run the generated project from a terminal with the .NET 10 SDK.
 

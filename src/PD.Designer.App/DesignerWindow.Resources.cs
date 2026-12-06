@@ -203,7 +203,7 @@ internal sealed partial class DesignerWindow
         };
     }
 
-    private async Task EditResource(Guid id)
+    internal async Task EditResource(Guid id)
     {
         if (!Designing || !_session.Document.ResourceLibrary.TryGetValue(id, out var resource)) { return; }
         switch (resource.Value.LiteralValue)
@@ -216,6 +216,9 @@ internal sealed partial class DesignerWindow
                 break;
             case DesignVectorArtwork art:
                 await EditVector(resource, art);
+                break;
+            case DesignSolidBrush brush:
+                await EditSolidBrush(resource, brush);
                 break;
             case ColorRgba32 color:
                 string? draft = await Prompt(resource.Name, "RGB or RGBA hex", $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}");
@@ -233,6 +236,37 @@ internal sealed partial class DesignerWindow
 
     private Task EditResourceDefinition(DesignResource resource) => EditJson(resource.Name, typeof(DesignValue), resource.Value, value =>
         Apply(new DesignEdit.SetResourceEntry(resource with { Value = (DesignValue)value! })));
+
+    private async Task EditSolidBrush(DesignResource resource, DesignSolidBrush brush)
+    {
+        var original = _session.Realization.Model.Resources.Resolve<ColorRgba32>(brush.Color);
+        var dialog = Dialog(resource.Name, out var panel);
+        var input = new TextBox
+        {
+            Text = $"#{original.Red:X2}{original.Green:X2}{original.Blue:X2}{original.Alpha:X2}",
+            PlaceholderText = "RGB or RGBA hex"
+        };
+        var swatch = new Border { Height = 52, Background = PdBrushes.ToAvalonia(original) };
+        var feedback = new TextBlock();
+        var actions = DialogButtons(dialog, "Apply", () =>
+        {
+            if (!TryColor(input.Text ?? "", out var selected)) { return; }
+            if (selected != original) { SetResource(resource, brush with { Color = new DesignLiteral<ColorRgba32>(selected) }); }
+            dialog.Close();
+        });
+        input.TextChanged += (_, _) =>
+        {
+            bool valid = TryColor(input.Text ?? "", out var color);
+            feedback.Text = valid ? "" : "Enter six RGB or eight RGBA hex digits.";
+            if (!valid) { return; }
+            swatch.Background = PdBrushes.ToAvalonia(color);
+        };
+        panel.Children.Add(input);
+        panel.Children.Add(swatch);
+        panel.Children.Add(feedback);
+        panel.Children.Add(actions);
+        await dialog.ShowDialog(this);
+    }
 
     private void SetResource<T>(DesignResource resource, T value) =>
         Apply(new DesignEdit.SetResourceEntry(resource with { Value = new DesignLiteral<T>(value) }));
@@ -326,44 +360,152 @@ internal sealed partial class DesignerWindow
             Height = 420, Source = _session.Realization.Model.Resources.Get(resource.Id) as VectorAsset, Background = Brushes.White
         };
         var drawing = artwork;
-        var options = new ComboBox { ItemsSource = Enum.GetValues<VectorTool>(), SelectedItem = VectorTool.Rectangle };
+        var options = new ComboBox { ItemsSource = Enum.GetValues<VectorTool>(), SelectedItem = VectorTool.Select };
+        var markers = new VectorMarkers { Height = editor.Height, IsHitTestVisible = false };
+        var view = new Grid { ClipToBounds = true, Children = { editor, markers } };
         Point2D? start = null;
+        VectorGrab? grab = null;
+        IPointer? pointer = null;
+        options.SelectionChanged += (_, _) => Highlight();
+        Highlight();
         editor.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(editor).Properties.IsLeftButtonPressed && PointAt(e) is { } point)
+            if (!e.GetCurrentPoint(editor).Properties.IsLeftButtonPressed || PointAt(e) is not { } point) { return; }
+            if (options.SelectedItem is VectorTool.Select)
             {
-                start = point;
-                e.Pointer.Capture(editor);
+                var candidate = Markers(drawing.Root, Affine2D.Identity).Take(4096)
+                    .Select(handle => (Handle: handle, Distance: Distance(handle.World.Transform(handle.Point.Position), point)))
+                    .Where(entry => entry.Distance <= 7 / Scale()).OrderBy(entry => entry.Distance).FirstOrDefault();
+                if (candidate.Handle is not { } hit || !hit.World.TryInvert(out var inverse)) { return; }
+                grab = new(hit, inverse, hit.Point.Position - inverse.Transform(point));
             }
+            start = point;
+            pointer = e.Pointer;
+            pointer.Capture(editor);
+            e.Handled = true;
         };
-        editor.PointerCaptureLost += (_, _) => start = null;
+        editor.PointerCaptureLost += (_, _) => Clear();
         editor.PointerReleased += (_, e) =>
         {
-            Point2D? first = start;
-            start = null;
+            if (!ReferenceEquals(pointer, e.Pointer)) { return; }
+            var first = start;
+            var held = grab;
+            Clear();
             e.Pointer.Capture(null);
-            if (first is not { } begin || PointAt(e) is not { } end || begin == end ||
-                options.SelectedItem is not VectorTool tool || tool == VectorTool.Select) { return; }
-            var shape = VectorAuthoring.Create(Guid.NewGuid(), tool, begin, end);
-            drawing = drawing with { Root = drawing.Root with { Children = drawing.Root.Children.Add(shape) } };
-            var entry = resource with { Value = new DesignLiteral<DesignVectorArtwork>(drawing) };
-            var document = _session.Document with { ResourceLibrary = _session.Document.ResourceLibrary.SetItem(resource.Id, entry) };
-            editor.Source = DesignModel.Read(document, _registry, sharedLibrary: _project?.Library).Resources.Get(resource.Id) as VectorAsset;
+            if (first is not { } begin || PointAt(e) is not { } end || begin == end || options.SelectedItem is not VectorTool tool) { return; }
+            try
+            {
+                var root = drawing.Root;
+                if (held is { } point)
+                {
+                    var local = point.Inverse.Transform(end) + point.GrabOffset;
+                    var moved = VectorAuthoring.MovePoint(point.Handle.Shape, point.Handle.Point, local, VectorTangentLink.Independent);
+                    root = Replace(root, moved);
+                }
+                else if (tool != VectorTool.Select)
+                {
+                    var shape = VectorAuthoring.Create(Guid.NewGuid(), tool, begin, end);
+                    root = root with { Children = root.Children.Add(shape) };
+                }
+                else { return; }
+
+                var next = drawing with { Root = root };
+                var entry = resource with { Value = new DesignLiteral<DesignVectorArtwork>(next) };
+                var document = _session.Document with { ResourceLibrary = _session.Document.ResourceLibrary.SetItem(resource.Id, entry) };
+                editor.Source = (VectorAsset)DesignModel.Read(document, _registry, sharedLibrary: _project?.Library).Resources.Get(resource.Id);
+                drawing = next;
+                Highlight();
+            }
+            catch (Exception error) when (Recoverable(error) || error is DesignRejection or ArithmeticException)
+            {
+                Report(error.Message);
+            }
         };
-        await ShowResourceEditor(resource, editor, () =>
+        await ShowResourceEditor(resource, view, () =>
         {
             if (drawing != artwork) { SetResource(resource, drawing); }
         }, options);
+
+        void Clear()
+        {
+            start = null;
+            grab = null;
+            pointer = null;
+        }
+
+        void Highlight() => markers.Update(drawing.Viewport, options.SelectedItem is VectorTool.Select
+            ? Markers(drawing.Root, Affine2D.Identity).Take(4096).Select(handle => handle.World.Transform(handle.Point.Position)).ToArray()
+            : []);
+
+        double Scale() => Math.Min(editor.Bounds.Width / drawing.Viewport.Width, editor.Bounds.Height / drawing.Viewport.Height);
 
         Point2D? PointAt(PointerEventArgs e)
         {
             Point point = e.GetPosition(editor);
             var viewport = drawing.Viewport;
-            double scale = Math.Min(editor.Bounds.Width / viewport.Width, editor.Bounds.Height / viewport.Height);
+            double scale = Scale();
             if (!(scale > 0)) { return null; }
             double x = (point.X - (editor.Bounds.Width - viewport.Width * scale) / 2) / scale + viewport.X;
             double y = (point.Y - (editor.Bounds.Height - viewport.Height * scale) / 2) / scale + viewport.Y;
             return x >= viewport.X && x <= viewport.Right && y >= viewport.Y && y <= viewport.Bottom ? new Point2D(x, y) : null;
+        }
+    }
+
+    private sealed record VectorHandle(DesignVectorShape Shape, VectorPoint Point, Affine2D World);
+    private sealed record VectorGrab(VectorHandle Handle, Affine2D Inverse, Vector2D GrabOffset);
+
+    private static IEnumerable<VectorHandle> Markers(DesignVectorNode node, Affine2D parent)
+    {
+        if (!node.IsVisible || node.IsLocked || node.Opacity == 0) { yield break; }
+        var world = node.Transform.Then(parent);
+        if (node is DesignVectorGroup group)
+        {
+            foreach (var child in group.Children.Reverse())
+            {
+                foreach (var handle in Markers(child, world)) { yield return handle; }
+            }
+        }
+        else if (node is DesignVectorShape shape)
+        {
+            foreach (var point in VectorAuthoring.Points(shape))
+            {
+                if (point.Kind != VectorPointKind.Evaluated) { yield return new(shape, point, world); }
+            }
+        }
+    }
+
+    private static DesignVectorGroup Replace(DesignVectorGroup group, DesignVectorShape replacement) => group with
+    {
+        Children = [.. group.Children.Select(child => child.Id == replacement.Id ? replacement :
+            child is DesignVectorGroup nested ? Replace(nested, replacement) : child)]
+    };
+
+    private static double Distance(Point2D a, Point2D b) => double.Hypot(a.X - b.X, a.Y - b.Y);
+
+    private sealed class VectorMarkers : Control
+    {
+        private Rect2D _viewport;
+        private Point2D[] _points = [];
+        private static readonly Pen Outline = new(Brushes.RoyalBlue, 1);
+
+        internal void Update(Rect2D viewport, Point2D[] points)
+        {
+            _viewport = viewport;
+            _points = points;
+            InvalidateVisual();
+        }
+
+        public override void Render(Avalonia.Media.DrawingContext context)
+        {
+            if (_points.Length == 0) { return; }
+            double scale = Math.Min(Bounds.Width / _viewport.Width, Bounds.Height / _viewport.Height);
+            double left = (Bounds.Width - _viewport.Width * scale) / 2;
+            double top = (Bounds.Height - _viewport.Height * scale) / 2;
+            foreach (var point in _points)
+            {
+                var center = new Point(left + (point.X - _viewport.X) * scale, top + (point.Y - _viewport.Y) * scale);
+                context.DrawEllipse(Brushes.White, Outline, center, 3.5, 3.5);
+            }
         }
     }
 }

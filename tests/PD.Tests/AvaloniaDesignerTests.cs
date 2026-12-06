@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -12,6 +13,7 @@ using PD.Designer;
 using PD.Designer.App;
 using PD.Geometry;
 using PD.Rendering;
+using PD.Rendering.Vector;
 using PD.Serialization;
 
 [assembly: AvaloniaTestApplication(typeof(PD.Tests.AvaloniaTestBootstrap))]
@@ -104,6 +106,71 @@ public sealed class AvaloniaDesignerTests
             while (window.Session.CanUndo && window.Session.TryUndo(out _)) { }
             window.Close();
         }
+    });
+
+    [TestMethod]
+    public Task ResourceEditorsRetainConicWeightAndCommitBrushEditsWithUndo() => UiAsync(async () =>
+    {
+        var window = new DesignerWindow();
+        window.Show();
+        try
+        {
+            var shape = VectorAuthoring.Create(Guid.NewGuid(), VectorTool.RationalQuadratic, new(20, 20), new(140, 120));
+            var artwork = new DesignVectorArtwork(new(0, 0, 160, 160), new(Guid.NewGuid(), Affine2D.Identity, 1, null, [shape]));
+            Guid artId = Guid.NewGuid();
+            Assert.IsTrue(window.Session.TryApply(new DesignEdit.SetResourceEntry(
+                new(artId, "Rational curve", DesignResourceKind.VectorArtwork, new DesignLiteral<DesignVectorArtwork>(artwork))), out var error), error);
+            Task edit = window.EditResource(artId);
+            var dialog = window.OwnedWindows.Single();
+            using var frame = dialog.CaptureRenderedFrame();
+            Assert.IsNotNull(frame);
+            var view = dialog.GetVisualDescendants().OfType<VectorView>().Single();
+            var original = Conic(shape);
+            double scale = Math.Min(view.Bounds.Width / artwork.Viewport.Width, view.Bounds.Height / artwork.Viewport.Height);
+            Assert.IsGreaterThan(0, scale);
+            Point Local(Point2D p) => new(
+                (view.Bounds.Width - artwork.Viewport.Width * scale) / 2 + p.X * scale,
+                (view.Bounds.Height - artwork.Viewport.Height * scale) / 2 + p.Y * scale);
+            var newPoint = new Point2D(original.Control.X + 10, original.Control.Y + 5);
+            Point start = view.TranslatePoint(Local(original.Control), dialog)!.Value;
+            Point end = view.TranslatePoint(Local(newPoint), dialog)!.Value;
+            dialog.MouseDown(start, MouseButton.Left);
+            dialog.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            dialog.MouseUp(end, MouseButton.Left);
+            Apply(dialog);
+            await edit;
+            var updated = ((DesignLiteral<DesignVectorArtwork>)window.Session.Document.ResourceLibrary[artId].Value).Value;
+            var conic = Conic((DesignVectorShape)updated.Root.Children.Single());
+            Assert.AreEqual(original.Weight, conic.Weight);
+            Assert.AreEqual(newPoint.X, conic.Control.X, 1e-12);
+            Assert.AreEqual(newPoint.Y, conic.Control.Y, 1e-12);
+
+            Guid brushId = Guid.NewGuid();
+            var color = new DesignLiteral<ColorRgba32>(new(1, 2, 3));
+            var brush = new DesignResource(brushId, "Paint", DesignResourceKind.Brush, new DesignLiteral<DesignSolidBrush>(new(color)));
+            Assert.IsTrue(window.Session.TryApply(new DesignEdit.SetResourceEntry(brush), out error), error);
+            edit = window.EditResource(brushId);
+            dialog = window.OwnedWindows.Single();
+            using var swatchFrame = dialog.CaptureRenderedFrame();
+            dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "#12345678";
+            Apply(dialog);
+            await edit;
+            var updatedBrush = ((DesignLiteral<DesignSolidBrush>)window.Session.Document.ResourceLibrary[brushId].Value).Value;
+            Assert.AreEqual(new DesignLiteral<ColorRgba32>(new(0x12, 0x34, 0x56, 0x78)), updatedBrush.Color);
+            Assert.IsTrue(window.Session.TryUndo(out error), error);
+            Assert.AreEqual(brush.Value, window.Session.Document.ResourceLibrary[brushId].Value);
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.ToArray()) { dialog.Close(); }
+            while (window.Session.CanUndo && window.Session.TryUndo(out _)) { }
+            window.Close();
+        }
+
+        static RationalQuadraticBezierSegment2D Conic(DesignVectorShape shape) =>
+            (RationalQuadraticBezierSegment2D)((VectorGeometry.Path)shape.Geometry).Shape.Contours[0].Segments[0];
+        static void Apply(Window dialog) => dialog.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     });
 
     [TestMethod]

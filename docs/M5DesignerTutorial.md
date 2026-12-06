@@ -15,8 +15,8 @@ This tutorial applies to the Avalonia build of PD Designer. The original native 
 1. Place a **Graph editor**, **Timeline editor**, or **Vector view**.
 2. Create a resource in **Resources** or import a local SVG, image, or font. The inspector offers a graph or timeline resource picker for plot controls. For vector and image controls, set the corresponding source resource key.
 3. Open a graph or timeline resource to drag curve points, keyframes, or shared boundaries. An offset grab keeps the same relationship between the pointer and the point throughout the drag. **Apply** commits a resource edit. **Edit definition** provides the portable data for detailed mathematical settings.
-4. Open a vector resource, select a shape tool, and drag a shape into the vector viewport. Use the definition editor for exact coordinates, knots, or weights.
-5. Add a redistribution notice through the resource's **Asset license** action when an imported asset may be distributed with the exported application.
+4. Open a vector resource. In **Select**, drag the handles on a line or curve to move its existing points. To add a shape, select a shape tool and drag within the viewport. Use the definition editor for exact coordinates, knots, or weights.
+5. Edit a solid brush to preview its RGB or RGBA draft in the swatch. Add a redistribution notice through the resource's **Asset license** action when an imported asset may be distributed with the exported application.
 
 ## Generate and run an application
 
