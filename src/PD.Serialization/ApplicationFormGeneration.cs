@@ -264,7 +264,12 @@ public sealed partial class CSharpFormGenerator
                 {
                     $"Property = {PropertyField(owner!, name)}", $"Duration = {Duration(transition.Options.Duration)}"
                 };
-                if (transition.Options.Easing is { } easing) { settings.Add($"Easing = {Easing(easing)}"); }
+                if (transition.Function is { } function)
+                {
+                    settings.Add($"Easing = new __PdEasing({Scalar(function, "$.features.transitions")})");
+                    AddScalarEasing();
+                }
+                else if (transition.Options.Easing is { } easing) { settings.Add($"Easing = {Easing(easing)}"); }
                 output.Line($"{item.Variable}.Transitions.Add(new {T(transitionType)} {{ {string.Join(", ", settings)} }});");
             }
             Note("Authored transitions run whenever their property changes; the legacy state triggers are preserved in the design.");
@@ -288,15 +293,18 @@ public sealed partial class CSharpFormGenerator
                 _ => null
             };
             if (builtIn is not null) { return $"new {T("Avalonia.Animation.Easings." + builtIn)}()"; }
+            AddScalarEasing();
+            return $"new __PdEasing({PdSource(typeof(EasingFunction), easing, "$.features.transitions")})";
+        }
+
+        private void AddScalarEasing() =>
             AddHelper("__PdEasing", """
-                /// <summary>Evaluates a ProjectPD easing curve that Avalonia does not provide.</summary>
-                private sealed class __PdEasing(global::PD.Geometry.EasingFunction function) : global::Avalonia.Animation.Easings.Easing
+                /// <summary>Evaluates the authored ProjectPD function.</summary>
+                private sealed class __PdEasing(global::PD.Geometry.IScalarFunction function) : global::Avalonia.Animation.Easings.Easing
                 {
                     public override double Ease(double progress) => function.Evaluate(progress).Value;
                 }
                 """);
-            return $"new __PdEasing({PdSource(typeof(EasingFunction), easing, "$.features.transitions")})";
-        }
 
         private void EmitTree(SourceWriter output, ElementMapping item)
         {

@@ -7,6 +7,13 @@ namespace PD.Controls;
 
 internal sealed class SharedRegionPlot
 {
+    internal bool UseDesignerKeymap
+    {
+        get => _surface.UseDesignerKeymap;
+        set => _surface.UseDesignerKeymap = value;
+    }
+    internal bool CancelGesture() => _surface.Cancel();
+    internal double SelectionRadius { get; set; } = 8;
     private readonly PdControl _owner;
     private readonly Func<IEditSink?> _sink;
     private readonly PlotSurface<SharedRegionModel?> _surface;
@@ -237,22 +244,38 @@ internal sealed class SharedRegionPlot
 
     private void LegendKey(object? sender, KeyEventArgs e)
     {
-        if (Model is not { } model || _surface.ReferencePresentation is not { ShowLegend: true } ||
+        if (UseDesignerKeymap || _surface.ReferencePresentation is not { ShowLegend: true } ||
             e.Source != _owner || e.KeyModifiers != KeyModifiers.Control) { return; }
-        if (e.Key == Key.Space && SelectedChannelId is { } selected)
+        e.Handled = e.Key switch
         {
-            ToggleChannel(selected);
-        }
-        else if (e.Key is Key.Left or Key.Right)
-        {
-            int step = e.Key == Key.Left ? -1 : 1;
-            int index = model.Channels.IndexOf(model.Channels.FirstOrDefault(channel => channel.Id == SelectedChannelId)!);
-            int next = index < 0 ? (step < 0 ? model.Channels.Length - 1 : 0) :
-                (index + step + model.Channels.Length) % model.Channels.Length;
-            SelectChannel(model.Channels[next].Id);
-        }
-        else { return; }
-        e.Handled = true;
+            Key.Space => ToggleSelectedChannel(), Key.Left => CycleChannel(-1), Key.Right => CycleChannel(1), _ => false
+        };
+    }
+
+    internal bool CycleChannel(int step)
+    {
+        if (Model is not { Channels.Length: > 0 } model) { return false; }
+        int index = model.Channels.IndexOf(model.Channels.FirstOrDefault(channel => channel.Id == SelectedChannelId)!);
+        int next = index < 0 ? (step < 0 ? model.Channels.Length - 1 : 0) :
+            (index + step + model.Channels.Length) % model.Channels.Length;
+        SelectChannel(model.Channels[next].Id);
+        return true;
+    }
+
+    internal bool ToggleSelectedChannel()
+    {
+        if (SelectedChannelId is not { } selected) { return false; }
+        ToggleChannel(selected);
+        return true;
+    }
+
+    internal bool NudgeBoundary(double direction, bool large)
+    {
+        if (direction == 0 || IsEditing || Model is not { } model ||
+            model.Boundaries.FirstOrDefault(boundary => boundary.Id == SelectedBoundaryId) is not { } selected ||
+            !_surface.TryGetPresented(out var frame)) { return false; }
+        double step = large ? _surface.Navigation.LargeNudge : 1;
+        return TryMove(selected.Id, selected.Coordinate + direction * frame.View.Horizontal.Width / frame.Bounds.Width * step);
     }
 
     private void ToggleChannel(string id) => HideChannels(HiddenChannels.Contains(id) ? HiddenChannels.Remove(id) : HiddenChannels.Add(id));
@@ -264,7 +287,7 @@ internal sealed class SharedRegionPlot
     private bool Choose(Point2D local)
     {
         if (!_surface.TryGetPresented(out var frame) || Model is not { } model) { return false; }
-        double nearest = 8;
+        double nearest = SelectionRadius;
         _boundary = null;
         foreach (var boundary in model.Boundaries.Skip(1).SkipLast(1))
         {

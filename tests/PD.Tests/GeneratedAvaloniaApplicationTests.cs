@@ -29,8 +29,8 @@ public sealed class GeneratedAvaloniaApplicationTests
 
         // The project and launcher run in separate build roots and a separate process.
         using var independent = new IndependentExport(root);
-        var (standard, curves, multi) = await HeadlessExports(root, codecFixture, style);
-        foreach (var example in new[] { (standard, "standard"), (curves, "curve"), (multi, "multi") })
+        var (standard, curves, multi, functions) = await HeadlessExports(root, codecFixture, style);
+        foreach (var example in new[] { (standard, "standard"), (curves, "curve"), (multi, "multi"), (functions, "functions") })
         {
             bool needsProjectPD = example.Item2 != "standard";
             string exe = await independent.Build(example.Item1, repo);
@@ -39,10 +39,10 @@ public sealed class GeneratedAvaloniaApplicationTests
         }
     }
 
-    private static async Task<(string Standard, string Curves, string Multi)> HeadlessExports(
+    private static async Task<(string Standard, string Curves, string Multi, string Functions)> HeadlessExports(
         string root, string samplePath, CSharpFormSourceStyle style)
     {
-        string standard = "", curves = "", multi = "";
+        string standard = "", curves = "", multi = "", functions = "";
         await Ui(() =>
         {
             var codec = new DesignDocumentCodec(Registry, SkiaAssetServices.Create());
@@ -65,6 +65,27 @@ public sealed class GeneratedAvaloniaApplicationTests
             var sample = files.Open(samplePath).Document;
             var curvesFolder = Directory.CreateDirectory(Path.Combine(root, "CurveReview"));
             curves = exporter.CreateProject(curvesFolder.FullName, sample, "Generated", style).ProjectPath;
+            var (functionForm, picker, functionResource) = FunctionIntegrationTests.CreateFunctionForm();
+            using (var session = new DesignerSession(Avalonia.Threading.Dispatcher.UIThread, Registry, functionForm, DesignerPreviewServices.Default))
+            {
+                Assert.IsTrue(session.TryApply(new DesignEdit.SetProperty(picker.Id, "function",
+                    new DesignResourceIdReference(functionResource.Id)), out var error), error);
+                Assert.IsTrue(session.TryApply(new DesignEdit.SetEventHandler(picker.Id, "function-changed", "ChangeProfile"), out error), error);
+                var functionFolder = Directory.CreateDirectory(Path.Combine(root, "Functions"));
+                functions = exporter.CreateProject(functionFolder.FullName, session.Document, "Generated", style).ProjectPath;
+                string handlers = Path.Combine(functionFolder.FullName, "MainWindow.cs");
+                string code = File.ReadAllText(handlers);
+                int close = code.LastIndexOf('}');
+                code = code.Insert(close, "    public int ProfileChanges { get; private set; }\n");
+                int handler = code.IndexOf("ChangeProfile(", StringComparison.Ordinal);
+                Assert.IsGreaterThanOrEqualTo(0, handler);
+                int body = code.IndexOf('{', handler);
+                code = code.Insert(body + 1, "\n        ProfileChanges++;");
+                File.WriteAllText(handlers, code);
+                byte[] saved = File.ReadAllBytes(handlers);
+                exporter.ExportForm(functionFolder.FullName, session.Document, "Generated", style);
+                CollectionAssert.AreEqual(saved, File.ReadAllBytes(handlers));
+            }
             var projects = new ApplicationProjectFiles(codec, new(Registry));
             var advanced = AdvancedForm();
             var project = new DesignProjectDocument(Guid.NewGuid(), "Advanced", "Generated", advanced.Id,
@@ -96,7 +117,7 @@ public sealed class GeneratedAvaloniaApplicationTests
             Assert.HasCount(2, generated.Forms);
             CollectionAssert.AreEqual(developer, File.ReadAllBytes(developerFile));
         });
-        return (standard, curves, multi);
+        return (standard, curves, multi, functions);
     }
 
     private static DesignDocument AdvancedForm()
@@ -154,6 +175,7 @@ public sealed class GeneratedAvaloniaApplicationTests
         using var deps = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(app, ".deps.json")));
         var names = deps.RootElement.GetProperty("libraries").EnumerateObject().Select(item => item.Name.Split('/')[0]).ToHashSet();
         Assert.AreEqual(needsProjectPD, names.Contains("PD.Controls"));
+        Assert.AreEqual(needsProjectPD, names.Contains("QuantumDynamix.Mathematics"));
         Assert.IsFalse(names.Contains("PD.Designer"));
         Assert.IsFalse(names.Contains("PD.Serialization"));
         Assert.IsFalse(names.Contains("Avalonia.Headless"));
@@ -232,6 +254,25 @@ public sealed class GeneratedAvaloniaApplicationTests
                 throw new InvalidOperationException("The authored text did not reach the runtime application.");
             if (args[0] == "curve" && !new[] { "GraphEditor", "TimelineEditor", "VectorView" }.All(name => visuals.Any(control => control.GetType().Name == name)))
                 throw new InvalidOperationException("A mathematical control is missing.");
+            if (args[0] == "functions")
+            {
+                var picker = visuals.Single(control => control.GetType().Name == "FunctionPicker");
+                var definition = picker.GetType().GetProperty("Definition")!.GetValue(picker)!;
+                if (definition.GetType().GetProperty("Kind")!.GetValue(definition)?.ToString() != "Back")
+                    throw new InvalidOperationException("Function picker lost the resource assignment.");
+                var libraries = AppDomain.CurrentDomain.GetAssemblies()
+                    .Where(item => item.GetName().Name == "QuantumDynamix.Mathematics").ToArray();
+                if (libraries.Length != 1 || libraries[0].GetName().Version != new Version(0, 1, 0, 0))
+                    throw new InvalidOperationException("Expected one verified mathematics assembly.");
+                if (!visuals.OfType<Button>().Any(button => button.Transitions?.OfType<Avalonia.Animation.ThicknessTransition>()
+                    .Any(transition => transition.Easing.GetType().Name == "__PdEasing") == true))
+                    throw new InvalidOperationException("The control transition was not generated.");
+                var kind = definition.GetType().GetProperty("Kind")!.PropertyType;
+                var defaultMethod = definition.GetType().GetMethod("Default")!;
+                picker.GetType().GetProperty("Definition")!.SetValue(picker, defaultMethod.Invoke(null, [Enum.Parse(kind, "Linear")]));
+                if (!Equals(form.GetType().GetProperty("ProfileChanges")!.GetValue(form), 1))
+                    throw new InvalidOperationException("The handwritten function handler did not receive exactly one event.");
+            }
             if (args[0] == "multi")
             {
                 if (!visuals.OfType<TextBox>().Any(box => box.Text == "Bound text"))

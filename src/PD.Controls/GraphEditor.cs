@@ -64,6 +64,14 @@ public sealed class GraphEditor : PdControl
     }
 
     public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
+    internal double SelectionRadius { get; set; } = 8;
+    internal bool UseDesignerKeymap
+    {
+        get => _shared.UseDesignerKeymap;
+        set { _surface.UseDesignerKeymap = value; _shared.UseDesignerKeymap = value; }
+    }
+    internal SharedRegionPlot SharedPlot => _shared;
+    internal bool CancelGesture() => _surface.Cancel() || _shared.CancelGesture();
     internal PlotNavigationOptions Navigation
     {
         get => _surface.Navigation;
@@ -237,14 +245,30 @@ public sealed class GraphEditor : PdControl
     }
 
     public bool TryMovePoint(GraphPointSelection selection, Point2D graph)
+        => CommitPointEdit("Move graph point", () => Move(_series, selection, graph));
+
+    internal bool DeleteInterpolationPoint()
+    {
+        if (_selection is not { } selected) { return false; }
+        int index = Find(_series, selected.SeriesId);
+        if (index < 0 || _series[index] is not ParametricGraphSeries { Curve: CatmullRomCurve2D curve } series ||
+            curve.Points.Count <= (curve.IsClosed ? 3 : 2)) { return false; }
+        var next = new CatmullRomCurve2D(
+            [.. curve.Points.Where((_, position) => position != selected.PointIndex)], curve.Parameterization, curve.Boundary);
+        bool committed = CommitPointEdit("Delete graph interpolation point", () => _series.SetItem(index, series with { Curve = next }));
+        if (committed) { Select(selected.SeriesId, null); }
+        return committed;
+    }
+
+    private bool CommitPointEdit(string label, Func<ImmutableArray<GraphSeries>> next)
     {
         VerifyAccess();
         _surface.Cancel();
-        using var edit = WorkspaceEditing.Begin("Move graph point", _series, () => _series, SetSeries, EditSink);
+        using var edit = WorkspaceEditing.Begin(label, _series, () => _series, SetSeries, EditSink);
         bool committed = false;
         InteractionDispatch.Current.Run(() =>
         {
-            if (edit.Update(Move(_series, selection, graph)) && edit.Commit())
+            if (edit.Update(next()) && edit.Commit())
             {
                 committed = true;
                 WorkspaceEditing.Notify(EditCommitted, this, edit.Original, edit.Current);
@@ -400,7 +424,7 @@ public sealed class GraphEditor : PdControl
     {
         if (!_surface.TryGetPresented(out var frame)) { return false; }
         GraphPointSelection? point = null;
-        double best = 8;
+        double best = SelectionRadius;
         for (int index = _series.Length - 1; index >= 0; index--)
         {
             GraphSeries series = _series[index];
@@ -441,24 +465,24 @@ public sealed class GraphEditor : PdControl
 
     private void KeyPress(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || _selection is not { } point || !TryGetPoint(point, out var current, out _) ||
-            !_surface.TryGetPresented(out var frame) ||
+        if (UseDesignerKeymap || e.Handled ||
             e.KeyModifiers != KeyModifiers.None && !(Navigation.AxisModifiers && e.KeyModifiers == KeyModifiers.Shift)) { return; }
-        double scale = e.KeyModifiers == KeyModifiers.Shift ? Navigation.LargeNudge : 1;
-        double x = _view.Horizontal.Width / frame.Bounds.Width * scale;
-        double y = _view.Vertical.Width / frame.Bounds.Height * scale;
-        Point2D? next = e.Key switch
+        Vector2D direction = e.Key switch
         {
-            Key.Left => new(current.X - x, current.Y),
-            Key.Right => new(current.X + x, current.Y),
-            Key.Down => new(current.X, current.Y - y),
-            Key.Up => new(current.X, current.Y + y),
-            _ => null
+            Key.Left => new(-1, 0), Key.Right => new(1, 0), Key.Down => new(0, -1), Key.Up => new(0, 1), _ => default
         };
-        if (next is { } destination)
-        {
-            e.Handled = TryMovePoint(point, e.KeyModifiers == KeyModifiers.Shift ? destination : _surface.SnapPoint(destination));
-        }
+        if (direction != default) { e.Handled = NudgePoint(direction, e.KeyModifiers == KeyModifiers.Shift); }
+    }
+
+    internal bool NudgePoint(Vector2D direction, bool large)
+    {
+        if (SharedRegions is not null) { return _shared.NudgeBoundary(direction.X, large); }
+        if (_selection is not { } point || !TryGetPoint(point, out var current, out _) ||
+            !_surface.TryGetPresented(out var frame) || _surface.IsEditing) { return false; }
+        double step = large ? Navigation.LargeNudge : 1;
+        var destination = current + new Vector2D(direction.X * frame.View.Horizontal.Width / frame.Bounds.Width * step,
+            direction.Y * frame.View.Vertical.Width / frame.Bounds.Height * step);
+        return TryMovePoint(point, large ? destination : _surface.SnapPoint(destination));
     }
 
     private static bool TryPlace(PlotFrame frame, Point2D point, out Point2D local)

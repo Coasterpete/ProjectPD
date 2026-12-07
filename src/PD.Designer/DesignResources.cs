@@ -213,6 +213,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
                 DesignResourceKind.Graph => value is CompiledGraph,
                 DesignResourceKind.Timeline => value is CompiledTimeline,
                 DesignResourceKind.GridAppearance => value is GridAppearance { IsValid: true },
+                DesignResourceKind.Function => value is FunctionDefinition,
                 _ => false
             };
             if (!correct) { throw new DesignRejection($"Resource '{resource.Name}' has a value incompatible with {resource.Kind}."); }
@@ -296,6 +297,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
 
     private object? Compile(object? value) => value switch
     {
+        FunctionDefinition function => ValidateFunction(function),
         ColorRgba32 or SolidBrush or LinearGradientBrush or RadialGradientBrush or FontFace or FontDescription or
             TextFormat or RasterImage or VectorAsset or GridAppearance => value,
         DesignSolidBrush solid => new SolidBrush(Resolve<ColorRgba32>(solid.Color)),
@@ -454,8 +456,22 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             CheckPlotId(channel.Id, ids);
             foreach (var key in channel.Keys) { Charge(); _ = Easing(key.Easing); }
             foreach (var region in channel.Regions) { Charge(); }
-            var runtime = new TimelineChannel(channel.Id, channel.Name, channel.Keys, channel.Regions, Stroke(channel.Appearance));
+            var assignments = new Dictionary<(bool IsRegion, string Id), IScalarFunction>();
+            foreach (var assignment in channel.Functions ?? [])
+            {
+                bool exists = assignment.IsRegion ? channel.Regions.Any(region => region.Id == assignment.ItemId) :
+                    channel.Keys.Take(channel.Keys.Length - 1).Any(key => key.Id == assignment.ItemId);
+                if (!exists || !assignments.TryAdd((assignment.IsRegion, assignment.ItemId), Scalar(assignment.Function, 1)))
+                {
+                    throw new DesignRejection("Assign one function to each existing region or outgoing keyframe segment.");
+                }
+            }
+            var runtime = new TimelineChannel(channel.Id, channel.Name,
+                [.. channel.Keys.Select(key => key with { TransitionFunction = assignments.GetValueOrDefault((false, key.Id)) })],
+                [.. channel.Regions.Select(region => region with { Function = assignments.GetValueOrDefault((true, region.Id)) })],
+                Stroke(channel.Appearance));
             _ = runtime.BuildFunction();
+            foreach (var region in runtime.Regions.Where(region => region.Function is not null)) { _ = runtime.GetRegionFunction(region.Id); }
             return runtime;
         })], Shared(timeline.SharedRegions));
     }
@@ -496,6 +512,9 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         if (depth > 64) { throw new DesignRejection("The scalar definition is too deeply nested."); }
         return function switch
         {
+            DesignScalarFunction.Mathematical definition => new MathematicalScalarFunction(definition.Value.Create()),
+            DesignScalarFunction.Resource resource => new MathematicalScalarFunction(
+                Resolve<FunctionDefinition>(new DesignResourceIdReference(resource.Id)).Create()),
             DesignScalarFunction.Easing easing => Easing(easing.Value) ?? throw new DesignRejection("Missing easing definition."),
             DesignScalarFunction.Envelope envelope when envelope.Value is not null => envelope.Value,
             DesignScalarFunction.Spline spline => new ScalarSpline(spline.Definition, spline.Coefficients.AsSpan()),
@@ -507,6 +526,12 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
             DesignScalarFunction.Keyframes keys => Keyframes(keys),
             _ => throw new DesignRejection("Use a supported scalar definition instead of an executable callback.")
         };
+    }
+
+    private static FunctionDefinition ValidateFunction(FunctionDefinition function)
+    {
+        _ = function.Create();
+        return function;
     }
 
     private PiecewiseScalarFunction Keyframes(DesignScalarFunction.Keyframes keys)

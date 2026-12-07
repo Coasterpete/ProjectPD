@@ -65,7 +65,7 @@ public sealed partial class CSharpFormGenerator
                     CompiledGraph graph => resource.Value.LiteralValue is DesignGraph { SharedRegions: { } sharedGraph }
                         ? SharedRegions(sharedGraph, graph.Shared!, path) : Graph(graph, (DesignGraph)resource.Value.LiteralValue!, path),
                     CompiledTimeline timeline => resource.Value.LiteralValue is DesignTimeline { SharedRegions: { } sharedTimeline }
-                        ? SharedRegions(sharedTimeline, timeline.Shared!, path) : Timeline(timeline, path),
+                        ? SharedRegions(sharedTimeline, timeline.Shared!, path) : Timeline(timeline, (DesignTimeline)resource.Value.LiteralValue!, path),
                     CompiledStyle style => Style(style, resource.Name),
                     ControlTemplate => throw FormatRules.Fail("PD2003", path, "Declarative appearances are preserved but have no Avalonia equivalent."),
                     _ => PdSource(value.GetType(), value, path)
@@ -234,13 +234,25 @@ public sealed partial class CSharpFormGenerator
             return ArrayExpression(typeof(GraphSeries), series);
         }
 
-        private string Timeline(CompiledTimeline timeline, string path)
+        private string Timeline(CompiledTimeline timeline, DesignTimeline authored, string path)
         {
-            var channels = timeline.Channels.Select(channel =>
-                $"new global::PD.Controls.TimelineChannel({ValueCodec.Quote(channel.Id)}, {ValueCodec.Quote(channel.Name)}, " +
-                $"{PdSource(typeof(ImmutableArray<TimelineKey>), channel.Keys, path)}, " +
-                $"{PdSource(typeof(ImmutableArray<TimelineRegion>), channel.Regions, path)}, " +
-                $"{PlotStroke(channel.Appearance, path)})");
+            var channels = timeline.Channels.Select((channel, index) =>
+            {
+                var definitions = (authored.Channels[index].Functions ?? []).ToDictionary(entry => (entry.IsRegion, entry.ItemId));
+                string keys = definitions.Count == 0 ? PdSource(typeof(ImmutableArray<TimelineKey>), channel.Keys, path) :
+                    ArrayExpression(typeof(TimelineKey), channel.Keys.Select(key => WithFunction(typeof(TimelineKey), key, false, key.Id, "TransitionFunction")));
+                string regions = definitions.Count == 0 ? PdSource(typeof(ImmutableArray<TimelineRegion>), channel.Regions, path) :
+                    ArrayExpression(typeof(TimelineRegion), channel.Regions.Select(region => WithFunction(typeof(TimelineRegion), region, true, region.Id, "Function")));
+                return $"new global::PD.Controls.TimelineChannel({ValueCodec.Quote(channel.Id)}, {ValueCodec.Quote(channel.Name)}, " +
+                    $"{keys}, {regions}, {PlotStroke(channel.Appearance, path)})";
+
+                string WithFunction(Type type, object value, bool isRegion, string id, string member)
+                {
+                    string source = PdSource(type, value, path);
+                    return definitions.TryGetValue((isRegion, id), out var entry)
+                        ? $"{source} {{ {member} = {Scalar(entry.Function, path)} }}" : source;
+                }
+            });
             return ArrayExpression(typeof(TimelineChannel), channels);
         }
 
@@ -270,6 +282,10 @@ public sealed partial class CSharpFormGenerator
         {
             return function switch
             {
+                DesignScalarFunction.Mathematical definition =>
+                    $"new global::PD.Geometry.MathematicalScalarFunction({PdSource(typeof(FunctionDefinition), definition.Value, path)}.Create())",
+                DesignScalarFunction.Resource resource =>
+                    $"new global::PD.Geometry.MathematicalScalarFunction({LibraryExpression(resource.Id)}.Create())",
                 DesignScalarFunction.Easing easing => Source(typeof(EasingFunction), easing.Value),
                 DesignScalarFunction.Envelope envelope => Source(typeof(RiseHoldFallEnvelope), envelope.Value),
                 DesignScalarFunction.Spline spline => $"new global::PD.Geometry.ScalarSpline({Source(typeof(SplineDefinition), spline.Definition)}, " +

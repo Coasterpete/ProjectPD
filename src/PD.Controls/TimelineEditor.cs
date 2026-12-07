@@ -10,8 +10,14 @@ namespace PD.Controls;
 
 public enum TimelineInterpolation { Eased, CubicHermite }
 public sealed record TimelineKey(string Id, GraphKeyframe Keyframe,
-    TimelineInterpolation OutgoingInterpolation = TimelineInterpolation.Eased, EasingFunction? Easing = null);
-public sealed record TimelineRegion(string Id, string Name, ParameterInterval Domain);
+    TimelineInterpolation OutgoingInterpolation = TimelineInterpolation.Eased, EasingFunction? Easing = null)
+{
+    public IScalarFunction? TransitionFunction { get; init; }
+}
+public sealed record TimelineRegion(string Id, string Name, ParameterInterval Domain)
+{
+    public IScalarFunction? Function { get; init; }
+}
 
 public sealed record TimelineChannel(string Id, string Name, ImmutableArray<TimelineKey> Keys,
     ImmutableArray<TimelineRegion> Regions, PlotAppearance Appearance)
@@ -51,9 +57,9 @@ public sealed record TimelineChannel(string Id, string Name, ImmutableArray<Time
         {
             TimelineKey start = Keys[i];
             GraphKeyframe a = start.Keyframe, b = Keys[i + 1].Keyframe;
-            segments[i] = start.OutgoingInterpolation == TimelineInterpolation.CubicHermite
+            segments[i] = start.TransitionFunction is null && start.OutgoingInterpolation == TimelineInterpolation.CubicHermite
                 ? PiecewiseScalarFunction.Hermite(a, b)
-                : FunctionSegment.Transition(new(a.Coordinate, b.Coordinate), a.Value, b.Value, start.Easing);
+                : FunctionSegment.Transition(new(a.Coordinate, b.Coordinate), a.Value, b.Value, start.TransitionFunction ?? start.Easing);
         }
         return new(segments);
     }
@@ -62,7 +68,7 @@ public sealed record TimelineChannel(string Id, string Name, ImmutableArray<Time
     {
         var region = Regions.FirstOrDefault(item => item.Id == regionId) ??
             throw new ArgumentException("Unknown timeline region.", nameof(regionId));
-        return new(BuildFunction(), region.Domain);
+        return new(region.Function is { } function ? new FunctionSegment(region.Domain, function) : BuildFunction(), region.Domain);
     }
 }
 
@@ -95,6 +101,7 @@ public sealed class TimelineEditor : PdControl
     private readonly PlotSurface<ImmutableArray<TimelineChannel>> _surface;
     private readonly SharedRegionPlot _shared;
     private readonly ConditionalWeakTable<TimelineChannel, PiecewiseScalarFunction> _functions = new();
+    private readonly ConditionalWeakTable<TimelineRegion, ScalarRegion> _regionFunctions = new();
     private ImmutableArray<TimelineChannel> _channels = [];
     private PlotViewport _view = new(new(0, 1), new(0, 1));
     private TimelineSelection? _selection;
@@ -114,6 +121,13 @@ public sealed class TimelineEditor : PdControl
     }
 
     public string HorizontalUnit { get => GetValue(HorizontalUnitProperty); set => SetValue(HorizontalUnitProperty, value); }
+    internal double SelectionRadius { get; set; } = 8;
+    internal SharedRegionPlot SharedPlot => _shared;
+    internal bool UseDesignerKeymap
+    {
+        set { _surface.UseDesignerKeymap = value; _shared.UseDesignerKeymap = value; }
+    }
+    internal bool CancelGesture() => _surface.Cancel() || _shared.CancelGesture();
     internal PlotNavigationOptions Navigation
     {
         get => _surface.Navigation;
@@ -380,6 +394,10 @@ public sealed class TimelineEditor : PdControl
         {
             scope.Use(channel.Appearance.WidthMode);
             frame.DrawScalar(context, Function(channel), channel.Appearance);
+            foreach (var region in channel.Regions.Where(item => item.Function is not null))
+            {
+                frame.DrawScalar(context, _regionFunctions.GetValue(region, item => channel.GetRegionFunction(item.Id)), channel.Appearance);
+            }
         }
         scope.Close();
 
@@ -410,12 +428,36 @@ public sealed class TimelineEditor : PdControl
     {
         VerifyAccess();
         if (!double.IsFinite(coordinate) || !double.IsFinite(value)) { return false; }
+        return CommitChannels("Edit timeline", () => Move(_channels, selection, coordinate, value));
+    }
+
+    internal bool NudgeSelection(Vector2D direction, bool large)
+    {
+        if (SharedRegions is not null) { return _shared.NudgeBoundary(direction.X, large); }
+        if (_selection is not { } selected || !_surface.TryGetPresented(out var frame) || _surface.IsEditing ||
+            Anchor(default) is not { } current) { return false; }
+        double step = large ? Navigation.LargeNudge : 1;
+        return Commit(selected, current.X + direction.X * frame.View.Horizontal.Width / frame.Bounds.Width * step,
+            current.Y + direction.Y * frame.View.Vertical.Width / frame.Bounds.Height * step);
+    }
+
+    internal bool DeleteKeyframe()
+    {
+        if (_selection is not { Kind: TimelineSelectionKind.Keyframe } selected ||
+            _channels.FirstOrDefault(channel => channel.Id == selected.ChannelId) is not { Keys.Length: > 2 } channel) { return false; }
+        var next = channel with { Keys = channel.Keys.RemoveAll(key => key.Id == selected.ItemId) };
+        _ = Function(next); // Reject removal that would leave a region outside the channel's key domain.
+        return CommitChannels("Delete timeline keyframe", () => _channels.Replace(channel, next));
+    }
+
+    private bool CommitChannels(string label, Func<ImmutableArray<TimelineChannel>> next)
+    {
         _surface.Cancel();
-        using var edit = WorkspaceEditing.Begin("Edit timeline", _channels, () => _channels, SetChannels, EditSink);
+        using var edit = WorkspaceEditing.Begin(label, _channels, () => _channels, SetChannels, EditSink);
         bool committed = false;
         InteractionDispatch.Current.Run(() =>
         {
-            if (edit.Update(Move(_channels, selection, coordinate, value)) && edit.Commit())
+            if (edit.Update(next()) && edit.Commit())
             {
                 committed = true;
                 WorkspaceEditing.Notify(EditCommitted, this, edit.Original, edit.Current);
@@ -487,7 +529,7 @@ public sealed class TimelineEditor : PdControl
     private bool Choose(Point2D point)
     {
         if (!_surface.TryGetPresented(out var frame)) { return false; }
-        double distance = 8;
+        double distance = SelectionRadius;
         TimelineSelection? selected = null;
         for (int i = _channels.Length - 1; i >= 0; i--)
         {

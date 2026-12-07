@@ -143,6 +143,14 @@ internal static class DesignApplicationFeatures
             {
                 throw new DesignRejection($"Invalid state transition for '{transition.PropertyId}'.");
             }
+            if (transition.Function is { } function)
+            {
+                try { _ = FunctionSegment.Transition(new(0, 1), 0, 1, model.Resources.Scalar(function, 1)); }
+                catch (Exception error) when (error is ArgumentException or ArithmeticException)
+                {
+                    throw new DesignRejection($"Invalid function for '{transition.PropertyId}': {error.Message}");
+                }
+            }
         }
         foreach (var inspection in features.Inspections)
         {

@@ -7,8 +7,16 @@ This tutorial applies to the Avalonia build of PD Designer. The original native 
 1. Launch the Windows x64 Release Designer. A new form opens with a freeform Canvas.
 2. Drag **Button** and **TextBox** from the Toolbox to different positions. Drag the controls to move them and drag a selected control's handles to resize it.
 3. Select a control in **Hierarchy** to inspect it. A Button can contain an authored TextBlock. Select that child to change its caption. Enter commits a text or numerical draft, and Escape restores the draft.
-4. Use **Edit** to align, duplicate, or reorder controls. Drag on empty artboard space for a marquee selection. Ctrl-click adds or removes an item. Undo and Redo apply to document edits.
+4. Use **Edit** to duplicate or delete controls and **Arrange** to align, distribute, resize, or reorder them. Drag on empty artboard space for a marquee selection. Ctrl-click adds or removes an item. Undo and Redo apply to document edits.
 5. Select **Preview** to use the controls interactively. **Return to Design** restores the editing surface. See **Output** for diagnostics.
+
+## Customize Designer controls and shortcuts
+
+Open **Preferences > Keyboard shortcuts**. Search by command name, category, ID, or shortcut. Select a command and scope, focus the capture field, and press the desired keys. Use **Assign shortcut** to add it or **Reassign from other command** when the same scope already uses it. Select an existing assignment to remove it. You can restore one command or the entire keymap and import or export a keymap JSON file. Menus display the primary shortcut and tooltips list additional assignments.
+
+Focus determines which context receives the key. Delete removes authored controls on the artboard and removable interpolation points or keyframes in the graph and timeline editors. Fixed-degree Bézier points and spline definitions with authored knots retain their required point counts. Graph, timeline and vector editors offer Undo and Redo for individual draft gestures. **Apply** commits the resource draft as one document Undo operation. Standard text editing and Tab navigation remain available. The default F5 shortcut switches between Design and Preview.
+
+Use **Preferences > Interface** to set interface scale and font size, choose Compact, Standard, or Comfortable density, and adjust the toolbar size, resize and plot handle hit areas, and splitter width. Click **Apply** to see the result. Graph, timeline, shared-region and vector handles share the plot selection radius. Artboard and mathematical zoom have their own controls.
 
 ## Add mathematical content
 
@@ -16,7 +24,15 @@ This tutorial applies to the Avalonia build of PD Designer. The original native 
 2. Create a resource in **Resources** or import a local SVG, image, or font. The inspector offers a graph or timeline resource picker for plot controls. For vector and image controls, set the corresponding source resource key.
 3. Open a graph or timeline resource to drag curve points, keyframes, or shared boundaries. An offset grab keeps the same relationship between the pointer and the point throughout the drag. **Apply** commits a resource edit. **Edit definition** provides the portable data for detailed mathematical settings.
 4. Open a vector resource. In **Select**, drag the handles on a line or curve to move its existing points. To add a shape, select a shape tool and drag within the viewport. Use the definition editor for exact coordinates, knots, or weights.
-5. Edit a solid brush to preview its RGB or RGBA draft in the swatch. Add a redistribution notice through the resource's **Asset license** action when an imported asset may be distributed with the exported application.
+5. Open a brush to choose solid, linear gradient, or radial gradient. Edit colors and exact offsets in the swatch editor. Add a redistribution notice through the resource's **Asset license** action when an imported asset may be distributed with the exported application.
+
+## Author mathematical functions
+
+1. Open **Resources > Function Library** and choose a function. Enter the domain and parameters, then apply them to inspect the preview. Use the derivative checkboxes and **Continuity and range** to see what the shared evaluator can report.
+2. Save a named preset, then open a graph or timeline. Select a scalar series, outgoing keyframe segment, local region, or shared channel region and open **Function Library**. Choose **Assign resource** for a live link or **Use local definition** for an independent copy. Apply the plot draft.
+3. In a project, use **Resource Manager > Copy function to project library** to make a project-wide preset. Select it and choose **Use project resource** on each form that needs it. Save the project to persist the library and form links.
+4. Place **Function Picker** from Toolbox. Choose its category and default definition in the Inspector. Add a **Function changed** handler name and implement the generated signature in handwritten C#. [Developer reference](AvaloniaDeveloperReference.md)
+5. Right-click workspace tabs to move them to another panel. Splitter widths and panel visibility persist in the Designer profile.
 
 ## Generate and run an application
 
@@ -27,6 +43,8 @@ This tutorial applies to the Avalonia build of PD Designer. The original native 
 5. Choose **Build Windows x64**. Review **Output**, then choose **Run last build**. The same project also builds from the .NET SDK without the Designer.
 
 For more than one window, create a `.pdproject`, add forms, and use the form selector. **Create runnable application** exports the startup form and its related windows as one project. The generated `ProjectForms` class exposes creation and owner/modal helpers for relationships declared in the project file.
+
+To define application shortcuts, select the form and use **Edit application declarations**. Supported declarations generate Avalonia `KeyBinding` entries that call application commands. Designer shortcut preferences belong to the editor session and profile.
 
 ## Open an older design
 

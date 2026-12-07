@@ -167,6 +167,8 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 - Adopt the approved open-source Avalonia Windows and software rendering stack, retaining the certified ProjectPD drawing bridge and mathematical model.
 - Port visual authoring and code-only generation, protect existing applications and documents, and verify generated applications and the Designer on Windows. [Migration architecture](docs/AvaloniaArchitecture.md) · [Designer tutorial](docs/M5DesignerTutorial.md)
+- Refine the Avalonia Designer with scoped, customizable commands, per-user interface and hit-target preferences, and larger pointer targets across workspace and mathematical editing controls.
+- Integrate the verified shared mathematics function package with the visual Function Library, reusable picker, plot and transition resources, diagnostics, and independent C# exports. Restore resource search, exchange, and docked editing in the same refinement.
 - Complete owner desktop acceptance before advancing.
 
 ## Deferred M7 Phase B SDK packaging, distribution, and application integration

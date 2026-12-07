@@ -305,6 +305,13 @@ internal sealed partial class DesignerWindow
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (_closeConfirmed) { return; }
+        if (_cancelResourceDraft is { } cancelDraft)
+        {
+            e.Cancel = true;
+            cancelDraft();
+            Avalonia.Threading.Dispatcher.UIThread.Post(Close, Avalonia.Threading.DispatcherPriority.Background);
+            return;
+        }
         if (!IsDirty && !_busy) { _closeConfirmed = true; return; }
         e.Cancel = true;
         Run(async () =>
@@ -358,26 +365,54 @@ internal sealed partial class DesignerWindow
     }
 
     private async Task<bool> Confirm(string title, string explanation, string accept)
+        => await ConfirmIn(this, title, explanation, accept);
+
+    private async Task<bool> ConfirmIn(Window owner, string title, string explanation, string accept)
     {
         var dialog = Dialog(title, out var panel);
         panel.Children.Add(new TextBlock { Text = explanation, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         panel.Children.Add(DialogButtons(dialog, accept, () => dialog.Close(true)));
-        return await dialog.ShowDialog<bool>(this);
+        return await dialog.ShowDialog<bool>(owner);
     }
 
-    private static Window Dialog(string title, out StackPanel panel)
+    private Window Dialog(string title, out StackPanel panel)
     {
         panel = new StackPanel { Margin = new Avalonia.Thickness(14), Spacing = 10 };
-        return new Window { Title = title, Width = 440, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+        var layout = new LayoutTransformControl
+        {
+            Child = panel, LayoutTransform = new Avalonia.Media.ScaleTransform(_interaction.Scale, _interaction.Scale)
+        };
+        Avalonia.Controls.Documents.TextElement.SetFontSize(layout, _interaction.FontSize);
+        var style = InstallInteractionStyles(layout);
+        UpdateInteractionResources(style);
+        var dialog = new Window { Title = title, Width = 440, SizeToContent = SizeToContent.Height, CanResize = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, RequestedThemeVariant = RequestedThemeVariant,
+            Content = new ScrollViewer { Content = layout } };
+        dialog.Opened += (_, _) =>
+        {
+            var screen = Screens.ScreenFromWindow(this);
+            if (screen is not null)
+            {
+                dialog.MaxWidth = screen.WorkingArea.Width / RenderScaling;
+                dialog.MaxHeight = screen.WorkingArea.Height / RenderScaling * .9;
+                dialog.Width = Math.Min(dialog.Width * _interaction.Scale, dialog.MaxWidth);
+            }
+        };
+        var entry = (dialog, layout, style);
+        _shellDialogs.Add(entry);
+        dialog.Closed += (_, _) => _shellDialogs.Remove(entry);
+        RegisterKeyRouting(dialog);
+        return dialog;
     }
 
-    private static Control DialogButtons(Window dialog, string label, Action accept)
+    private Control DialogButtons(Window dialog, string label, Action accept)
     {
         var buttons = new StackPanel { Spacing = 8, Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var yes = ActionButton(label, accept);
+        BindLocal(dialog, "dialog.accept", accept);
+        BindLocal(dialog, "dialog.cancel", dialog.Close);
+        var yes = CommandButton("dialog.accept", label, accept);
         yes.IsDefault = true;
-        var no = ActionButton("Cancel", dialog.Close);
+        var no = CommandButton("dialog.cancel", "Cancel", dialog.Close);
         no.IsCancel = true;
         buttons.Children.Add(yes);
         buttons.Children.Add(no);

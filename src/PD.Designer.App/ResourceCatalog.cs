@@ -14,7 +14,7 @@ internal static class ResourceCatalog
     internal const string SelectionFilter = "Used by selection";
     internal const string LegacyFilter = "Legacy keys";
 
-    internal static readonly ImmutableArray<string> Categories = ["Paint", "Typography", "Artwork", "Styling", "Plots"];
+    internal static readonly ImmutableArray<string> Categories = ["Paint", "Typography", "Artwork", "Styling", "Plots", "Functions"];
     internal static readonly ImmutableArray<string> Filters = [AllFilter, .. Categories, UnusedFilter, SelectionFilter, LegacyFilter];
 
     /// <summary>Kinds that PD Designer can create from defaults. Images and fonts are imported from files.</summary>
@@ -22,7 +22,7 @@ internal static class ResourceCatalog
     [
         DesignResourceKind.Color, DesignResourceKind.Brush, DesignResourceKind.Typography, DesignResourceKind.VectorArtwork,
         DesignResourceKind.Icon, DesignResourceKind.Appearance, DesignResourceKind.Style, DesignResourceKind.Theme,
-        DesignResourceKind.Graph, DesignResourceKind.Timeline, DesignResourceKind.GridAppearance
+        DesignResourceKind.Graph, DesignResourceKind.Timeline, DesignResourceKind.GridAppearance, DesignResourceKind.Function
     ];
 
     internal static string Category(DesignResourceKind kind) => kind switch
@@ -32,6 +32,7 @@ internal static class ResourceCatalog
         DesignResourceKind.RasterImage or DesignResourceKind.VectorArtwork or DesignResourceKind.Icon => "Artwork",
         DesignResourceKind.Appearance or DesignResourceKind.Style or DesignResourceKind.Theme => "Styling",
         DesignResourceKind.Graph or DesignResourceKind.Timeline or DesignResourceKind.GridAppearance => "Plots",
+        DesignResourceKind.Function => "Functions",
         _ => "Other"
     };
 
@@ -61,6 +62,7 @@ internal static class ResourceCatalog
         DesignResourceKind.Graph => "Curves and scalar functions shown by a Graph editor control.",
         DesignResourceKind.Timeline => "Keyframed channels and regions shown by a Timeline editor control.",
         DesignResourceKind.GridAppearance => "Grid spacing, marks, and colors for Grid layers and plots.",
+        DesignResourceKind.Function => "A reusable mathematical function with exact parameters and a declared domain.",
         _ => ""
     };
 

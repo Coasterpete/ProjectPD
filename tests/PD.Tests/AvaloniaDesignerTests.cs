@@ -121,10 +121,9 @@ public sealed class AvaloniaDesignerTests
             Assert.IsTrue(window.Session.TryApply(new DesignEdit.SetResourceEntry(
                 new(artId, "Rational curve", DesignResourceKind.VectorArtwork, new DesignLiteral<DesignVectorArtwork>(artwork))), out var error), error);
             Task edit = window.EditResource(artId);
-            var dialog = window.OwnedWindows.Single();
-            using var frame = dialog.CaptureRenderedFrame();
+            using var frame = window.CaptureRenderedFrame();
             Assert.IsNotNull(frame);
-            var view = dialog.GetVisualDescendants().OfType<VectorView>().Single();
+            var view = window.GetVisualDescendants().OfType<VectorView>().Single();
             var original = Conic(shape);
             double scale = Math.Min(view.Bounds.Width / artwork.Viewport.Width, view.Bounds.Height / artwork.Viewport.Height);
             Assert.IsGreaterThan(0, scale);
@@ -132,12 +131,13 @@ public sealed class AvaloniaDesignerTests
                 (view.Bounds.Width - artwork.Viewport.Width * scale) / 2 + p.X * scale,
                 (view.Bounds.Height - artwork.Viewport.Height * scale) / 2 + p.Y * scale);
             var newPoint = new Point2D(original.Control.X + 10, original.Control.Y + 5);
-            Point start = view.TranslatePoint(Local(original.Control), dialog)!.Value;
-            Point end = view.TranslatePoint(Local(newPoint), dialog)!.Value;
-            dialog.MouseDown(start, MouseButton.Left);
-            dialog.MouseMove(end, RawInputModifiers.LeftMouseButton);
-            dialog.MouseUp(end, MouseButton.Left);
-            Apply(dialog);
+            var grabOffset = new Vector(9, -3);
+            Point start = view.TranslatePoint(Local(original.Control) + grabOffset, window)!.Value;
+            Point end = view.TranslatePoint(Local(newPoint) + grabOffset, window)!.Value;
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Apply(window);
             await edit;
             var updated = ((DesignLiteral<DesignVectorArtwork>)window.Session.Document.ResourceLibrary[artId].Value).Value;
             var conic = Conic((DesignVectorShape)updated.Root.Children.Single());
@@ -150,9 +150,9 @@ public sealed class AvaloniaDesignerTests
             var brush = new DesignResource(brushId, "Paint", DesignResourceKind.Brush, new DesignLiteral<DesignSolidBrush>(new(color)));
             Assert.IsTrue(window.Session.TryApply(new DesignEdit.SetResourceEntry(brush), out error), error);
             edit = window.EditResource(brushId);
-            dialog = window.OwnedWindows.Single();
+            var dialog = window.OwnedWindows.Single();
             using var swatchFrame = dialog.CaptureRenderedFrame();
-            dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "#12345678";
+            dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.Text == "#010203FF").Text = "#12345678";
             Apply(dialog);
             await edit;
             var updatedBrush = ((DesignLiteral<DesignSolidBrush>)window.Session.Document.ResourceLibrary[brushId].Value).Value;

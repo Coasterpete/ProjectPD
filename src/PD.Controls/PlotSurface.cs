@@ -95,6 +95,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
     internal PlotPresentationOptions? ReferencePresentation { get; set; }
     internal GridAppearance? GridAppearance { get; set; }
     internal PlotNavigationOptions Navigation { get; set; } = new();
+    internal bool UseDesignerKeymap { get; set; }
     internal bool IsEditing => _gesture is not null;
 
     internal void Connect()
@@ -106,7 +107,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         owner.AddHandler(InputElement.PointerWheelChangedEvent, Wheel);
         owner.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Escape && Cancel()) { e.Handled = true; }
+            if (!UseDesignerKeymap && e.Key == Key.Escape && Cancel()) { e.Handled = true; }
         });
     }
 
@@ -243,8 +244,9 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         if (!frame.Contains(local)) { return; }
         var kind = e.GetCurrentPoint(owner).Properties.PointerUpdateKind;
         bool pan = kind == PointerUpdateKind.MiddleButtonPressed;
-        if (!pan && (kind != PointerUpdateKind.LeftButtonPressed || !choose(local))) { return; }
+        if (!pan && kind != PointerUpdateKind.LeftButtonPressed) { return; }
         _ = owner.TryFocus();
+        if (!pan && !choose(local)) { return; }
         Vector2D grab = default;
         if (!pan && anchor?.Invoke(frame.ToGraph(local)) is { } held)
         {
@@ -252,7 +254,8 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
             if (double.IsFinite(at.X) && double.IsFinite(at.Y)) { grab = new(at.X - local.X, at.Y - local.Y); }
         }
         var edit = pan ? null : WorkspaceEditing.Begin(editDescription, read(), read, write, sink());
-        _gesture = new(e.Pointer, frame, local, grab, edit);
+        _gesture = new(e.Pointer, frame, local, grab, edit,
+            pan ? PointerUpdateKind.MiddleButtonReleased : PointerUpdateKind.LeftButtonReleased);
         e.Pointer.Capture(owner);
         e.Handled = true;
     }
@@ -267,7 +270,8 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
 
     private void Released(object? sender, PointerReleasedEventArgs e)
     {
-        if (_gesture is not { } gesture || e.Pointer != gesture.Pointer) { return; }
+        if (_gesture is not { } gesture || e.Pointer != gesture.Pointer ||
+            e.GetCurrentPoint(owner).Properties.PointerUpdateKind != gesture.ReleaseKind) { return; }
         var position = e.GetPosition(owner);
         Move(new(position.X, position.Y), e.KeyModifiers);
         Finish(true);
@@ -285,6 +289,11 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         if (_gesture is not { } gesture) { return; }
         if (gesture.Edit is { } edit)
         {
+            if (local == gesture.Start)
+            {
+                edit.Update(edit.Original);
+                return;
+            }
             Point2D point = gesture.Frame.ToGraph(new(local.X + gesture.Grab.X, local.Y + gesture.Grab.Y));
             if (!modifiers.HasFlag(KeyModifiers.Shift)) { point = SnapPoint(point); }
             if (reportEdit is null) { edit.Update(move(edit.Original, point)); }
@@ -400,7 +409,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
     }
 
     private sealed record Gesture(IPointer Pointer, PlotFrame Frame, Point2D Start, Vector2D Grab,
-        EditTransaction<T>? Edit);
+        EditTransaction<T>? Edit, PointerUpdateKind ReleaseKind);
 }
 
 internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, object? Token, Rect2D Content)

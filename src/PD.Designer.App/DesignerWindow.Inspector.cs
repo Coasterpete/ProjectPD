@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using PD.Rendering;
+using PD.Geometry;
 using PD.Serialization;
 
 namespace PD.Designer.App;
@@ -29,17 +30,27 @@ internal sealed partial class DesignerWindow
         {
             var label = new TextBlock { Text = row.DisplayName, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.35*,Auto") };
-            Add(grid, label, 0, 0);
             if (row.Note is not null) { ToolTip.SetTip(label, row.Note); }
             Control editor = MakePropertyEditor(inspection, row);
             editor.IsEnabled = !row.IsReadOnly;
-            Add(grid, editor, 1, 0);
+            if (editor is CheckBox)
+            {
+                Grid.SetColumnSpan(editor, 2);
+                Add(grid, editor, 0, 0);
+            }
+            else
+            {
+                Add(grid, label, 0, 0);
+                Add(grid, editor, 1, 0);
+            }
             if (row.IsLocal && !row.IsReadOnly && row.Id != "designer/client-size")
             {
-                var clear = ActionButton("Reset", () =>
+                void Reset()
                 {
                     if (!inspection.TryClearLocalValue(row.Id, out string? error) && error is not null) { Report(error); }
-                });
+                }
+                BindLocal(grid, "inspector.reset", Reset);
+                var clear = CommandButton("inspector.reset", "Reset", Reset);
                 Add(grid, clear, 2, 0);
             }
             rows.Children.Add(grid);
@@ -64,13 +75,18 @@ internal sealed partial class DesignerWindow
         }
         if (window)
         {
-            _inspector.Children.Add(ActionButton("Edit application declarations…", () => Run(() =>
-                EditJson("Application declarations", typeof(DesignFormFeatures), _session.Document.Features,
-                    value => Apply(new DesignEdit.SetFormFeatures((DesignFormFeatures)value!))))));
+            _inspector.Children.Add(CommandButton("application.declarations"));
         }
         else if (_session.Realization.Model.Get(id).Element is { TypeId: "pd.graph-editor" or "pd.timeline-editor" } element)
         {
             _inspector.Children.Add(PlotResourcePicker(element));
+        }
+        if (!window && !TransitionProperties(id).IsEmpty)
+        {
+            Action open = () => Run(() => EditTransitions(id));
+            var command = CommandButton("animation.transitions", "Control transitions…", open);
+            BindLocal(command, "animation.transitions", open);
+            _inspector.Children.Add(command);
         }
     }
 
@@ -83,7 +99,9 @@ internal sealed partial class DesignerWindow
         }
         if (type == typeof(bool) && row.ValueType == type)
         {
-            var toggle = new CheckBox { IsChecked = row.Value as bool? };
+            var toggle = new CheckBox { IsChecked = row.Value as bool?, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new TextBlock { Text = row.DisplayName, TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsHitTestVisible = false } };
+            if (row.Note is not null) { ToolTip.SetTip(toggle, row.Note); }
             toggle.IsCheckedChanged += (_, _) => Commit(toggle.IsChecked == true);
             return toggle;
         }
@@ -95,7 +113,46 @@ internal sealed partial class DesignerWindow
         }
         if (type == typeof(string))
         {
+            if (row.Id.StartsWith("resource/", StringComparison.Ordinal) &&
+                inspection.GetProperties().FirstOrDefault(value => value.Id == row.Id["resource/".Length..]) is { } target)
+            {
+                var resources = _session.Realization.Model.Resources;
+                string[] choices = [.. resources.Entries.Values.Where(entry =>
+                {
+                    try { return resources.Resolve(new DesignResourceIdReference(entry.Id), target.ValueType) is not null; }
+                    catch (DesignRejection) { return false; }
+                }).Select(entry => entry.Name)
+                    .Concat(_session.Document.Resources.Where(entry => entry.Value.LiteralType is { } stored &&
+                        target.ValueType.IsAssignableFrom(stored)).Select(entry => entry.Key)).Order(StringComparer.Ordinal)];
+                if (choices.Length > 0)
+                {
+                    var combo = new ComboBox { ItemsSource = new[] { "Use local value" }.Concat(choices).ToArray(),
+                        SelectedIndex = Array.IndexOf(choices, row.Value as string) + 1 };
+                    combo.SelectionChanged += (_, _) =>
+                    {
+                        if (combo.SelectedIndex > 0) { Commit(choices[combo.SelectedIndex - 1]); }
+                        else if (combo.SelectedIndex == 0 && row.IsLocal &&
+                            !inspection.TrySetLocalValue(target.Id, target.Value, out var error) && error is not null) { Report(error); }
+                    };
+                    return combo;
+                }
+            }
             return DraftText((string?)row.Value ?? "", value => Commit(value));
+        }
+        if (type == typeof(FunctionDefinition))
+        {
+            async Task EditFunction()
+            {
+                var initial = row.Value as FunctionDefinition ?? FunctionDefinition.Default(FunctionKind.Linear);
+                if (await ChooseFunction(this, initial, allowLinks: true) is not { } selected || _session.SelectedIds.Length != 1) { return; }
+                DesignValue value = selected.Id is Guid id
+                    ? new DesignResourceIdReference(id) : new DesignLiteral<FunctionDefinition>(selected.Definition);
+                Apply(new DesignEdit.SetProperty(_session.SelectedIds[0], row.Id, value));
+            }
+            Action edit = () => Run(EditFunction);
+            var chooser = CommandButton("resource.functionEdit", "Function Library…", edit);
+            BindLocal(chooser, "resource.functionEdit", edit);
+            return chooser;
         }
         if (type == typeof(double) || type == typeof(int) || type == typeof(ColorRgba32))
         {
@@ -114,8 +171,15 @@ internal sealed partial class DesignerWindow
                 else { Report($"Enter a valid {row.DisplayName} value."); }
             });
         }
-        return ActionButton(row.Value is null ? "Set…" : "Edit…", () => Run(() => EditJson(row.DisplayName, row.ValueType, row.Value, Commit)));
+        void Edit() => Run(() => EditJson(row.DisplayName, row.ValueType, row.Value, Commit));
+        var button = CommandButton("inspector.edit", row.Value is null ? "Set…" : "Edit…", Edit);
+        BindLocal(button, "inspector.edit", Edit);
+        return button;
     }
+
+    private Task EditApplicationDeclarations() =>
+        EditJson("Application declarations", typeof(DesignFormFeatures), _session.Document.Features,
+            value => Apply(new DesignEdit.SetFormFeatures((DesignFormFeatures)value!)));
 
     private TextBox DraftText(string original, Action<string> commit)
     {
@@ -156,7 +220,7 @@ internal sealed partial class DesignerWindow
     private async Task EditJson(string title, Type type, object? value, Action<object?> commit)
     {
         var assets = new BinaryAssets(_assets);
-        var codec = new ValueCodec(assets, advanced: true, phaseB: true, phaseC: true, phaseD: true, phaseE: true);
+        var codec = new ValueCodec(assets, advanced: true, phaseB: true, phaseC: true, phaseD: true, phaseE: true, phaseF: true);
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true, MaxDepth = FormatRules.MaximumJsonDepth }))
         {

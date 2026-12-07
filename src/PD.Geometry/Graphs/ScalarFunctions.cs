@@ -43,7 +43,12 @@ public sealed class CustomScalarFunction : IScalarFunction
         new(Kernel.Evaluate(coordinate, (KernelSide)side));
 }
 
-public enum EasingKind { Linear, Quadratic, Cubic, Quartic, Quintic, Sine, Cosine, Plateau, Custom }
+public enum EasingKind
+{
+    Linear = 0, Quadratic = 1, Cubic = 2, Quartic = 3, Quintic = 4, Sine = 5, Cosine = 6, Plateau = 7, Custom = 8,
+    Exponential = 9, Circular = 10, Back = 11, Elastic = 12, Bounce = 13,
+    CubicSmoothstep = 14, QuinticSmootherstep = 15, SmoothShoulder = 16
+}
 public enum EasingDirection { In, Out, InOut }
 
 public sealed class EasingFunction : IScalarFunction
@@ -202,6 +207,7 @@ internal static class GraphNumerics
         RiseHoldFallEnvelope envelope => envelope.Kernel,
         FunctionSegment segment => segment.Kernel,
         PiecewiseScalarFunction piecewise => piecewise.Kernel,
+        MathematicalScalarFunction mathematical => mathematical.Function.Kernel,
         _ => new FunctionBridge(function)
     };
 

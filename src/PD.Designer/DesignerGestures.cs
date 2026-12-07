@@ -24,6 +24,8 @@ public sealed partial class DesignerSurface
     private Gesture? _gesture;
     private GestureDraft? _draft;
     private Rect2D? _marquee;
+    internal bool HasActiveGesture => _gesture is not null;
+    internal double ResizeHandleHitRadius { get; set; } = HandleSize / 2 + 2;
 
     /// <summary>
     /// Starts placing a new control from a toolbox press. The surface captures the pointer, previews the drop while the
@@ -34,7 +36,7 @@ public sealed partial class DesignerSurface
         _session.VerifyLive();
         ArgumentNullException.ThrowIfNull(press);
         if (Mode != DesignerMode.Design || !_session.Registry.TryGet(typeId, out _) ||
-            !press.GetCurrentPoint(this).Properties.IsLeftButtonPressed) { return false; }
+            press.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) { return false; }
         return Begin(press, GestureKind.Toolbox, typeId: typeId);
     }
 
@@ -58,6 +60,14 @@ public sealed partial class DesignerSurface
         if (point.Properties.PointerUpdateKind == PointerUpdateKind.MiddleButtonPressed)
         {
             Begin(args, GestureKind.Pan);
+            return;
+        }
+        if (point.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed)
+        {
+            _session.Realization.EnsureLayout();
+            Focus();
+            Guid contextTarget = Hit(ToDocument(local)) ?? _session.Document.Window.Id;
+            if (!_session.SelectedIds.Contains(contextTarget)) { _session.TrySelect([contextTarget]); }
             return;
         }
         if (point.Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) { return; }
@@ -144,6 +154,8 @@ public sealed partial class DesignerSurface
     {
         base.OnPointerReleased(args);
         if (_gesture is not { } gesture || !ReferenceEquals(args.Pointer, gesture.Pointer)) { return; }
+        var released = gesture.Kind == GestureKind.Pan ? PointerUpdateKind.MiddleButtonReleased : PointerUpdateKind.LeftButtonReleased;
+        if (args.GetCurrentPoint(this).Properties.PointerUpdateKind != released) { return; }
         CompleteGesture(Surface(args.GetPosition(this)), args.KeyModifiers);
         args.Handled = true;
     }
@@ -344,6 +356,21 @@ public sealed partial class DesignerSurface
             drop.Properties.SetItems(drop.InitialProperties)), drop);
     }
 
+    internal DesignEdit? CreateToolboxInsert(string typeId)
+    {
+        if (Mode != DesignerMode.Design || _gesture is not null) { return null; }
+        _session.Realization.EnsureLayout();
+        var design = _session.Realization;
+        var size = design.ViewportSize;
+        var point = new Point2D(Math.Min(64, size.Width / 2), Math.Min(64, size.Height / 2));
+        if (_session.SelectedIds.Length == 1 && design.Visuals.TryGetValue(_session.SelectedIds[0], out var target))
+        {
+            var bounds = design.GetClippedBounds(target, DesignRealization.LocalBounds(target));
+            if (bounds.Width > 0 && bounds.Height > 0) { point = new(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2); }
+        }
+        return MakeDrop(point, typeId, bypass: false)?.Edit;
+    }
+
     private GestureDraft? MoveDraft(Gesture gesture, Point2D start, Point2D end, bool bypass, bool reparent)
     {
         var design = _session.Realization;
@@ -476,6 +503,46 @@ public sealed partial class DesignerSurface
         return new DesignEdit.Batch("Align controls", edits.ToImmutable());
     }
 
+    internal DesignEdit? CreateDistributionEdit(bool horizontal)
+    {
+        var selection = _session.SelectedIds;
+        if (selection.Length < 3 || !TryCanvasSelection(selection, out var canvas)) { return null; }
+        var design = _session.Realization;
+        design.EnsureLayout();
+        var items = new List<(Guid Id, double Start, double Extent)>();
+        foreach (Guid id in selection)
+        {
+            if (!DesignPlacement.TryBounds(design, design.Visuals[id], canvas, out var bounds)) { return null; }
+            items.Add(horizontal ? (id, bounds.X, bounds.Width) : (id, bounds.Y, bounds.Height));
+        }
+        var ordered = items.OrderBy(item => item.Start).ToArray();
+        double gap = (ordered[^1].Start - ordered[0].Start - ordered[..^1].Sum(item => item.Extent)) / (ordered.Length - 1);
+        double position = ordered[0].Start + ordered[0].Extent + gap;
+        var edits = ImmutableArray.CreateBuilder<DesignEdit>();
+        foreach (var item in ordered[1..^1])
+        {
+            double offset = position - item.Start;
+            AddCanvasOffset(edits, item.Id, horizontal ? new(offset, 0) : new(0, offset));
+            position += item.Extent + gap;
+        }
+        return edits.Count > 0 ? new DesignEdit.Batch("Distribute controls", edits.ToImmutable()) : null;
+    }
+
+    internal DesignEdit? CreateResizeEdit(bool horizontal, double delta)
+    {
+        if (_gesture is not null || _session.SelectedIds.Length != 1) { return null; }
+        Guid id = _session.SelectedIds[0];
+        _session.Realization.EnsureLayout();
+        foreach (var handle in Handles(id))
+        {
+            if ((horizontal && handle is { X: 1, Y: 0 }) || (!horizontal && handle is { X: 0, Y: 1 }))
+            {
+                return Resize(id, handle, horizontal ? new(delta, 0) : new(0, delta), bypass: true)?.Edit;
+            }
+        }
+        return null;
+    }
+
     internal DesignEdit.Duplicate CreateDuplicateEdit()
     {
         const double offset = 16;
@@ -503,11 +570,17 @@ public sealed partial class DesignerSurface
             !design.TryConvertPoint(null, visual, start, out var startLocal) ||
             !design.TryConvertPoint(null, visual, end, out var endLocal)) { return null; }
 
+        return Resize(gesture.Id, handle, endLocal - startLocal, bypass);
+    }
+
+    private GestureDraft? Resize(Guid id, ResizeHandle handle, Vector2D delta, bool bypass)
+    {
+        var design = _session.Realization;
+        var visual = design.Visuals[id];
         var old = DesignRealization.LocalBounds(visual);
-        Vector2D delta = endLocal - startLocal;
         double width = old.Width + handle.X * delta.X;
         double height = old.Height + handle.Y * delta.Y;
-        var node = design.Model.Get(gesture.Id);
+        var node = design.Model.Get(id);
         var canvas = node.Slot.Layout == DesignLayoutKind.Canvas ? (Canvas)design.Visuals[node.ParentId] : null;
         if (!bypass && _options.SnapToGrid)
         {
@@ -523,11 +596,11 @@ public sealed partial class DesignerSurface
         var edits = ImmutableArray.CreateBuilder<DesignEdit>();
         if (handle.X != 0 && width != old.Width)
         {
-            edits.Add(new DesignEdit.SetProperty(gesture.Id, BuiltInDesignControls.Width, new DesignLiteral<double?>(width)));
+            edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Width, new DesignLiteral<double?>(width)));
         }
         if (handle.Y != 0 && height != old.Height)
         {
-            edits.Add(new DesignEdit.SetProperty(gesture.Id, BuiltInDesignControls.Height, new DesignLiteral<double?>(height)));
+            edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Height, new DesignLiteral<double?>(height)));
         }
         if (canvas is not null && (left != 0 || top != 0) &&
             design.TryConvertPoint(visual, canvas, default, out var origin) &&
@@ -536,12 +609,12 @@ public sealed partial class DesignerSurface
             Vector2D shift = anchor - origin;
             if (shift.X != 0)
             {
-                edits.Add(new DesignEdit.SetProperty(gesture.Id, BuiltInDesignControls.Left,
+                edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Left,
                     new DesignLiteral<double>(CanvasLeft(visual) + shift.X)));
             }
             if (shift.Y != 0)
             {
-                edits.Add(new DesignEdit.SetProperty(gesture.Id, BuiltInDesignControls.Top,
+                edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Top,
                     new DesignLiteral<double>(CanvasTop(visual) + shift.Y)));
             }
         }
@@ -597,9 +670,9 @@ public sealed partial class DesignerSurface
     protected override void OnKeyDown(KeyEventArgs args)
     {
         base.OnKeyDown(args);
-        if (args.Handled || Mode != DesignerMode.Design) { return; }
+        if (args.Handled || Mode != DesignerMode.Design || UseDesignerKeymap) { return; }
         if (args.Key == AKey.Escape && CancelGesture()) { args.Handled = true; return; }
-        if (UseDesignerKeymap || _gesture is not null || args.KeyModifiers != AKeyModifiers.None) { return; }
+        if (_gesture is not null || args.KeyModifiers != AKeyModifiers.None) { return; }
         Vector2D direction = args.Key switch
         {
             AKey.Left => new(-1, 0),
@@ -627,7 +700,7 @@ public sealed partial class DesignerSurface
 
     private ResizeHandle? TryFindHandle(Guid id, Point2D surfacePoint)
     {
-        double radius = HandleExtent / 2 + 2;
+        double radius = ResizeHandleHitRadius;
         ResizeHandle? nearest = null;
         double distance = double.PositiveInfinity;
         foreach (var handle in Handles(id))

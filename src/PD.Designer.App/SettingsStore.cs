@@ -127,13 +127,13 @@ internal sealed class SettingsStore
     internal JsonObject ReadImport(string path) => Read(path) is { } file && file.Version == 1
         ? (JsonObject)file.Entries.DeepClone() : throw new FormatException($"Choose a version 1 {_format} file.");
 
-    internal void Export(string path)
+    internal void Export(string path, JsonObject? entries = null)
     {
         if (string.Equals(Path.GetFullPath(path), _path, StringComparison.OrdinalIgnoreCase))
         {
             throw new IOException("Choose a destination outside the active settings file.");
         }
-        Write(Path.GetFullPath(path), new JsonObject { ["format"] = _format, ["version"] = _loadedVersion, ["entries"] = Entries() });
+        Write(Path.GetFullPath(path), new JsonObject { ["format"] = _format, ["version"] = entries is null ? _loadedVersion : 1, ["entries"] = entries ?? Entries() });
     }
 
     internal void Save()

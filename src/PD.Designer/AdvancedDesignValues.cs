@@ -10,7 +10,7 @@ namespace PD.Designer;
 public enum DesignResourceKind
 {
     Color, Brush, Font, Typography, RasterImage, VectorArtwork, Icon,
-    Appearance, Style, Theme, Graph, Timeline, GridAppearance
+    Appearance, Style, Theme, Graph, Timeline, GridAppearance, Function
 }
 
 public sealed record DesignResource(
@@ -94,6 +94,8 @@ public abstract record DesignGraphSeries(string Id, DesignPlotStroke Appearance)
 }
 public abstract record DesignScalarFunction
 {
+    public sealed record Mathematical(FunctionDefinition Value) : DesignScalarFunction;
+    public sealed record Resource(Guid Id) : DesignScalarFunction;
     public sealed record Easing(EasingFunction Value) : DesignScalarFunction;
     public sealed record Envelope(RiseHoldFallEnvelope Value) : DesignScalarFunction;
     public sealed record Spline(SplineDefinition Definition, ImmutableArray<double> Coefficients)
@@ -124,7 +126,11 @@ public sealed record DesignGraph(DesignPlotView View, ImmutableArray<DesignGraph
 }
 public sealed record DesignTimelineChannel(
     string Id, string Name, ImmutableArray<TimelineKey> Keys,
-    ImmutableArray<TimelineRegion> Regions, DesignPlotStroke Appearance);
+    ImmutableArray<TimelineRegion> Regions, DesignPlotStroke Appearance)
+{
+    public ImmutableArray<DesignTimelineFunction>? Functions { get; init; }
+}
+public sealed record DesignTimelineFunction(string ItemId, bool IsRegion, DesignScalarFunction Function);
 public sealed record DesignTimeline(DesignPlotView View, ImmutableArray<DesignTimelineChannel> Channels)
 {
     public DesignSharedRegions? SharedRegions { get; init; }

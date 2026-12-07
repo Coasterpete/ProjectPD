@@ -218,7 +218,12 @@ internal static class BuiltInDesignControls
             [P<double>("item-height", "Item height", 24, Preserved("Avalonia tree items size to their content and style."), Extent),
              P<double>("indentation", "Indentation", 16, Preserved("Set by the Avalonia tree view theme."), Extent)], events: [SelectionChanged()]),
         Make<GraphEditor>("graph-editor", "GraphEditor", "Editors", new(275, 185), Plot),
-        Make<TimelineEditor>("timeline-editor", "TimelineEditor", "Editors", new(280, 180), Plot)
+        Make<TimelineEditor>("timeline-editor", "TimelineEditor", "Editors", new(280, 180), Plot),
+        Make<FunctionPicker>("function-picker", "Function Picker", "Editors", new(640, 430),
+            [P("function", "Function", FunctionDefinition.Default(FunctionKind.Linear), Member("Definition"),
+                value => value is FunctionDefinition definition && FunctionPicker.IsValid(definition)),
+             P("function-category", "Function category", FunctionPickerCategory.All, Member("Category"))],
+            events: [Event("function-changed", "Function changed", "DefinitionChanged", typeof(FunctionSelectionEventArgs))])
     ];
 
     internal static bool Applies(string id, DesignLayoutKind layout) => id switch

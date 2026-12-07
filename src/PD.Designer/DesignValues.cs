@@ -24,7 +24,7 @@ internal static class DesignValues
         typeof(Rect2D), typeof(Path2D), typeof(Curve2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
         typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>),
         typeof(ImmutableArray<string>), typeof(ControlTemplate), typeof(ControlIcon), typeof(FontFace), typeof(FontDescription),
-        typeof(TimeSpan), typeof(GridAppearance), typeof(NumericPresentation), typeof(PlotPresentationOptions)
+        typeof(TimeSpan), typeof(GridAppearance), typeof(NumericPresentation), typeof(PlotPresentationOptions), typeof(FunctionDefinition)
     ];
 
     internal static readonly DesignSlotDescriptor WindowSlot = new(

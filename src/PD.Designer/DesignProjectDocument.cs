@@ -21,7 +21,10 @@ public sealed record DesignBinding(Guid TargetId, string PropertyId, string Sour
 public sealed record DesignCommand(Guid TargetId, string CommandId, DesignValue? Parameter = null);
 public sealed record DesignShortcut(Guid? ScopeId, string CommandId, ShortcutGesture Gesture,
     DesignValue? Parameter = null, bool AllowRepeat = false, bool AllowInTextEditor = false);
-public sealed record DesignTransition(Guid TargetId, string PropertyId, TransitionOptions Options);
+public sealed record DesignTransition(Guid TargetId, string PropertyId, TransitionOptions Options)
+{
+    public DesignScalarFunction? Function { get; init; }
+}
 public sealed record DesignInspectionRow(string Id, string Label, DesignValue SampleValue);
 public sealed record DesignInspectionConnection(Guid TargetId, string SourceId, ImmutableArray<DesignInspectionRow> SampleRows);
 public sealed record DesignCaptionButton(Guid TargetId, WindowCaptionAction Action);

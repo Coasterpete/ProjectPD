@@ -55,6 +55,12 @@ internal static class DesignResourceEdits
         {
             ResourceLibrary = library,
             ThemeId = document.ThemeId is Guid theme ? reference(theme, windowUse with { Path = "theme" }) : null,
+            Features = document.Features with
+            {
+                Transitions = Map(document.Features.Transitions, (transition, _) => transition.Function is { } function
+                    ? transition with { Function = Scalar(function,
+                        new(DesignResourceOwnerKind.Element, transition.TargetId, $"transitions/{transition.PropertyId}"), 1) } : transition)
+            },
             Window = window with
             {
                 Properties = MapValues(window.Properties, windowUse),
@@ -137,7 +143,10 @@ internal static class DesignResourceEdits
                         return series switch
                         {
                             DesignGraphSeries.Parametric parametric => parametric with { Appearance = stroke },
-                            DesignGraphSeries.Scalar scalar => scalar with { Appearance = stroke },
+                            DesignGraphSeries.Scalar scalar => scalar with
+                            {
+                                Appearance = stroke, Function = Scalar(scalar.Function, Child($"series/{index}/function", owner), 1)
+                            },
                             _ => throw new DesignRejection("Unknown graph series.")
                         };
                     })
@@ -147,7 +156,11 @@ internal static class DesignResourceEdits
                     View = View(timeline.View, owner),
                     SharedRegions = Shared(timeline.SharedRegions, owner),
                     Channels = Map(timeline.Channels, (channel, index) => channel with
-                        { Appearance = Stroke(channel.Appearance, $"channels/{index}", owner) })
+                    {
+                        Appearance = Stroke(channel.Appearance, $"channels/{index}", owner),
+                        Functions = channel.Functions is { } functions ? Map(functions, (entry, function) =>
+                            entry with { Function = Scalar(entry.Function, Child($"channels/{index}/functions/{function}", owner), 1) }) : null
+                    })
                 }),
                 _ => value
             };
@@ -167,8 +180,27 @@ internal static class DesignResourceEdits
         DesignSharedRegions? Shared(DesignSharedRegions? shared, DesignResourceUse owner) => shared is null ? null : shared with
         {
             Channels = Map(shared.Channels, (channel, index) => channel with
-                { Appearance = Stroke(channel.Appearance, $"sharedRegions/channels/{index}", owner) })
+            {
+                Appearance = Stroke(channel.Appearance, $"sharedRegions/channels/{index}", owner),
+                Functions = Map(channel.Functions, (function, region) =>
+                    Scalar(function, Child($"sharedRegions/channels/{index}/functions/{region}", owner), 1))
+            })
         };
+
+        DesignScalarFunction Scalar(DesignScalarFunction function, DesignResourceUse owner, int depth)
+        {
+            if (depth > 64) { throw new DesignRejection("The scalar definition is too deeply nested."); }
+            return function switch
+            {
+                DesignScalarFunction.Resource resource => resource with { Id = reference(resource.Id, owner) },
+                DesignScalarFunction.Segment segment => segment with { Function = Scalar(segment.Function, owner, depth + 1) },
+                DesignScalarFunction.Restriction restriction => restriction with { Function = Scalar(restriction.Function, owner, depth + 1) },
+                DesignScalarFunction.Remap remap => remap with { Function = Scalar(remap.Function, owner, depth + 1) },
+                DesignScalarFunction.Piecewise pieces => pieces with { Segments = Map(pieces.Segments, (piece, index) =>
+                    Scalar(piece, Child($"segments/{index}", owner), depth + 1)) },
+                _ => function
+            };
+        }
 
         DesignPlotView View(DesignPlotView view, DesignResourceUse owner) => view with
         {

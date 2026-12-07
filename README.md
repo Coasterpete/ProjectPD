@@ -6,11 +6,15 @@ ProjectPD is a Windows-first C# framework for mathematical interfaces and visual
 
 Open a form or start with the empty Canvas, then drag controls from **Toolbox** onto the artboard. Use **Hierarchy**, **Properties and events**, and **Resources** to author the interface. **Preview** runs an independent realization of the design with interactive controls. The **Generated C#** pane updates with the design. Create an application with **Code > Create runnable application**, then use **Build Windows x64** and **Run last build** as separate actions.
 
+Use **Preferences > Keyboard shortcuts** to assign, reassign, or exchange Designer keymaps. **Preferences > Interface** lets you adjust interface scale, font size, density, toolbar targets, handle selection radii, and splitter hit width. Both sets of preferences apply during the current session and persist per user.
+
+Open **Resources > Function Library** to browse, preview and save exact mathematical definitions. Assign them to graph series, timeline segments or regions, and supported control transitions. Toolbox includes **Function Picker** for authored applications. Resource Manager searches and exchanges resource libraries.
+
 The Designer reads older `.pdform` versions and reports preserved values with limited Avalonia equivalents in **Output**. Save an older standalone form as a new file. Existing native exports and desktop binaries are preserved at the legacy baseline and in their original output folders. [Designer tutorial](docs/M5DesignerTutorial.md) · [Developer reference](docs/AvaloniaDeveloperReference.md) · [Migration architecture](docs/AvaloniaArchitecture.md)
 
 ## Build and test
 
-Use the .NET 10 SDK or later on Windows. The exact QuantumDynamix.Mathematics package must be available from the existing package cache or approved local feed.
+Use the .NET 10 SDK or later on Windows. Restore QuantumDynamix.Mathematics `0.1.1-functions.1` from the approved local feed or a cache seeded from that feed. [Mathematics handoff](https://github.com/Coasterpete/QuantumDynamixLib/blob/34ffcdd2360697f156ecca13cbd78e5b9848fd74/docs/ProjectPDMathematicsHandoff.md)
 
 ```powershell
 dotnet build ProjectPD.slnx -c Release

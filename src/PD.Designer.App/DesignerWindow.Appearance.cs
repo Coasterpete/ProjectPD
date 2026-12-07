@@ -53,13 +53,12 @@ internal sealed partial class DesignerWindow
         {
             _interface.Resources["SystemAccentColor"] = AvaloniaRealization.ToColor(accent.Color);
         }
-        TextElement.SetFontFamily(_interface, new FontFamily("avares://PD.Designer.App/Assets/Fonts#Overpass Mono"));
-        if (_customAppearance?.Get("Heading", notices) is ShellFont font)
+        var family = new FontFamily((_customAppearance?.Get("Heading", notices) as ShellFont)?.Family ??
+            "avares://PD.Designer.App/Assets/Fonts#Overpass Mono");
+        foreach (Control root in _shellFontRoots)
         {
-            TextElement.SetFontFamily(_interface, new FontFamily(font.Family));
-            TextElement.SetFontSize(_interface, font.Size);
+            TextElement.SetFontFamily(root, family);
         }
-        else { _interface.ClearValue(TextElement.FontSizeProperty); }
 
         if (_surface is not null)
         {

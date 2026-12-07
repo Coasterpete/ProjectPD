@@ -202,7 +202,7 @@ public sealed partial class CSharpFormGenerator(DesignControlRegistry registry)
             if (document.Window.Content is { } content) { Reserve(content); }
             ReserveHandwrittenMembers();
             if (document.Window.Content is { } root) { Collect(root, DesignValues.WindowSlot); }
-            _codec = new ValueCodec(_binary, advanced: true, phaseB: true, phaseC: true, phaseD: true, phaseE: true);
+            _codec = new ValueCodec(_binary, advanced: true, phaseB: true, phaseC: true, phaseD: true, phaseE: true, phaseF: true);
             PrepareLibrary();
 
             var body = new SourceWriter();

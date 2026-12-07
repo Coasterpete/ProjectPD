@@ -22,6 +22,7 @@ internal static class ScalarPlotCertificates
     internal static ScalarPlotErrorBound? Create(IScalarFunction function) => function switch
     {
         ScalarSpline spline => Spline(spline),
+        MathematicalScalarFunction mathematical => span => SharedBound(mathematical.Function, span),
         ScalarRegion region => Create(region.Function),
         ScalarDomainMap map => Map(map),
         RiseHoldFallEnvelope envelope => span => Envelope(envelope, span),
@@ -35,13 +36,33 @@ internal static class ScalarPlotCertificates
     internal static bool SupportsBound(IScalarFunction function) => function switch
     {
         ScalarSpline or RiseHoldFallEnvelope or EasingFunction { Kind: not EasingKind.Custom } or PiecewiseScalarFunction.HermiteSpan => true,
+        MathematicalScalarFunction mathematical => mathematical.Function.Enclose(mathematical.Domain.Minimum, mathematical.Domain.Maximum) is not null,
         ScalarRegion region => SupportsBound(region.Function),
         ScalarDomainMap map => SupportsBound(map.Function),
         PiecewiseScalarFunction pieces => pieces.Segments.All(SupportsBound),
         FunctionSegment { Function: EasingFunction { Kind: not EasingKind.Custom } } => true,
+        FunctionSegment { Function: MathematicalScalarFunction } segment => SupportsBound(segment.Function),
         FunctionSegment { Scale: 0 } segment => HasImmutableEvaluation(segment),
         _ => false
     };
+
+    private static double? SharedBound(MathFunction function, ParameterInterval span)
+    {
+        double first = function.Evaluate(span.Minimum, MathEvaluationSide.Right).Value;
+        double last = function.Evaluate(span.Maximum, MathEvaluationSide.Left).Value;
+        double low = Math.Min(first, last), high = Math.Max(first, last);
+        // The inward endpoint values are already known. Enclose the remaining binary64 arguments
+        // separately so discontinuous point values on an adjacent span do not enter this bound.
+        double left = Math.BitIncrement(span.Minimum), right = Math.BitDecrement(span.Maximum);
+        if (left <= right)
+        {
+            if (function.Enclose(left, right) is not { } range) { return null; }
+            low = Math.Min(low, range.Lower);
+            high = Math.Max(high, range.Upper);
+        }
+        double bound = IntervalInput.Difference(high, low).High;
+        return double.IsFinite(bound) ? bound : null;
+    }
 
     private static ScalarPlotErrorBound? Map(ScalarDomainMap map)
     {
@@ -121,6 +142,11 @@ internal static class ScalarPlotCertificates
     private static ScalarPlotErrorBound? Segment(FunctionSegment segment)
     {
         if (segment.Scale == 0) { return _ => 0; }
+        if (segment.Function is MathematicalScalarFunction or EasingFunction { Kind: >= EasingKind.Exponential })
+        {
+            var shared = new MathFunction(segment.Kernel);
+            return span => SharedBound(shared, span);
+        }
         if (segment.Function is not EasingFunction { Kind: not EasingKind.Custom } easing) { return null; }
         return span =>
         {
@@ -137,6 +163,7 @@ internal static class ScalarPlotCertificates
     }
 
     private static double? Easing(EasingFunction easing, ParameterInterval span) =>
+        easing.Kind >= EasingKind.Exponential ? SharedBound(new MathFunction(easing.Kernel), span) :
         EasingSecondDerivative(easing) is double second
             ? Chord(easing, span, second, IntervalInput.Difference(span.Maximum, span.Minimum), 1,
                 x => EncloseEasing(easing, x.AsInterval()))

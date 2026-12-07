@@ -16,65 +16,76 @@ namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
+    private readonly StackPanel _resourceRows = new() { Spacing = 6 };
+    private readonly TextBox _resourceSearch = new() { PlaceholderText = "Search resources" };
+    private readonly ComboBox _resourceFilter = new() { ItemsSource = ResourceCatalog.Filters, SelectedIndex = 0 };
+
     private void RefreshResources()
     {
-        _resources.Children.Clear();
-        var menu = new ComboBox { ItemsSource = ResourceCatalog.Creatable, SelectedIndex = 0 };
-        var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-        actions.Children.Add(menu);
-        actions.Children.Add(ActionButton("New", () => Run(async () =>
+        if (_resources.Children.Count == 0)
         {
-            if (!Designing || menu.SelectedItem is not DesignResourceKind kind) { return; }
-            var entry = new DesignResource(Guid.NewGuid(), UniqueResourceName(ResourceCatalog.DisplayName(kind)), kind, DefaultResource(kind));
-            Apply(new DesignEdit.SetResourceEntry(entry));
-            if (_session.Document.ResourceLibrary.ContainsKey(entry.Id)) { await EditResource(entry.Id); }
-        })));
-        actions.Children.Add(ActionButton("Import…", () => Run(ImportResource)));
-        _resources.Children.Add(actions);
+            _resources.Children.Add(new WrapPanel { ItemSpacing = 8, LineSpacing = 5, Children =
+            {
+                _resourceKind, CommandButton("resource.new", "New"), CommandButton("resource.import", "Import…")
+            } });
+            _resources.Children.Add(_resourceSearch);
+            _resources.Children.Add(_resourceFilter);
+            _resources.Children.Add(_resourceRows);
+            _resourceSearch.TextChanged += (_, _) => RefreshResources();
+            _resourceFilter.SelectionChanged += (_, _) => RefreshResources();
+        }
+        _resourceRows.Children.Clear();
 
-        foreach (var row in ResourceCatalog.Query(_session.Document, _session.GetResourceUses, null,
-            ResourceCatalog.AllFilter, _session.SelectedIds))
+        string filter = _resourceFilter.SelectedItem as string ?? ResourceCatalog.AllFilter;
+        foreach (var row in ResourceCatalog.Query(_session.Document, _session.GetResourceUses, _resourceSearch.Text,
+            filter, _session.SelectedIds))
         {
             if (row.Resource is { } resource)
             {
                 var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                var edit = ActionButton(row.Text, () => Run(() => EditResource(resource.Id)));
-                ToolTip.SetTip(edit, ResourceCatalog.Describe(resource.Kind));
-                Add(layout, edit, 0, 0);
-                var options = new Button { Content = "⋯" };
-                options.ContextMenu = new ContextMenu
+                var commands = new Dictionary<string, Action>
                 {
-                    ItemsSource = new[]
+                    ["resource.edit"] = () => Run(() => EditResource(resource.Id)),
+                    ["resource.rename"] = () => Run(() => RenameResource(resource)),
+                    ["resource.license"] = () => Run(() => EditAssetLicense(resource)),
+                    ["resource.duplicate"] = () => Apply(new DesignEdit.DuplicateResourceEntry(resource.Id, Guid.NewGuid(), UniqueResourceName(resource.Name))),
+                    ["resource.delete"] = () => Run(async () =>
                     {
-                        Command("Rename…", () => Run(() => RenameResource(resource))),
-                        Command("Asset license…", () => Run(() => EditAssetLicense(resource))),
-                        Command("Duplicate", () => Apply(new DesignEdit.DuplicateResourceEntry(resource.Id, Guid.NewGuid(), UniqueResourceName(resource.Name)))),
-                        Command("Delete", () => Run(async () =>
+                        if (await Confirm("Remove resource", $"Remove {resource.Name} from this form?", "Remove"))
                         {
-                            if (await Confirm("Remove resource", $"Remove {resource.Name} from this form?", "Remove"))
-                            {
-                                Apply(new DesignEdit.RemoveResourceEntry(resource.Id));
-                            }
-                        })),
-                    }
+                            Apply(new DesignEdit.RemoveResourceEntry(resource.Id));
+                        }
+                    })
                 };
+                foreach (var (id, action) in commands) { BindLocal(layout, id, action); }
+                var edit = CommandButton("resource.edit", row.Text, commands["resource.edit"], ResourceCatalog.Describe(resource.Kind));
+                edit.HorizontalAlignment = HorizontalAlignment.Stretch;
+                Add(layout, edit, 0, 0);
+                var options = new Button { Content = "⋯", ContextMenu = new ContextMenu
+                {
+                    ItemsSource = commands.Select(pair => Command(pair.Key, pair.Value, ShortcutScope.Resources)).ToArray()
+                } };
                 options.Click += (_, _) => options.ContextMenu.Open(options);
                 Add(layout, options, 1, 0);
-                _resources.Children.Add(layout);
+                _resourceRows.Children.Add(layout);
             }
             else if (row.LegacyKey is { } key)
             {
-                _resources.Children.Add(ActionButton(row.Text, () => Run(() =>
+                Action edit = () => Run(() =>
                     EditJson(key, typeof(DesignValue), _session.Document.Resources[key], value =>
-                        Apply(new DesignEdit.SetResource(key, (DesignValue)value!))))));
+                        Apply(new DesignEdit.SetResource(key, (DesignValue)value!))));
+                var button = CommandButton("resource.edit", row.Text, edit);
+                BindLocal(button, "resource.edit", edit);
+                _resourceRows.Children.Add(button);
             }
         }
         if (_project?.Library is { } library)
         {
-            _resources.Children.Add(Heading("Shared project resources"));
-            foreach (var item in library.ResourceLibrary.Values.OrderBy(resource => resource.Name, StringComparer.OrdinalIgnoreCase))
+            var rows = ResourceCatalog.Query(library, _session.GetResourceUses, _resourceSearch.Text, filter, _session.SelectedIds);
+            if (!rows.IsEmpty) { _resourceRows.Children.Add(Heading("Shared project resources")); }
+            foreach (var row in rows)
             {
-                _resources.Children.Add(new TextBlock { Text = $"{item.Name} ({item.Kind})" });
+                _resourceRows.Children.Add(new TextBlock { Text = row.Text });
             }
         }
     }
@@ -94,9 +105,19 @@ internal sealed partial class DesignerWindow
         var panel = new StackPanel { Spacing = 5 };
         panel.Children.Add(Heading(graph ? "Graph resource" : "Timeline resource"));
         panel.Children.Add(options);
+        Action addResource = () => Run(async () =>
+        {
+            var kind = graph ? DesignResourceKind.Graph : DesignResourceKind.Timeline;
+            var entry = new DesignResource(Guid.NewGuid(), UniqueResourceName(ResourceCatalog.DisplayName(kind)), kind, DefaultResource(kind));
+            if (Apply(new DesignEdit.Batch("Create and assign plot", [new DesignEdit.SetResourceEntry(entry),
+                new DesignEdit.SetPlotResource(element.Id, entry.Id)]))) { await EditResource(entry.Id); }
+        });
+        var create = CommandButton("resource.newPlot", "Create and assign…", addResource);
+        BindLocal(create, "resource.newPlot", addResource);
+        panel.Children.Add(create);
         if (element.PlotResourceId is Guid id && _session.Document.ResourceLibrary.ContainsKey(id))
         {
-            panel.Children.Add(ActionButton("Open editor…", () => Run(() => EditResource(id))));
+            panel.Children.Add(CommandButton("resource.editAssigned", "Open editor…"));
         }
         return panel;
     }
@@ -199,15 +220,22 @@ internal sealed partial class DesignerWindow
             DesignResourceKind.Timeline => new DesignLiteral<DesignTimeline>(new(view,
                 [new DesignTimelineChannel("channel", "Channel", [new("start", new(0, 0)), new("mid", new(5, 3)), new("end", new(10, 1))], [], stroke)])),
             DesignResourceKind.GridAppearance => new DesignLiteral<GridAppearance>(new()),
+            DesignResourceKind.Function => new DesignLiteral<FunctionDefinition>(FunctionDefinition.Default(FunctionKind.Linear)),
             _ => throw new InvalidOperationException("Import this resource from a file.")
         };
     }
 
-    internal async Task EditResource(Guid id)
+    internal async Task EditResource(Guid id, Window? owner = null)
     {
         if (!Designing || !_session.Document.ResourceLibrary.TryGetValue(id, out var resource)) { return; }
         switch (resource.Value.LiteralValue)
         {
+            case FunctionDefinition definition:
+                if (await ChooseFunction(owner ?? this, definition, allowLinks: false) is { } selected && selected.Definition != definition)
+                {
+                    SetResource(resource, selected.Definition);
+                }
+                break;
             case DesignGraph graph:
                 await EditGraph(resource, graph);
                 break;
@@ -218,7 +246,10 @@ internal sealed partial class DesignerWindow
                 await EditVector(resource, art);
                 break;
             case DesignSolidBrush brush:
-                await EditSolidBrush(resource, brush);
+                await EditBrush(resource, brush);
+                break;
+            case DesignLinearBrush or DesignRadialBrush or DrawingBrush:
+                await EditBrush(resource, resource.Value.LiteralValue);
                 break;
             case ColorRgba32 color:
                 string? draft = await Prompt(resource.Name, "RGB or RGBA hex", $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}");
@@ -237,46 +268,46 @@ internal sealed partial class DesignerWindow
     private Task EditResourceDefinition(DesignResource resource) => EditJson(resource.Name, typeof(DesignValue), resource.Value, value =>
         Apply(new DesignEdit.SetResourceEntry(resource with { Value = (DesignValue)value! })));
 
-    private async Task EditSolidBrush(DesignResource resource, DesignSolidBrush brush)
-    {
-        var original = _session.Realization.Model.Resources.Resolve<ColorRgba32>(brush.Color);
-        var dialog = Dialog(resource.Name, out var panel);
-        var input = new TextBox
-        {
-            Text = $"#{original.Red:X2}{original.Green:X2}{original.Blue:X2}{original.Alpha:X2}",
-            PlaceholderText = "RGB or RGBA hex"
-        };
-        var swatch = new Border { Height = 52, Background = PdBrushes.ToAvalonia(original) };
-        var feedback = new TextBlock();
-        var actions = DialogButtons(dialog, "Apply", () =>
-        {
-            if (!TryColor(input.Text ?? "", out var selected)) { return; }
-            if (selected != original) { SetResource(resource, brush with { Color = new DesignLiteral<ColorRgba32>(selected) }); }
-            dialog.Close();
-        });
-        input.TextChanged += (_, _) =>
-        {
-            bool valid = TryColor(input.Text ?? "", out var color);
-            feedback.Text = valid ? "" : "Enter six RGB or eight RGBA hex digits.";
-            if (!valid) { return; }
-            swatch.Background = PdBrushes.ToAvalonia(color);
-        };
-        panel.Children.Add(input);
-        panel.Children.Add(swatch);
-        panel.Children.Add(feedback);
-        panel.Children.Add(actions);
-        await dialog.ShowDialog(this);
-    }
-
-    private void SetResource<T>(DesignResource resource, T value) =>
+    private bool SetResource<T>(DesignResource resource, T value) =>
         Apply(new DesignEdit.SetResourceEntry(resource with { Value = new DesignLiteral<T>(value) }));
+
+    private sealed class ResourceDraftHistory<T>(T initial) where T : class
+    {
+        private readonly Stack<T> _undo = new();
+        private readonly Stack<T> _redo = new();
+        internal T Current { get; private set; } = initial;
+
+        internal void Record(T value)
+        {
+            if (EqualityComparer<T>.Default.Equals(Current, value)) { return; }
+            _undo.Push(Current);
+            _redo.Clear();
+            Current = value;
+        }
+
+        internal void Bind(Dictionary<string, Action> commands, Action<T> show, Func<bool> cancelGesture)
+        {
+            commands.Add("resource.undoDraft", () => Restore(_undo, _redo));
+            commands.Add("resource.redoDraft", () => Restore(_redo, _undo));
+            void Restore(Stack<T> source, Stack<T> destination)
+            {
+                if (cancelGesture() || !source.TryPeek(out var next)) { return; }
+                show(next);
+                source.Pop();
+                destination.Push(Current);
+                Current = next;
+            }
+        }
+    }
 
     private async Task EditGraph(DesignResource resource, DesignGraph graph)
     {
-        var editor = new GraphEditor();
+        var editor = new GraphEditor { UseDesignerKeymap = true, SelectionRadius = _interaction.PlotRadius };
+        editor.SharedPlot.SelectionRadius = _interaction.PlotRadius;
         ConfigurePlot(editor);
         _session.Realization.Model.Resources.ApplyPlot(editor, resource.Id);
         var model = graph;
+        var history = new ResourceDraftHistory<DesignGraph>(graph);
         editor.EditCommitted += (_, e) =>
         {
             var series = model.Series.Select<DesignGraphSeries, DesignGraphSeries>(authored =>
@@ -288,43 +319,156 @@ internal sealed partial class DesignerWindow
                     _ => authored
                 });
             model = model with { Series = [.. series] };
+            history.Record(model);
         };
         editor.SharedRegionEditCommitted += (_, e) =>
         {
             if (model.SharedRegions is { } shared && e.NewValue is { } updated)
             {
                 model = model with { SharedRegions = shared with { Boundaries = updated.Boundaries } };
+                history.Record(model);
             }
         };
-        await ShowResourceEditor(resource, editor, () =>
+        var choices = new ComboBox { MinWidth = 190 };
+        var targets = PlotFunctionTargets(graph.SharedRegions, graph.Series);
+        choices.ItemsSource = targets.Select(target => target.Label).ToArray();
+        choices.SelectedIndex = targets.Length > 0 ? 0 : -1;
+        var tools = new WrapPanel { ItemSpacing = 8, Children = { choices } };
+        Action function = () => RunResourceEditor(async () =>
         {
-            if (model != graph) { SetResource(resource, model); }
+            if (TopLevel.GetTopLevel(editor) is not Window owner || choices.SelectedIndex < 0) { return; }
+            var (_, channel, index) = targets[choices.SelectedIndex];
+            var current = model.SharedRegions is { } shared ? shared.Channels[channel].Functions[index] :
+                index >= 0 ? ((DesignGraphSeries.Scalar)model.Series[index]).Function : null;
+            if (await ChooseFunction(owner, FunctionPreset(current), true) is not { } result) { return; }
+            if (current == result.Scalar) { return; }
+            DesignGraph next;
+            if (model.SharedRegions is { } regions)
+            {
+                next = model with { SharedRegions = ReplaceRegionFunction(regions, channel, index, result.Scalar) };
+            }
+            else if (index >= 0)
+            {
+                var series = (DesignGraphSeries.Scalar)model.Series[index];
+                next = model with { Series = model.Series.SetItem(index, series with { Function = result.Scalar }) };
+            }
+            else
+            {
+                var appearance = model.Series.FirstOrDefault()?.Appearance ??
+                    ((DesignGraph)DefaultResource(DesignResourceKind.Graph).LiteralValue!).Series[0].Appearance;
+                next = model with { Series = model.Series.Add(new DesignGraphSeries.Scalar(Guid.NewGuid().ToString("N"), appearance, result.Scalar)) };
+            }
+            Show(next);
+            history.Record(next);
+            choices.SelectedIndex = index < 0 ? 1 : Array.FindIndex(targets, target => target.Channel == channel && target.Index == index);
         });
+        BindLocal(editor, "resource.functionEdit", function);
+        tools.Children.Add(CommandButton("resource.functionEdit", "Function Library…", function));
+        var commands = PlotCommands("graph", editor.Frame, editor.ZoomPlot, editor.NudgePoint, editor.DeleteInterpolationPoint, editor.CancelGesture, editor.SharedPlot);
+        history.Bind(commands, Show, editor.CancelGesture);
+        await ShowResourceEditor(resource, editor, editor, commands,
+            () => model == graph || SetResource(resource, model), tools);
+
+        void Show(DesignGraph next)
+        {
+            PreviewPlot(editor, resource, next);
+            model = next;
+            targets = PlotFunctionTargets(model.SharedRegions, model.Series);
+            choices.ItemsSource = targets.Select(target => target.Label).ToArray();
+            choices.SelectedIndex = targets.Length == 0 ? -1 : 0;
+        }
     }
 
     private async Task EditTimeline(DesignResource resource, DesignTimeline timeline)
     {
-        var editor = new TimelineEditor();
+        var editor = new TimelineEditor { UseDesignerKeymap = true, SelectionRadius = _interaction.PlotRadius };
+        editor.SharedPlot.SelectionRadius = _interaction.PlotRadius;
         ConfigurePlot(editor);
         _session.Realization.Model.Resources.ApplyPlot(editor, resource.Id);
         var model = timeline;
+        var history = new ResourceDraftHistory<DesignTimeline>(timeline);
         editor.EditCommitted += (_, e) =>
         {
             model = model with { Channels = [.. model.Channels.Select(channel =>
                 e.NewValue.FirstOrDefault(updated => updated.Id == channel.Id) is { } updated
-                    ? channel with { Keys = updated.Keys, Regions = updated.Regions } : channel)] };
+                    ? channel with
+                    {
+                        Keys = [.. updated.Keys.Select(key => key with { TransitionFunction = null })],
+                        Regions = [.. updated.Regions.Select(region => region with { Function = null })],
+                        Functions = channel.Functions is { } functions ? [.. functions.Where(function => function.IsRegion
+                            ? updated.Regions.Any(region => region.Id == function.ItemId)
+                            : updated.Keys.Take(updated.Keys.Length - 1).Any(key => key.Id == function.ItemId))] : null
+                    } : channel)] };
+            history.Record(model);
         };
         editor.SharedRegionEditCommitted += (_, e) =>
         {
             if (model.SharedRegions is { } shared && e.NewValue is { } updated)
             {
                 model = model with { SharedRegions = shared with { Boundaries = updated.Boundaries } };
+                history.Record(model);
             }
         };
-        await ShowResourceEditor(resource, editor, () =>
+        var choices = new ComboBox { MinWidth = 190 };
+        (string Label, int Channel, int Region, string? Key)[] targets = [];
+        RefreshTargets();
+        var tools = new WrapPanel { ItemSpacing = 8, Children = { choices } };
+        Action function = () => RunResourceEditor(async () =>
         {
-            if (model != timeline) { SetResource(resource, model); }
+            if (TopLevel.GetTopLevel(editor) is not Window owner || choices.SelectedIndex < 0) { return; }
+            var (_, channel, region, key) = targets[choices.SelectedIndex];
+            DesignScalarFunction? current;
+            bool isShared = model.SharedRegions is not null;
+            bool isRegion = !isShared && key is null;
+            var track = isShared ? null : model.Channels[channel];
+            string? itemId = isRegion ? track!.Regions[region].Id : key;
+            if (model.SharedRegions is { } shared) { current = shared.Channels[channel].Functions[region]; }
+            else
+            {
+                current = (track!.Functions ?? []).FirstOrDefault(item => item.ItemId == itemId && item.IsRegion == isRegion)?.Function;
+                if (current is null && key is not null && track.Keys.First(item => item.Id == key).Easing is { } easing)
+                {
+                    current = new DesignScalarFunction.Easing(easing);
+                }
+            }
+            if (await ChooseFunction(owner, FunctionPreset(current), true, normalized: key is not null) is not { } result) { return; }
+            if (current == result.Scalar) { return; }
+            DesignTimeline next = model.SharedRegions is { } regions
+                ? model with { SharedRegions = ReplaceRegionFunction(regions, channel, region, result.Scalar) }
+                : model with { Channels = model.Channels.SetItem(channel, track! with
+                {
+                    Functions = [.. (track.Functions ?? []).Where(item => item.ItemId != itemId || item.IsRegion != isRegion),
+                        new DesignTimelineFunction(itemId!, isRegion, result.Scalar)]
+                }) };
+            Show(next);
+            history.Record(next);
         });
+        BindLocal(editor, "resource.functionEdit", function);
+        tools.Children.Add(CommandButton("resource.functionEdit", "Function Library…", function));
+        editor.EditCommitted += (_, _) => RefreshTargets();
+        var commands = PlotCommands("timeline", editor.Frame, editor.ZoomPlot, editor.NudgeSelection, editor.DeleteKeyframe, editor.CancelGesture, editor.SharedPlot);
+        history.Bind(commands, Show, editor.CancelGesture);
+        await ShowResourceEditor(resource, editor, editor, commands,
+            () => model == timeline || SetResource(resource, model), tools);
+
+        void Show(DesignTimeline next)
+        {
+            PreviewPlot(editor, resource, next);
+            model = next;
+            RefreshTargets();
+        }
+
+        void RefreshTargets()
+        {
+            int selected = choices.SelectedIndex;
+            targets = model.SharedRegions is { } shared
+                ? [.. PlotFunctionTargets(shared, []).Select(item => (item.Label, item.Channel, item.Index, (string?)null))]
+                : [.. model.Channels.SelectMany((channel, index) => channel.Keys.Take(channel.Keys.Length - 1)
+                    .Select(key => ($"{channel.Name} · after {key.Id}", index, -1, (string?)key.Id))
+                    .Concat(channel.Regions.Select((region, r) => ($"{channel.Name} · {region.Name}", index, r, (string?)null))))];
+            choices.ItemsSource = targets.Select(target => target.Label).ToArray();
+            choices.SelectedIndex = targets.Length == 0 ? -1 : Math.Clamp(selected, 0, targets.Length - 1);
+        }
     }
 
     private static void ConfigurePlot(PdControl editor)
@@ -335,48 +479,97 @@ internal sealed partial class DesignerWindow
         editor.Height = 420;
     }
 
-    private async Task ShowResourceEditor(DesignResource resource, Control editor, Action commit, Control? tools = null)
+    private Action? _cancelResourceDraft;
+
+    private async Task ShowResourceEditor(DesignResource resource, Control content, Control editor,
+        Dictionary<string, Action> commands, Func<bool> commit, Control? tools = null)
     {
-        var dialog = Dialog(resource.Name, out var panel);
-        dialog.Width = 780;
+        var panel = new StackPanel { Spacing = 8, Margin = new Avalonia.Thickness(12) };
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        panel.Children.Add(Heading(resource.Name));
         if (tools is not null) { panel.Children.Add(tools); }
-        panel.Children.Add(editor);
-        var buttons = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(ActionButton("Edit definition…", async () =>
+        ShortcutScope scope = editor is GraphEditor ? ShortcutScope.Graph : editor is TimelineEditor ? ShortcutScope.Timeline : ShortcutScope.Vector;
+        foreach (var (id, action) in commands) { BindLocal(editor, id, action); }
+        editor.ContextMenu = new ContextMenu { ItemsSource = commands.Select(pair => Command(pair.Key, pair.Value, scope)).ToArray() };
+        var buttons = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 };
+        foreach (string id in new[] { "resource.undoDraft", "resource.redoDraft" })
         {
-            dialog.Close();
+            if (commands.TryGetValue(id, out var action)) { buttons.Children.Add(CommandButton(id, target: action)); }
+        }
+        Action palette = () => OpenCommandPalette(this, editor);
+        BindLocal(panel, "editor.palette", palette);
+        buttons.Children.Add(CommandButton("editor.palette", "Command palette…", palette));
+        async void EditDefinition()
+        {
+            CloseEditor();
             try { await EditResourceDefinition(resource); }
             catch (Exception error) when (Recoverable(error)) { Report(error.Message); }
-        }));
-        buttons.Children.Add(DialogButtons(dialog, "Apply", () => { commit(); dialog.Close(); }));
+        }
+        BindLocal(panel, "resource.definition", EditDefinition);
+        buttons.Children.Add(CommandButton("resource.definition", "Edit definition…", EditDefinition));
+        Action accept = () => { if (commit()) { CloseEditor(); } };
+        buttons.Children.Add(CommandButton("resource.applyDraft", "Apply", accept));
+        buttons.Children.Add(CommandButton("resource.cancelDraft", "Cancel", CloseEditor));
+        BindLocal(panel, "resource.applyDraft", accept);
+        BindLocal(panel, "resource.cancelDraft", CloseEditor);
         panel.Children.Add(buttons);
-        await dialog.ShowDialog(this);
+        panel.Children.Add(content);
+        _artboardScale.IsVisible = false;
+        _dockedResourceEditor.Content = Scroll(panel);
+        _dockedResourceEditor.IsVisible = true;
+        _cancelResourceDraft = CloseEditor;
+        Closed += FinishOnClose;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => editor.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
+        await completed.Task;
+
+        void FinishOnClose(object? sender, EventArgs e) => CloseEditor();
+        void CloseEditor()
+        {
+            Closed -= FinishOnClose;
+            _dockedResourceEditor.IsVisible = false;
+            _cancelResourceDraft = null;
+            _dockedResourceEditor.Content = null;
+            _artboardScale.IsVisible = true;
+            _surface.Focus();
+            completed.TrySetResult();
+        }
     }
 
     private async Task EditVector(DesignResource resource, DesignVectorArtwork artwork)
     {
         var editor = new VectorView
         {
-            Height = 420, Source = _session.Realization.Model.Resources.Get(resource.Id) as VectorAsset, Background = Brushes.White
+            Height = 420, Source = _session.Realization.Model.Resources.Get(resource.Id) as VectorAsset, Background = Brushes.White,
+            Focusable = true
         };
         var drawing = artwork;
+        var history = new ResourceDraftHistory<DesignVectorArtwork>(artwork);
         var options = new ComboBox { ItemsSource = Enum.GetValues<VectorTool>(), SelectedItem = VectorTool.Select };
         var markers = new VectorMarkers { Height = editor.Height, IsHitTestVisible = false };
         var view = new Grid { ClipToBounds = true, Children = { editor, markers } };
         Point2D? start = null;
         VectorGrab? grab = null;
+        Guid? selectedShape = null;
         IPointer? pointer = null;
         options.SelectionChanged += (_, _) => Highlight();
         Highlight();
         editor.PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(editor).Properties.IsLeftButtonPressed || PointAt(e) is not { } point) { return; }
+            if (e.GetCurrentPoint(editor).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed || PointAt(e) is not { } point) { return; }
+            editor.Focus();
             if (options.SelectedItem is VectorTool.Select)
             {
                 var candidate = Markers(drawing.Root, Affine2D.Identity).Take(4096)
                     .Select(handle => (Handle: handle, Distance: Distance(handle.World.Transform(handle.Point.Position), point)))
-                    .Where(entry => entry.Distance <= 7 / Scale()).OrderBy(entry => entry.Distance).FirstOrDefault();
-                if (candidate.Handle is not { } hit || !hit.World.TryInvert(out var inverse)) { return; }
+                    .Where(entry => entry.Distance <= _interaction.PlotRadius / Scale()).OrderBy(entry => entry.Distance).FirstOrDefault();
+                if (candidate.Handle is not { } hit || !hit.World.TryInvert(out var inverse))
+                {
+                    selectedShape = null;
+                    Highlight();
+                    return;
+                }
+                selectedShape = hit.Shape.Id;
+                Highlight();
                 grab = new(hit, inverse, hit.Point.Position - inverse.Transform(point));
             }
             start = point;
@@ -387,7 +580,9 @@ internal sealed partial class DesignerWindow
         editor.PointerCaptureLost += (_, _) => Clear();
         editor.PointerReleased += (_, e) =>
         {
-            if (!ReferenceEquals(pointer, e.Pointer)) { return; }
+            if (!ReferenceEquals(pointer, e.Pointer) ||
+                e.GetCurrentPoint(editor).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonReleased) { return; }
+            e.Handled = true;
             var first = start;
             var held = grab;
             Clear();
@@ -409,22 +604,53 @@ internal sealed partial class DesignerWindow
                 }
                 else { return; }
 
-                var next = drawing with { Root = root };
-                var entry = resource with { Value = new DesignLiteral<DesignVectorArtwork>(next) };
-                var document = _session.Document with { ResourceLibrary = _session.Document.ResourceLibrary.SetItem(resource.Id, entry) };
-                editor.Source = (VectorAsset)DesignModel.Read(document, _registry, sharedLibrary: _project?.Library).Resources.Get(resource.Id);
-                drawing = next;
-                Highlight();
+                UpdateDrawing(root);
             }
             catch (Exception error) when (Recoverable(error) || error is DesignRejection or ArithmeticException)
             {
                 Report(error.Message);
             }
         };
-        await ShowResourceEditor(resource, view, () =>
+        var commands = Enum.GetValues<VectorTool>().ToDictionary(tool => "vector.tool." + tool,
+            tool => (Action)(() => options.SelectedItem = tool));
+        commands.Add("vector.delete", () =>
         {
-            if (drawing != artwork) { SetResource(resource, drawing); }
-        }, options);
+            if (selectedShape is not { } id || pointer is not null) { return; }
+            selectedShape = null;
+            UpdateDrawing(Remove(drawing.Root, id));
+        });
+        commands.Add("vector.clear", () =>
+        {
+            var captured = pointer;
+            Clear();
+            captured?.Capture(null);
+            selectedShape = null;
+            Highlight();
+        });
+        history.Bind(commands, Show, () =>
+        {
+            if (pointer is not { } captured) { return false; }
+            Clear();
+            captured.Capture(null);
+            return true;
+        });
+        await ShowResourceEditor(resource, view, editor, commands, () => drawing == artwork || SetResource(resource, drawing), options);
+
+        void UpdateDrawing(DesignVectorGroup root)
+        {
+            var next = drawing with { Root = root };
+            Show(next);
+            history.Record(next);
+        }
+
+        void Show(DesignVectorArtwork next)
+        {
+            var entry = resource with { Value = new DesignLiteral<DesignVectorArtwork>(next) };
+            var document = _session.Document with { ResourceLibrary = _session.Document.ResourceLibrary.SetItem(resource.Id, entry) };
+            editor.Source = (VectorAsset)DesignModel.Read(document, _registry, sharedLibrary: _project?.Library).Resources.Get(resource.Id);
+            drawing = next;
+            Highlight();
+        }
 
         void Clear()
         {
@@ -434,7 +660,8 @@ internal sealed partial class DesignerWindow
         }
 
         void Highlight() => markers.Update(drawing.Viewport, options.SelectedItem is VectorTool.Select
-            ? Markers(drawing.Root, Affine2D.Identity).Take(4096).Select(handle => handle.World.Transform(handle.Point.Position)).ToArray()
+            ? Markers(drawing.Root, Affine2D.Identity).Take(4096)
+                .Select(handle => (handle.World.Transform(handle.Point.Position), handle.Shape.Id == selectedShape)).ToArray()
             : []);
 
         double Scale() => Math.Min(editor.Bounds.Width / drawing.Viewport.Width, editor.Bounds.Height / drawing.Viewport.Height);
@@ -480,15 +707,21 @@ internal sealed partial class DesignerWindow
             child is DesignVectorGroup nested ? Replace(nested, replacement) : child)]
     };
 
+    private static DesignVectorGroup Remove(DesignVectorGroup group, Guid shape) => group with
+    {
+        Children = [.. group.Children.Where(child => child.Id != shape)
+            .Select(child => child is DesignVectorGroup nested ? Remove(nested, shape) : child)]
+    };
+
     private static double Distance(Point2D a, Point2D b) => double.Hypot(a.X - b.X, a.Y - b.Y);
 
     private sealed class VectorMarkers : Control
     {
         private Rect2D _viewport;
-        private Point2D[] _points = [];
+        private (Point2D Position, bool Selected)[] _points = [];
         private static readonly Pen Outline = new(Brushes.RoyalBlue, 1);
 
-        internal void Update(Rect2D viewport, Point2D[] points)
+        internal void Update(Rect2D viewport, (Point2D Position, bool Selected)[] points)
         {
             _viewport = viewport;
             _points = points;
@@ -501,10 +734,10 @@ internal sealed partial class DesignerWindow
             double scale = Math.Min(Bounds.Width / _viewport.Width, Bounds.Height / _viewport.Height);
             double left = (Bounds.Width - _viewport.Width * scale) / 2;
             double top = (Bounds.Height - _viewport.Height * scale) / 2;
-            foreach (var point in _points)
+            foreach (var (point, selected) in _points)
             {
                 var center = new Point(left + (point.X - _viewport.X) * scale, top + (point.Y - _viewport.Y) * scale);
-                context.DrawEllipse(Brushes.White, Outline, center, 3.5, 3.5);
+                context.DrawEllipse(selected ? Brushes.RoyalBlue : Brushes.White, Outline, center, 3.5, 3.5);
             }
         }
     }
