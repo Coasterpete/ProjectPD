@@ -1,18 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    ProjectPD's specialized controls for Avalonia: the certified Skia drawing bridge, graph,
+    timeline and shared-region editors, vector and grid presenters, and the binary64 numeric editor.
+    Only the platform-neutral Avalonia package is referenced; executables choose the platform backend.
+  -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PD.Designer" />
     <InternalsVisibleTo Include="PD.Designer.App" />
     <InternalsVisibleTo Include="PD.Tests" />
-    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
-    <ProjectReference Include="../PD.Layout/PD.Layout.csproj" />
-    <ProjectReference Include="../PD.Input/PD.Input.csproj" />
-    <ProjectReference Include="../PD.Themes/PD.Themes.csproj" />
-    <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
-    <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
+    <PackageReference Include="Avalonia" Version="[$(PdAvaloniaVersion)]" />
+    <PackageReference Include="Avalonia.Skia" Version="[$(PdAvaloniaVersion)]" />
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
+    <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
+    <ProjectReference Include="../PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
   </ItemGroup>
 </Project>

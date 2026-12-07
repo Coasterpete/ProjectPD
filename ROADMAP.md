@@ -2,6 +2,8 @@
 
 ProjectPD is cross-platform and vector-first by design, with Windows as the first implementation target.
 
+M0 through M7 Phase A describe the native implementation preserved at `pd-native-final`. The active Windows desktop migration follows M8 below.
+
 ## M0 framework foundation
 
 - Register ten class libraries, including the platform-independent `PD.Platform` and the Windows-specific `PD.Platform.Windows`, plus the MSTest project in `ProjectPD.slnx`.
@@ -161,20 +163,28 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Edit brushes visually everywhere they are used, with swatches, live preview, one Undo step per gesture, and explicit shared-brush editing. [Brush editing](docs/M7PhaseA.md#brush-editing)
 - Add fixed-width plot strokes that stay uniform under independent axis zoom, stored in `.pdform` v6 only when used. [Fixed-width strokes](docs/M7PhaseA.md#fixed-width-plot-strokes) · [Form version 6](docs/PdformV6.md)
 
-## M7 Phase B SDK packaging, distribution, and application integration
+## M8 Avalonia migration
+
+- Adopt the approved open-source Avalonia Windows and software rendering stack, retaining the certified ProjectPD drawing bridge and mathematical model.
+- Port visual authoring and code-only generation, protect existing applications and documents, and verify generated applications and the Designer on Windows. [Migration architecture](docs/AvaloniaArchitecture.md) · [Designer tutorial](docs/M5DesignerTutorial.md)
+- Refine the Avalonia Designer with scoped, customizable commands, per-user interface and hit-target preferences, and larger pointer targets across workspace and mathematical editing controls.
+- Integrate the verified shared mathematics function package with the visual Function Library, reusable picker, plot and transition resources, diagnostics, and independent C# exports. Restore resource search, exchange, and docked editing in the same refinement.
+- Complete owner desktop acceptance before advancing.
+
+## Deferred M7 Phase B SDK packaging, distribution, and application integration
 
 - Package and qualify the SDK in independent applications after owner review. Provide per-architecture distributions with separate symbol packages.
 
-## M8 GPU acceleration and rendering hardware abstraction
+## Deferred GPU qualification
 
-- Add a rendering hardware abstraction and qualify an accelerated rendering backend. Maintain CPU rendering as a supported backend.
+- Qualify an Avalonia accelerated rendering backend when approved. Maintain CPU rendering as a supported backend.
 
 ## M9 Linux platform integration
 
-- Implement and qualify a Linux backend when a suitable development and verification environment is available.
+- Qualify the Linux Avalonia backend when a suitable development and verification environment is available.
 
 ## M10 macOS platform integration
 
-- Implement and qualify a macOS backend when a suitable development and verification environment is available.
+- Qualify the macOS Avalonia backend when a suitable development and verification environment is available.
 
 Each future phase or milestone begins after owner approval.

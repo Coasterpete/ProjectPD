@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using PD.Designer;
-using PD.Platform;
 using PD.Rendering;
 
 namespace PD.Serialization;
@@ -15,12 +14,13 @@ public sealed class DesignAuthoringException(DesignDiagnostic diagnostic, Except
     public DesignDiagnostic Diagnostic { get; } = diagnostic;
 }
 
-public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2, Version3 = 3, Version4 = 4, Version5 = 5, Version6 = 6 }
+public enum DesignDocumentFormatVersion { Automatic = 0, Version1 = 1, Version2 = 2, Version3 = 3, Version4 = 4, Version5 = 5, Version6 = 6, Version7 = 7 }
 
 public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetServices? assets = null)
 {
-    public const int CurrentVersion = 6;
+    public const int CurrentVersion = 7;
     public const string FileExtension = ".pdform";
+    private const string AvaloniaCatalog = "avalonia";
 
     private readonly DesignControlRegistry _registry = registry?.IsBuiltIn == true ? DesignControlRegistry.CreateApplicationCatalog() :
         registry ?? throw new ArgumentNullException(nameof(registry));
@@ -53,16 +53,22 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                 throw FormatRules.Fail("PD1002", "$.version", $"Expected projectpd.form version 1 through {CurrentVersion}.");
             }
             bool advanced = version >= 2, phaseB = version >= 3, phaseC = version >= 4;
-            var root = new ObjectFields(json.RootElement, "$", !advanced ? "format version id window resources assets" :
+            var root = new ObjectFields(json.RootElement, "$", version >= 7 ?
+                "format version catalog id window resources library theme features assets" :
+                !advanced ? "format version id window resources assets" :
                 phaseB ? "format version id window resources library theme features assets" :
                 "format version id window resources library theme assets");
             if (root.Text("format") != "projectpd.form")
             {
                 throw FormatRules.Fail("PD1002", "$.format", "Expected projectpd.form.");
             }
+            if (version >= 7 && root.Text("catalog") != AvaloniaCatalog)
+            {
+                throw FormatRules.Fail("PD1002", "$.catalog", "Expected the Avalonia control catalog.");
+            }
             var binary = BinaryAssets.Read(root["assets"], assets, advanced);
-            var reader = new DocumentReader(binary, advanced, phaseB, phaseC, version >= 5, version >= 6);
-            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, version >= 5, version >= 6);
+            var reader = new DocumentReader(binary, advanced, phaseB, phaseC, version >= 5, version >= 6, version >= 7);
+            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, version >= 5, version >= 6, version >= 7);
             var document = new DesignDocument(root.Guid("id"), reader.Window(root["window"]),
                 reader.Values(root["resources"], "$.resources", resources: true))
             {
@@ -83,6 +89,10 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
             if (version < 6 && FormatRules.RequiresVersion6(document))
             {
                 throw FormatRules.Fail("PD1002", "$.version", "The document uses version 6 fixed-width plot strokes.");
+            }
+            if (version < 7 && FormatRules.RequiresVersion7(document))
+            {
+                throw FormatRules.Fail("PD1002", "$.version", "The document uses version 7 mathematical functions.");
             }
             FormatRules.ValidateModel(document, _registry, sharedLibrary);
             FormatRules.ValidateSymbols(document, featureCodec);
@@ -113,26 +123,28 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
         using var buffer = new CappedBuffer();
         try
         {
-            bool needsPhaseE = FormatRules.RequiresVersion6(document);
+            bool needsPhaseF = FormatRules.RequiresVersion7(document);
+            bool needsPhaseE = needsPhaseF || FormatRules.RequiresVersion6(document);
             bool needsPhaseD = needsPhaseE || FormatRules.RequiresVersion5(document);
             bool needsPhaseC = needsPhaseD || FormatRules.RequiresVersion4(document);
             bool needsPhaseB = needsPhaseC || FormatRules.RequiresVersion3(document);
             bool needsAdvanced = needsPhaseB || FormatRules.RequiresVersion2(document);
             int selected = version switch
             {
-                DesignDocumentFormatVersion.Automatic => needsPhaseE ? 6 : needsPhaseD ? 5 : needsPhaseC ? 4 : needsPhaseB ? 3 : needsAdvanced ? 2 : 1,
+                DesignDocumentFormatVersion.Automatic => needsPhaseF ? 7 : needsPhaseE ? 6 : needsPhaseD ? 5 : needsPhaseC ? 4 : needsPhaseB ? 3 : needsAdvanced ? 2 : 1,
                 DesignDocumentFormatVersion.Version1 when !needsAdvanced => 1,
                 DesignDocumentFormatVersion.Version2 when !needsPhaseB => 2,
                 DesignDocumentFormatVersion.Version3 when !needsPhaseC => 3,
                 DesignDocumentFormatVersion.Version4 when !needsPhaseD => 4,
                 DesignDocumentFormatVersion.Version5 when !needsPhaseE => 5,
-                DesignDocumentFormatVersion.Version6 => 6,
+                DesignDocumentFormatVersion.Version6 when !needsPhaseF => 6,
+                DesignDocumentFormatVersion.Version7 => 7,
                 _ => throw FormatRules.Fail("PD1002", "$.version", "This document cannot be written in the requested version.")
             };
             bool advanced = selected >= 2, phaseB = selected >= 3, phaseC = selected >= 4;
             var binary = new BinaryAssets();
-            var writer = new DocumentWriter(binary, advanced, phaseB, phaseC, selected >= 5, selected >= 6);
-            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, selected >= 5, selected >= 6);
+            var writer = new DocumentWriter(binary, advanced, phaseB, phaseC, selected >= 5, selected >= 6, selected >= 7);
+            var featureCodec = new ValueCodec(binary, advanced, phaseB, phaseC, selected >= 5, selected >= 6, selected >= 7);
             // Check the bounded traversal before invoking the model's recursive validation.
             using (var json = new Utf8JsonWriter(buffer,
                 new JsonWriterOptions { Indented = true, MaxDepth = FormatRules.MaximumJsonDepth }))
@@ -140,6 +152,7 @@ public sealed class DesignDocumentCodec(DesignControlRegistry registry, AssetSer
                 json.WriteStartObject();
                 json.WriteString("format", "projectpd.form");
                 json.WriteNumber("version", selected);
+                if (selected >= 7) { json.WriteString("catalog", AvaloniaCatalog); }
                 json.WriteString("id", document.Id);
                 json.WritePropertyName("window");
                 writer.Window(json, document.Window);
@@ -293,6 +306,7 @@ internal static class FormatRules
         !document.Features.IsEmpty || document.Window.Content is { } root && Visit(root, 1);
 
     internal static DesignDocumentFormatVersion LibraryVersion(DesignDocument document) =>
+        RequiresVersion7(document) ? DesignDocumentFormatVersion.Version7 :
         RequiresVersion6(document) ? DesignDocumentFormatVersion.Version6 :
         RequiresVersion5(document) ? DesignDocumentFormatVersion.Version5 : RequiresVersion4(document)
             ? DesignDocumentFormatVersion.Version4 : DesignDocumentFormatVersion.Version2;
@@ -301,6 +315,11 @@ internal static class FormatRules
         document.Resources.Values.Any(Uses5) || document.Window.Properties.Values.Any(Uses5) ||
         document.ResourceLibrary.Values.Any(resource => resource.Kind == DesignResourceKind.GridAppearance || Uses5(resource.Value)) ||
         Uses5(document.Features) || document.Window.Content is { } root && VisitValues(root, 1, Uses5, phaseD: true);
+
+    internal static bool RequiresVersion7(DesignDocument document) =>
+        document.Resources.Values.Any(Uses7) || document.Window.Properties.Values.Any(Uses7) ||
+        document.ResourceLibrary.Values.Any(resource => Uses7(resource.Value)) || Uses7(document.Features) ||
+        document.Window.Content is { } root && VisitValues(root, 1, Uses7, phaseF: true);
 
     // Fixed-width plot strokes are the only version 6 data. Documents without them keep their earlier version.
     internal static bool RequiresVersion6(DesignDocument document) =>
@@ -314,14 +333,16 @@ internal static class FormatRules
 
     private static bool Uses(object? value) => ValueCodec.UsesVersion4(value);
     private static bool Uses5(object? value) => ValueCodec.UsesVersion5(value);
+    private static bool Uses7(object? value) => ValueCodec.UsesVersion7(value);
 
-    private static bool VisitValues(DesignElement element, int depth, Func<object?, bool> uses, bool phaseD = false)
+    private static bool VisitValues(DesignElement element, int depth, Func<object?, bool> uses, bool phaseD = false, bool phaseF = false)
     {
         if (depth > MaximumElementDepth) { throw Limit("$.window.content", "element depth"); }
-        return (phaseD && (element.TypeId == "pd.grid-layer" || element.Properties.Keys.Any(key =>
+        return (phaseF && element.TypeId == "pd.function-picker") ||
+            (phaseD && (element.TypeId == "pd.grid-layer" || element.Properties.Keys.Any(key =>
                 key is "grid-appearance" or "plot-appearance" or "presentation" or "corner-radius" or "shadow-depth" ||
                 key == "item-spacing" && element.TypeId == "pd.tool-bar"))) || element.Properties.Values.Any(uses) ||
-            element.Children.Any(child => child.Properties.Values.Any(uses) || VisitValues(child.Element, depth + 1, uses, phaseD));
+            element.Children.Any(child => child.Properties.Values.Any(uses) || VisitValues(child.Element, depth + 1, uses, phaseD, phaseF));
     }
 
     private static bool Visit(DesignElement element, int depth)
@@ -368,15 +389,16 @@ internal sealed class ObjectFields
         string[] names = fields.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         foreach (var entry in FormatRules.Map(value, path))
         {
-            if (Array.IndexOf(names, entry.Name) < 0)
+            if (Array.IndexOf(names, entry.Name) < 0 && Array.IndexOf(names, entry.Name + "?") < 0)
             {
                 throw FormatRules.Fail("PD1001", path, $"Unknown member '{entry.Name}'.");
             }
             _values.Add(entry.Name, entry.Value);
         }
-        foreach (string name in names) { _ = this[name]; }
+        foreach (string name in names) { if (!name.EndsWith('?')) { _ = this[name]; } }
     }
 
+    internal bool Contains(string name) => _values.ContainsKey(name);
     internal JsonElement this[string name] => _values.TryGetValue(name, out var value) ? value :
         throw FormatRules.Fail("PD1001", _path, $"Missing member '{name}'.");
 
@@ -387,9 +409,9 @@ internal sealed class ObjectFields
 }
 
 internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false,
-    bool phaseE = false)
+    bool phaseE = false, bool phaseF = false)
 {
-    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD, phaseE);
+    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD, phaseE, phaseF);
     private int _elements, _assignments;
 
     internal DesignWindow Window(JsonElement json)
@@ -502,9 +524,9 @@ internal sealed class DocumentReader(BinaryAssets binary, bool advanced = false,
 }
 
 internal sealed class DocumentWriter(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false,
-    bool phaseE = false)
+    bool phaseE = false, bool phaseF = false)
 {
-    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD, phaseE);
+    private readonly ValueCodec _value = new(binary, advanced, phaseB, phaseC, phaseD, phaseE, phaseF);
     private int _elements, _assignments;
 
     internal void Window(Utf8JsonWriter json, DesignWindow window)

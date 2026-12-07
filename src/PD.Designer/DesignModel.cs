@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using PD.Controls;
-using PD.Layout;
-using PD.Platform;
+using A = Avalonia.Controls;
 
 namespace PD.Designer;
 
@@ -62,12 +61,12 @@ internal sealed class DesignModel(DesignResources resources)
             }
             model.AddName(element.Name);
             var descriptor = registry.Get(element.TypeId);
-            if (descriptor.RuntimeType == typeof(MenuItem) && slot.Id != "items" ||
-                descriptor.RuntimeType == typeof(ContextMenu) && slot.Id != "context-menu")
+            if (element.TypeId == "pd.menu-item" && slot.Id != "items" ||
+                element.TypeId == "pd.context-menu" && slot.Id != "context-menu")
             {
                 throw new DesignRejection($"'{descriptor.DisplayName}' needs its corresponding menu slot.");
             }
-            if (descriptor.RuntimeType == typeof(MenuItem) && !element.Children.IsEmpty &&
+            if (element.TypeId == "pd.menu-item" && !element.Children.IsEmpty &&
                 DesignApplicationFeatures.Read(element.Properties, "kind", MenuItemKind.Command) == MenuItemKind.Separator)
             {
                 throw new DesignRejection("A menu separator cannot contain child items.");
@@ -75,8 +74,8 @@ internal sealed class DesignModel(DesignResources resources)
             if (element.PlotResourceId is Guid plot)
             {
                 var value = model.Resources.Get(plot);
-                if (descriptor.RuntimeType == typeof(GraphEditor) ? value is not CompiledGraph :
-                    descriptor.RuntimeType != typeof(TimelineEditor) || value is not CompiledTimeline)
+                if (typeof(GraphEditor).IsAssignableFrom(descriptor.RuntimeType) ? value is not CompiledGraph :
+                    !typeof(TimelineEditor).IsAssignableFrom(descriptor.RuntimeType) || value is not CompiledTimeline)
                 {
                     throw new DesignRejection("The resource does not match the graph or timeline control.");
                 }
@@ -93,7 +92,11 @@ internal sealed class DesignModel(DesignResources resources)
                 {
                     throw new DesignRejection($"Property '{property.Key}' does not apply to '{descriptor.DisplayName}' here.");
                 }
-                _ = model.Resources.Resolve(property.Value, definition.Property.ValueType);
+                object? resolved = model.Resources.Resolve(property.Value, definition.ValueType);
+                if (definition.Validate is { } validate && !validate(resolved))
+                {
+                    throw new DesignRejection($"Property '{property.Key}' has a value outside its valid range.");
+                }
             }
             ReadHandlers(element.EventHandlers, descriptor.Events);
 
@@ -145,6 +148,11 @@ internal sealed class DesignModel(DesignResources resources)
         return declared ?? BuiltInDesignControls.Attached.FirstOrDefault(item => item.Id == property);
     }
 
+    /// <summary>The properties an element can author in its slot: its own, then the attached properties of the slot's layout.</summary>
+    internal static IEnumerable<DesignPropertyDescriptor> ApplicableProperties(DesignControlDescriptor descriptor, DesignSlotDescriptor slot) =>
+        descriptor.Properties.Concat(BuiltInDesignControls.Attached.Where(item => descriptor.Properties.All(own => own.Id != item.Id)))
+            .Where(item => BuiltInDesignControls.Applies(item.Id, slot.Layout));
+
     internal DesignNode Get(Guid id) =>
         Nodes.TryGetValue(id, out var node) ? node : throw new DesignRejection("The selected element no longer exists.");
 
@@ -160,7 +168,7 @@ internal sealed class DesignModel(DesignResources resources)
             var runtimeType = registry.Get(element.TypeId).RuntimeType;
             CheckExtent("min-width", "max-width");
             CheckExtent("min-height", "max-height");
-            if (typeof(RangeControl).IsAssignableFrom(runtimeType))
+            if (typeof(A.Primitives.RangeBase).IsAssignableFrom(runtimeType) || typeof(NumericUpDown).IsAssignableFrom(runtimeType))
             {
                 double min = Read(properties, "minimum", resources, 0d);
                 double max = Read(properties, "maximum", resources, 100d);
@@ -169,7 +177,7 @@ internal sealed class DesignModel(DesignResources resources)
                     throw new DesignRejection($"Element {element.Id} has invalid range endpoints.");
                 }
             }
-            if (runtimeType == typeof(GridPanel))
+            if (element.TypeId == "pd.grid")
             {
                 var rows = Read(properties, "rows", resources, ImmutableArray<GridTrack>.Empty);
                 var columns = Read(properties, "columns", resources, ImmutableArray<GridTrack>.Empty);

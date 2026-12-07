@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="QuantumDynamix.Mathematics" Version="[0.1.0-phaseb.1]" GeneratePathProperty="true" />
+    <PackageReference Include="QuantumDynamix.Mathematics" Version="[0.1.1-functions.1]" GeneratePathProperty="true" />
     <None Include="$(PkgQuantumDynamix_Mathematics)/LICENSE"
           Link="ThirdParty/QuantumDynamix.Mathematics/LICENSE"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

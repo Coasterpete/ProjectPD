@@ -1,4 +1,4 @@
-using PD.Core;
+
 
 namespace PD.Controls;
 
@@ -28,7 +28,7 @@ internal static class WorkspaceEditing
     internal static void Notify<T>(EventHandler<ValueChangedEventArgs<T>>? handler, object sender, T oldValue, T newValue)
     {
         if (handler is null || EqualityComparer<T>.Default.Equals(oldValue, newValue)) { return; }
-        InteractionDispatch.Current.Enqueue(() => ControlEvents.Notify(handler, sender, oldValue, newValue));
+        InteractionDispatch.Current.Enqueue(() => handler(sender, new(oldValue, newValue)));
     }
 }
 

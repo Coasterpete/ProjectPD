@@ -1,15 +1,38 @@
 using System.Collections.Immutable;
 using PD.Controls;
-using PD.Core;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
 
+using DrawingBrush = PD.Rendering.DrawingBrush;
+
 namespace PD.Designer;
 
-internal sealed class DesignInspection(DesignerSession session, Guid id, long version) : IPropertyInspectionSource
+/// <summary>One inspector row: an authored value, its default, and whether the element stores it locally.</summary>
+public sealed record DesignPropertyRow(string Id, string DisplayName, Type ValueType, object? Value, bool IsLocal, object? DefaultValue)
+{
+    public bool IsReadOnly { get; init; }
+
+    /// <summary>The descriptor of an element property; null for names, sizes, slot values and resource keys.</summary>
+    public DesignPropertyDescriptor? Property { get; init; }
+
+    /// <summary>
+    /// Why the value is stored but not shown by Avalonia, for legacy properties without an Avalonia equivalent.
+    /// </summary>
+    public string? Note => Property?.Target is DesignPropertyTarget.Preserved preserved ? preserved.Reason : null;
+}
+
+/// <summary>The editable property rows of one selected element or of the window.</summary>
+public interface IDesignInspection
+{
+    event EventHandler? Changed;
+    IReadOnlyList<DesignPropertyRow> GetProperties();
+    bool TrySetLocalValue(string rowId, object? value, out string? validationError);
+    bool TryClearLocalValue(string rowId, out string? validationError);
+}
+
+internal sealed class DesignInspection(DesignerSession session, Guid id, long version) : IDesignInspection
 {
     private const string Slot = "slot/";
     private const string Resource = "resource/";
@@ -22,7 +45,7 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
         remove => session.Changed -= value;
     }
 
-    public IReadOnlyList<PropertyRow> GetProperties()
+    public IReadOnlyList<DesignPropertyRow> GetProperties()
     {
         var document = session.Document;
         if (id == document.Window.Id)
@@ -37,26 +60,20 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
         }
         if (!session.Realization.Model.Nodes.TryGetValue(id, out var node)) { return []; }
 
-        var visual = session.Realization.Visuals[id];
         var descriptor = session.Registry.Get(node.Element.TypeId);
-        var rows = new List<PropertyRow> { LocalRow(Name, "Name", typeof(string), node.Element.Name, node.Element.Name is not null, null) };
+        var resources = session.Realization.Model.Resources;
+        var rows = new List<DesignPropertyRow> { LocalRow(Name, "Name", typeof(string), node.Element.Name, node.Element.Name is not null, null) };
         if (node.Edge is { } edge)
         {
             rows.AddRange(ReadSettings(edge.Properties, node.Slot.Properties, Slot, session.Realization.Model.Resources));
         }
-        foreach (var property in descriptor.Properties.Concat(BuiltInDesignControls.Attached))
+        foreach (var property in DesignModel.ApplicableProperties(descriptor, node.Slot))
         {
-            if (DesignModel.FindProperty(descriptor, node.Slot, property.Id) != property) { continue; }
-            PropertyValueInspection inspection = visual.InspectValue(property.Property);
             bool local = node.Element.Properties.TryGetValue(property.Id, out var authored);
-            inspection = inspection with
-            {
-                Local = local ? new(true, session.Realization.Model.Resources.Resolve(authored!, property.Property.ValueType)) : default
-            };
-            rows.Add(new(new(property.Id, property.DisplayName, property.Property.ValueType, false, property.Property), inspection));
+            object? value = local ? resources.Resolve(authored!, property.ValueType) : property.DefaultValue;
+            rows.Add(new(property.Id, property.DisplayName, property.ValueType, value, local, property.DefaultValue) { Property = property });
 
-            if (CanReference(property.Property.ValueType) ||
-                session.Realization.Model.Resources.HasCompatibleResource(property.Property.ValueType))
+            if (CanReference(property.ValueType) || resources.HasCompatibleResource(property.ValueType))
             {
                 string? key = authored switch
                 {
@@ -84,15 +101,15 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             error = "The inspector is no longer current.";
             return false;
         }
-        if (GetProperties().FirstOrDefault(row => row.Descriptor.Id == rowId) is not { } row)
+        if (GetProperties().FirstOrDefault(row => row.Id == rowId) is not { } row)
         {
             error = "The property or value is unavailable.";
             return false;
         }
-        return TryPrepare(row.Descriptor, value, clear, out var edit, out error) && session.TryApply(edit!, out error);
+        return TryPrepare(row, value, clear, out var edit, out error) && session.TryApply(edit!, out error);
     }
 
-    internal bool TryPrepare(PropertyRowDescriptor descriptor, object? value, bool clear,
+    internal bool TryPrepare(DesignPropertyRow descriptor, object? value, bool clear,
         out DesignEdit? edit, out string? error)
     {
         edit = null;
@@ -101,6 +118,11 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             !clear && !DesignValues.Accepts(descriptor.ValueType, value))
         {
             error = "The property or value is unavailable.";
+            return false;
+        }
+        if (!clear && descriptor.Property?.Validate is { } validate && !validate(value))
+        {
+            error = $"{descriptor.DisplayName}: the value is outside its valid range.";
             return false;
         }
         string rowId = descriptor.Id;
@@ -144,7 +166,7 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
             raw == typeof(TextFormat) || raw == typeof(ControlTemplate) || raw == typeof(ControlIcon);
     }
 
-    private static IEnumerable<PropertyRow> ReadSettings(ImmutableDictionary<string, DesignValue> values,
+    private static IEnumerable<DesignPropertyRow> ReadSettings(ImmutableDictionary<string, DesignValue> values,
         ImmutableArray<DesignSlotPropertyDescriptor> descriptors, string prefix, DesignResources resources)
     {
         foreach (var descriptor in descriptors)
@@ -156,7 +178,6 @@ internal sealed class DesignInspection(DesignerSession session, Guid id, long ve
         }
     }
 
-    private static PropertyRow LocalRow(string id, string name, Type type, object? value, bool local, object? defaultValue) =>
-        new(new(id, name, type, false), new(value, local ? PropertyValueSource.Local : PropertyValueSource.Default,
-            local ? new(true, value) : default, default, default, default, defaultValue));
+    private static DesignPropertyRow LocalRow(string id, string name, Type type, object? value, bool local, object? defaultValue) =>
+        new(id, name, type, value, local, defaultValue);
 }

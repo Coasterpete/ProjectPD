@@ -1,30 +1,38 @@
 using System.Collections.Immutable;
-using PD.Core;
+using Avalonia.Input;
 using PD.Geometry;
-using PD.Input;
-using PD.Platform;
 using PD.Rendering;
 
 namespace PD.Controls;
 
 internal sealed class SharedRegionPlot
 {
-    private readonly Control _owner;
+    internal bool UseDesignerKeymap
+    {
+        get => _surface.UseDesignerKeymap;
+        set => _surface.UseDesignerKeymap = value;
+    }
+    internal bool CancelGesture() => _surface.Cancel();
+    internal double SelectionRadius { get; set; } = 8;
+    private readonly PdControl _owner;
     private readonly Func<IEditSink?> _sink;
     private readonly PlotSurface<SharedRegionModel?> _surface;
     private string? _boundary;
     private string? _error;
 
-    internal SharedRegionPlot(Control owner, Func<PlotViewport> readView, Action<PlotViewport> setView, Func<IEditSink?> sink)
+    internal SharedRegionPlot(PdControl owner, Func<PlotViewport> readView, Action<PlotViewport> setView, Func<IEditSink?> sink)
     {
         _owner = owner;
         _sink = sink;
         _surface = new(owner, readView, setView, () => Model, Assign, sink, Choose,
             (model, point) => model is not null && _boundary is { } id ? model.MoveBoundary(id, point.X) : model,
-            NotifyCommit, "Move shared boundary", () => Model is not null, Report);
+            NotifyCommit, "Move shared boundary", () => Model is not null, Report,
+            pressed => Model is { } model && model.Boundaries.FirstOrDefault(item => item.Id == _boundary) is { } boundary
+                ? new Point2D(boundary.Coordinate, pressed.Y) : null);
+        // Legend handling runs first, so a legend click never starts a boundary drag.
+        owner.AddHandler(InputElement.PointerPressedEvent, LegendPressed);
+        owner.AddHandler(InputElement.KeyDownEvent, LegendKey);
         _surface.Connect();
-        owner.AddHandler(InputEvents.PointerPressed, LegendPressed);
-        owner.AddHandler(InputEvents.KeyPressed, LegendKey);
     }
 
     internal SharedRegionModel? Model { get; private set; }
@@ -126,7 +134,7 @@ internal sealed class SharedRegionPlot
             {
                 if (Region(index) is { } region)
                 {
-                    if (model.Boundaries[index].Id == _boundary && _owner.IndicatorBrush is SolidBrush selected)
+                    if (model.Boundaries[index].Id == _boundary && _owner.PdIndicatorBrush is SolidBrush selected)
                     {
                         context.FillRectangle(region, new SolidBrush(selected.Color with { Alpha = 28 }));
                     }
@@ -136,8 +144,8 @@ internal sealed class SharedRegionPlot
         }
         _surface.Axes(frame, context, grid, labels, horizontal, vertical, axes);
         if (!frame.TryTransform(out var transform)) { return; }
-        var indicator = _owner.IndicatorBrush ?? _owner.Foreground;
-        var ink = axes?.LabelBrush ?? _owner.Foreground;
+        var indicator = _owner.PdIndicatorBrush ?? _owner.PdForeground;
+        var ink = axes?.LabelBrush ?? _owner.PdForeground;
         _surface.DrawLegend(frame, context, model.Channels.Select((channel, index) =>
             (channel.Id, channel.Name, ChannelPaint(index).Brush, SelectedChannelId == channel.Id, HiddenChannels.Contains(channel.Id))));
         if (options is { ShowRegionHeaders: true } && ink is not null && frame.Bounds.Y - bounds.Y >= 39)
@@ -217,15 +225,17 @@ internal sealed class SharedRegionPlot
         }
     }
 
-    private void LegendPressed(object? sender, PointerEventArgs e)
+    private void LegendPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (Model is null || e.ChangedButton != PointerButton.Primary || !_surface.TryGetPresented(out var frame) ||
-            frame.Legend.IsDefaultOrEmpty || !e.TryGetPosition(_owner, out var point)) { return; }
+        if (Model is null || e.GetCurrentPoint(_owner).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            !_surface.TryGetPresented(out var frame) || frame.Legend.IsDefaultOrEmpty) { return; }
+        var position = e.GetPosition(_owner);
+        Point2D point = new(position.X, position.Y);
         foreach (var (id, bounds) in frame.Legend)
         {
             if (point.X < bounds.X || point.X > bounds.Right || point.Y < bounds.Y || point.Y > bounds.Bottom) { continue; }
             SelectChannel(id);
-            if (e.Sample.Modifiers.HasFlag(KeyModifiers.Control)) { ToggleChannel(id); }
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) { ToggleChannel(id); }
             _ = _owner.TryFocus();
             e.Handled = true;
             return;
@@ -234,22 +244,38 @@ internal sealed class SharedRegionPlot
 
     private void LegendKey(object? sender, KeyEventArgs e)
     {
-        if (Model is not { } model || _surface.ReferencePresentation is not { ShowLegend: true } ||
-            e.OriginalSource != _owner || e.Input.Modifiers != KeyModifiers.Control) { return; }
-        if (e.Input.LogicalKey == Key.Space && SelectedChannelId is { } selected)
+        if (UseDesignerKeymap || _surface.ReferencePresentation is not { ShowLegend: true } ||
+            e.Source != _owner || e.KeyModifiers != KeyModifiers.Control) { return; }
+        e.Handled = e.Key switch
         {
-            ToggleChannel(selected);
-        }
-        else if (e.Input.LogicalKey is Key.Left or Key.Right)
-        {
-            int step = e.Input.LogicalKey == Key.Left ? -1 : 1;
-            int index = model.Channels.IndexOf(model.Channels.FirstOrDefault(channel => channel.Id == SelectedChannelId)!);
-            int next = index < 0 ? (step < 0 ? model.Channels.Length - 1 : 0) :
-                (index + step + model.Channels.Length) % model.Channels.Length;
-            SelectChannel(model.Channels[next].Id);
-        }
-        else { return; }
-        e.Handled = true;
+            Key.Space => ToggleSelectedChannel(), Key.Left => CycleChannel(-1), Key.Right => CycleChannel(1), _ => false
+        };
+    }
+
+    internal bool CycleChannel(int step)
+    {
+        if (Model is not { Channels.Length: > 0 } model) { return false; }
+        int index = model.Channels.IndexOf(model.Channels.FirstOrDefault(channel => channel.Id == SelectedChannelId)!);
+        int next = index < 0 ? (step < 0 ? model.Channels.Length - 1 : 0) :
+            (index + step + model.Channels.Length) % model.Channels.Length;
+        SelectChannel(model.Channels[next].Id);
+        return true;
+    }
+
+    internal bool ToggleSelectedChannel()
+    {
+        if (SelectedChannelId is not { } selected) { return false; }
+        ToggleChannel(selected);
+        return true;
+    }
+
+    internal bool NudgeBoundary(double direction, bool large)
+    {
+        if (direction == 0 || IsEditing || Model is not { } model ||
+            model.Boundaries.FirstOrDefault(boundary => boundary.Id == SelectedBoundaryId) is not { } selected ||
+            !_surface.TryGetPresented(out var frame)) { return false; }
+        double step = large ? _surface.Navigation.LargeNudge : 1;
+        return TryMove(selected.Id, selected.Coordinate + direction * frame.View.Horizontal.Width / frame.Bounds.Width * step);
     }
 
     private void ToggleChannel(string id) => HideChannels(HiddenChannels.Contains(id) ? HiddenChannels.Remove(id) : HiddenChannels.Add(id));
@@ -261,7 +287,7 @@ internal sealed class SharedRegionPlot
     private bool Choose(Point2D local)
     {
         if (!_surface.TryGetPresented(out var frame) || Model is not { } model) { return false; }
-        double nearest = 8;
+        double nearest = SelectionRadius;
         _boundary = null;
         foreach (var boundary in model.Boundaries.Skip(1).SkipLast(1))
         {

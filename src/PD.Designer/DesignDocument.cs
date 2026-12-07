@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using PD.Geometry;
-using PD.Platform;
 
 namespace PD.Designer;
 

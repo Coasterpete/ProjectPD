@@ -5,23 +5,20 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using PD.Controls;
-using PD.Core;
 using PD.Designer;
-using PD.Themes;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
+using QuantumDynamix.Mathematics;
 
 namespace PD.Serialization;
 
 internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = false, bool phaseB = false, bool phaseC = false, bool phaseD = false,
-    bool phaseE = false)
+    bool phaseE = false, bool phaseF = false)
 {
-    private sealed record Field(string Name, PropertyInfo Property);
+    private sealed record Field(string Name, PropertyInfo Property, bool Optional = false);
     private sealed record Shape(Type Type, string Tag, Field[] Fields,
         Func<object?[], object> Read, Func<string[], object?[], string>? Construct = null);
 
@@ -29,6 +26,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
     private static readonly Dictionary<Type, Shape> PhaseCShapes = CreateShapes(true);
     private static readonly Dictionary<Type, Shape> PhaseDShapes = CreateShapes(true, phaseD: true);
     private static readonly Dictionary<Type, Shape> PhaseEShapes = CreateShapes(true, phaseD: true, phaseE: true);
+    private static readonly Dictionary<Type, Shape> PhaseFShapes = CreateShapes(true, phaseD: true, phaseE: true, phaseF: true);
     private static readonly Dictionary<Type, string> Tags = new()
     {
         [typeof(string)] = "string", [typeof(bool)] = "bool",
@@ -65,7 +63,9 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         [typeof(WindowChromeHitRole)] = "phase-chrome-role", [typeof(MenuItemKind)] = "phase-menu-kind",
         [typeof(DockRole)] = "phase-dock-role", [typeof(GridResizeAxis)] = "phase-grid-resize-axis",
         [typeof(TimeSpan)] = "phase-duration", [typeof(GridPattern)] = "v5-grid-pattern",
-        [typeof(NumericNotation)] = "v5-numeric-notation"
+        [typeof(NumericNotation)] = "v5-numeric-notation",
+        [typeof(FunctionKind)] = "v7-function-kind", [typeof(FunctionApproach)] = "v7-function-approach",
+        [typeof(FunctionPickerCategory)] = "v7-function-picker-category"
     };
 
     private static readonly Dictionary<string, Type> Types = Tags.Concat(PhaseCShapes.Values.Select(
@@ -175,9 +175,10 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         var shape = ShapeFor(type, path);
         CheckVersion(shape.Tag, path);
         Count(1, path);
-        string fields = string.Join(' ', shape.Fields.Select(field => field.Name));
+        string fields = string.Join(' ', shape.Fields.Select(field => field.Optional ? field.Name + "?" : field.Name));
         var obj = new ObjectFields(json, path, variant ? "kind " + fields : fields);
-        return shape.Read(shape.Fields.Select(f => Read(f.Property.PropertyType, obj[f.Name], $"{path}.{f.Name}")).ToArray());
+        return shape.Read(shape.Fields.Select(f => f.Optional && !obj.Contains(f.Name) ? null :
+            Read(f.Property.PropertyType, obj[f.Name], $"{path}.{f.Name}")).ToArray());
     }
 
     internal void Write(Utf8JsonWriter json, Type type, object? value, string path)
@@ -229,8 +230,10 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         if (type.IsAbstract) { json.WriteString("kind", shape.Tag); }
         foreach (var field in shape.Fields)
         {
+            var fieldValue = field.Property.GetValue(value);
+            if (field.Optional && fieldValue is null) { continue; }
             json.WritePropertyName(field.Name);
-            Write(json, field.Property.PropertyType, field.Property.GetValue(value), $"{path}.{field.Name}");
+            Write(json, field.Property.PropertyType, fieldValue, $"{path}.{field.Name}");
         }
         json.WriteEndObject();
     }
@@ -375,6 +378,7 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
         if (!phaseC && tag.StartsWith("v4-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
         if (!phaseD && tag.StartsWith("v5-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
         if (!phaseE && tag.StartsWith("v6-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
+        if (!phaseF && tag.StartsWith("v7-", StringComparison.Ordinal)) { throw Unsupported(path, tag); }
     }
 
     private static string EnumName(Enum value, string path) =>
@@ -386,16 +390,49 @@ internal sealed partial class ValueCodec(BinaryAssets binary, bool advanced = fa
 
     private Shape ShapeFor(Type type, string path)
     {
-        if (!(phaseC && phaseD && phaseE ? PhaseEShapes : phaseC && phaseD ? PhaseDShapes : phaseC ? PhaseCShapes : Shapes)
+        if (!(phaseF ? PhaseFShapes : phaseC && phaseD && phaseE ? PhaseEShapes : phaseC && phaseD ? PhaseDShapes : phaseC ? PhaseCShapes : Shapes)
             .TryGetValue(type, out var shape))
         {
             throw Unsupported(path, type.Name);
         }
-        if (shape.Tag.StartsWith("v5-", StringComparison.Ordinal) || shape.Tag.StartsWith("v6-", StringComparison.Ordinal))
+        if (shape.Tag.StartsWith("v5-", StringComparison.Ordinal) || shape.Tag.StartsWith("v6-", StringComparison.Ordinal) ||
+            shape.Tag.StartsWith("v7-", StringComparison.Ordinal))
         {
             CheckVersion(shape.Tag, path);
         }
         return shape;
+    }
+
+    internal static bool UsesVersion7(object? value, int depth = 0)
+    {
+        if (depth > 64) { throw FormatRules.Fail("PD1006", "$", "The scalar definition is too deeply nested."); }
+        return value switch
+        {
+            DesignValue authored => UsesVersion7(authored.LiteralValue, depth + 1),
+            FunctionDefinition or FunctionPickerCategory or DesignScalarFunction.Mathematical or DesignScalarFunction.Resource => true,
+            DesignFormFeatures features => features.Transitions.Any(transition =>
+                transition.Function is not null || UsesVersion7(transition.Options.Easing, depth + 1)) ||
+                features.Bindings.Any(binding => UsesVersion7(binding.FallbackValue, depth + 1) ||
+                    UsesVersion7(binding.NullValue, depth + 1) || UsesVersion7(binding.SampleValue, depth + 1)) ||
+                features.Commands.Any(command => UsesVersion7(command.Parameter, depth + 1)) ||
+                features.Shortcuts.Any(shortcut => UsesVersion7(shortcut.Parameter, depth + 1)) ||
+                features.Inspections.Any(inspection => inspection.SampleRows.Any(row => UsesVersion7(row.SampleValue, depth + 1))),
+            EasingFunction easing => easing.Kind >= EasingKind.Exponential,
+            DesignStyle style => style.Setters.Any(setter => UsesVersion7(setter.Value, depth + 1)),
+            DesignGraph graph => UsesVersion7(graph.SharedRegions, depth + 1) ||
+                graph.Series.OfType<DesignGraphSeries.Scalar>().Any(series => UsesVersion7(series.Function, depth + 1)),
+            DesignTimeline timeline => timeline.Channels.Any(channel => channel.Functions is not null ||
+                channel.Keys.Any(key => UsesVersion7(key.Easing, depth + 1))) ||
+                UsesVersion7(timeline.SharedRegions, depth + 1),
+            DesignSharedRegions shared => shared.Channels.Any(channel => channel.Functions.Any(function => UsesVersion7(function, depth + 1))),
+            DesignScalarFunction.Segment segment => UsesVersion7(segment.Function, depth + 1),
+            DesignScalarFunction.Restriction restriction => UsesVersion7(restriction.Function, depth + 1),
+            DesignScalarFunction.Remap map => UsesVersion7(map.Function, depth + 1),
+            DesignScalarFunction.Piecewise pieces => pieces.Segments.Any(piece => UsesVersion7(piece, depth + 1)),
+            DesignScalarFunction.Easing easing => UsesVersion7(easing.Value, depth + 1),
+            DesignScalarFunction.Keyframes keys => UsesVersion7(keys.Easing, depth + 1),
+            _ => false
+        };
     }
 
     internal static bool UsesVersion5(object? value) => value switch

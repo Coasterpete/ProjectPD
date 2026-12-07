@@ -1,14 +1,15 @@
 using System.Collections.Immutable;
+using Avalonia.Controls;
 using PD.Controls;
-using PD.Core;
 using PD.Geometry;
-using PD.Layout;
 using PD.Rendering;
+using AvaloniaControl = Avalonia.Controls.Control;
+using AOrientation = Avalonia.Layout.Orientation;
 
 namespace PD.Designer;
 
 internal sealed record DesignDrop(DesignChildSite Site, ImmutableDictionary<string, DesignValue> Properties,
-    LayoutElement? Parent, Rect2D Preview, Rect2D? Footprint, string Label,
+    AvaloniaControl? Parent, Rect2D Preview, Rect2D? Footprint, string Label,
     ImmutableDictionary<string, DesignValue> InitialProperties, LineSegment2D[] Guides);
 
 internal sealed record DesignerInteractionOptions(double? VerticalSpacing = null, Point2D Origin = default,
@@ -24,7 +25,8 @@ internal static class DesignPlacement
     {
         var document = session.Document;
         var design = session.Realization;
-        var viewport = design.Snapshot.ViewportSize;
+        design.EnsureLayout();
+        var viewport = design.ViewportSize;
         var artboard = new Rect2D(0, 0, viewport.Width, viewport.Height);
         if (!Contains(artboard, point)) { return null; }
         var descriptor = session.Registry.Get(typeId);
@@ -38,20 +40,21 @@ internal static class DesignPlacement
                 : null;
         }
 
-        for (Visual? hit = design.Snapshot.HitTest(point)?.Visual; hit is not null; hit = hit.Parent)
+        for (Avalonia.StyledElement? hit = design.HitTest(point); hit is not null; hit = hit.Parent)
         {
-            if (!design.Ids.TryGetValue(hit, out Guid parentId) || hit is not LayoutElement parent ||
+            if (hit is not AvaloniaControl parent || !design.Ids.TryGetValue(parent, out Guid parentId) ||
                 parentId == moving || IsDescendant(design.Model, parentId, moving) ||
-                !design.Snapshot.TryConvertPoint(null, parent, point, out var local) ||
-                !design.Snapshot.TryGetPlacement(parent, out var placement)) { continue; }
+                !design.TryConvertPoint(null, parent, point, out var local) || !design.IsShown(parent)) { continue; }
+            var placementBounds = DesignRealization.LocalBounds(parent);
 
             var element = design.Model.Get(parentId).Element;
             var parentDescriptor = session.Registry.Get(element.TypeId);
             var slots = parentDescriptor.Slots;
-            (string Slot, Rect2D Bounds)? splitTarget = parent is PD.Controls.SplitView split
-                ? FindSplitPane(design.Snapshot, split, local, DesignPlacement.Inset(placement.LocalBounds, split.Padding))
+            bool isSplit = element.TypeId == "pd.split-view" && parent is Grid;
+            (string Slot, Rect2D Bounds)? splitTarget = isSplit
+                ? FindSplitPane(design, (Grid)parent, element, local, placementBounds)
                 : null;
-            if (parent is PD.Controls.SplitView)
+            if (isSplit)
             {
                 if (splitTarget is not { } target) { continue; }
                 slots = [.. slots.Where(slot => slot.Id == target.Slot)];
@@ -62,9 +65,8 @@ internal static class DesignPlacement
                 DesignChild[] children = [.. element.Children.Where(child => child.SlotId == slot.Id && child.Element.Id != moving)];
                 if (children.Length >= slot.Capacity) { continue; }
                 var index = children.Length;
-                var content = Inset(placement.LocalBounds, parent.Padding);
-                if (parent is Border border) { content = Inset(content, new(border.BorderThickness)); }
-                if (!Contains(placement.LocalBounds, local)) { continue; }
+                var content = Inset(placementBounds, DesignRealization.ContentInsets(parent));
+                if (!Contains(placementBounds, local)) { continue; }
                 var preview = content;
                 var room = content;
                 string label = $"{parentDescriptor.DisplayName} / {SlotName(slot.Id)}";
@@ -75,9 +77,9 @@ internal static class DesignPlacement
                 {
                     case DesignLayoutKind.Canvas:
                         Size2D size = descriptor.InitialCanvasSize ?? new(100, 30);
-                        if (moving is { } source && design.Snapshot.TryGetPlacement(design.Visuals[source], out var sourcePlacement))
+                        if (moving is { } source && design.IsShown(design.Visuals[source]))
                         {
-                            size = new(sourcePlacement.LocalBounds.Width, sourcePlacement.LocalBounds.Height);
+                            size = new(design.Visuals[source].Bounds.Width, design.Visuals[source].Bounds.Height);
                         }
                         var rectangle = new Rect2D(local.X, local.Y, size.Width, size.Height);
                         var snap = Snap(design, parent, children, rectangle, options, bypass, zoom, displayScale, content,
@@ -90,12 +92,12 @@ internal static class DesignPlacement
                             (BuiltInDesignControls.Top, new DesignLiteral<double>(preview.Y - content.Y)));
                         break;
                     case DesignLayoutKind.Stack when parent is StackPanel stack:
-                        bool horizontal = stack.Orientation == Orientation.Horizontal;
+                        bool horizontal = stack.Orientation == AOrientation.Horizontal;
                         double coordinate = horizontal ? local.X : local.Y;
                         double leading = horizontal ? content.X : content.Y;
                         for (int i = 0; i < children.Length; i++)
                         {
-                            if (!TryBounds(design.Snapshot, design.Visuals[children[i].Element.Id], parent, out var child)) { continue; }
+                            if (!TryBounds(design, design.Visuals[children[i].Element.Id], parent, out var child)) { continue; }
                             double start = horizontal ? child.X : child.Y, end = horizontal ? child.Right : child.Bottom;
                             if (coordinate < (start + end) / 2)
                             {
@@ -111,25 +113,24 @@ internal static class DesignPlacement
                             : new(content.X, leading, content.Width, Math.Max(0, content.Bottom - leading));
                         label += $" / Position {index + 1}";
                         break;
-                    case DesignLayoutKind.Grid when parent is GridPanel grid:
-                        if (!grid.TryGetTrackLayout(design.Snapshot, out var tracks)) { continue; }
-                        int row = TrackAt(tracks.RowHeights, local.Y - tracks.ContentBounds.Y, out double top);
-                        int column = TrackAt(tracks.ColumnWidths, local.X - tracks.ContentBounds.X, out double left);
+                    case DesignLayoutKind.Grid when parent is Grid grid:
+                        var tracks = DesignRealization.Tracks(grid);
+                        int row = TrackAt(tracks.Rows, local.Y, out double top);
+                        int column = TrackAt(tracks.Columns, local.X, out double left);
                         if (row < 0 || column < 0) { continue; }
-                        int rowSpan = moving is { } rowId ? GridPanel.GetRowSpan(design.Visuals[rowId]) : 1;
-                        int columnSpan = moving is { } columnId ? GridPanel.GetColumnSpan(design.Visuals[columnId]) : 1;
-                        if (rowSpan > tracks.RowHeights.Length - row || columnSpan > tracks.ColumnWidths.Length - column)
+                        int rowSpan = moving is { } rowId ? Grid.GetRowSpan(design.Visuals[rowId]) : 1;
+                        int columnSpan = moving is { } columnId ? Grid.GetColumnSpan(design.Visuals[columnId]) : 1;
+                        if (rowSpan > tracks.Rows.Length - row || columnSpan > tracks.Columns.Length - column)
                         {
                             continue;
                         }
                         if (moving is null && descriptor.RuntimeType == typeof(GridSplitter))
                         {
-                            bool columns = grid.Columns.Length >= 2;
-                            if (columns && column == tracks.ColumnWidths.Length - 1) { left -= tracks.ColumnWidths[--column]; }
-                            if (!columns && row == tracks.RowHeights.Length - 1) { top -= tracks.RowHeights[--row]; }
+                            bool columns = grid.ColumnDefinitions.Count >= 2;
+                            if (columns && column == tracks.Columns.Length - 1) { left -= tracks.Columns[--column]; }
+                            if (!columns && row == tracks.Rows.Length - 1) { top -= tracks.Rows[--row]; }
                         }
-                        preview = new(tracks.ContentBounds.X + left, tracks.ContentBounds.Y + top,
-                            Sum(tracks.ColumnWidths, column, columnSpan), Sum(tracks.RowHeights, row, rowSpan));
+                        preview = new(left, top, Sum(tracks.Columns, column, columnSpan), Sum(tracks.Rows, row, rowSpan));
                         room = preview;
                         properties = BuiltInDesignControls.Values((BuiltInDesignControls.Row, new DesignLiteral<int>(row)),
                             (BuiltInDesignControls.Column, new DesignLiteral<int>(column)));
@@ -158,7 +159,7 @@ internal static class DesignPlacement
         }
         return null;
 
-        DesignDrop Create(DesignChildSite site, DesignSlotDescriptor slot, LayoutElement? parent, Rect2D region,
+        DesignDrop Create(DesignChildSite site, DesignSlotDescriptor slot, AvaloniaControl? parent, Rect2D region,
             Rect2D room, string label, ImmutableDictionary<string, DesignValue> properties, LineSegment2D[] guides)
         {
             var initial = moving is null && session.Registry.IsBuiltIn
@@ -169,14 +170,14 @@ internal static class DesignPlacement
         }
     }
 
-    internal static bool Accepts(DesignSlotDescriptor slot, LayoutElement? owner, DesignControlDescriptor descriptor,
-        DesignElement child) => owner is not MenuItem { Kind: MenuItemKind.Separator } &&
-        slot.Accepts?.Invoke(child) != false && (descriptor.RuntimeType switch
+    internal static bool Accepts(DesignSlotDescriptor slot, AvaloniaControl? owner, DesignControlDescriptor descriptor,
+        DesignElement child) => owner is not MenuItem { Header: "-" } &&
+        slot.Accepts?.Invoke(child) != false && (descriptor.TypeId switch
         {
-            var type when type == typeof(ContextMenu) => slot.Id == "context-menu",
-            var type when type == typeof(MenuItem) => slot.Id == "items" && owner is MenuBar or MenuItem or ContextMenu,
-            var type when type == typeof(GridSplitter) => owner is GridPanel grid && slot.Layout == DesignLayoutKind.Grid &&
-                (grid.Columns.Length >= 2 || grid.Rows.Length >= 2),
+            "pd.context-menu" => slot.Id == "context-menu",
+            "pd.menu-item" => slot.Id == "items" && owner is Menu or MenuItem or ContextMenu,
+            "pd.grid-splitter" => owner is Grid grid && slot.Layout == DesignLayoutKind.Grid &&
+                (grid.ColumnDefinitions.Count >= 2 || grid.RowDefinitions.Count >= 2),
             _ => true
         });
 
@@ -184,7 +185,7 @@ internal static class DesignPlacement
     {
         "pd.menu-item" => "Place in a menu bar, context menu, or another menu item's Items slot.",
         "pd.context-menu" => "Select its owner in Hierarchy and use the Context menu slot.",
-        "pd.grid-splitter" => "Place in a GridPanel with at least two rows or columns.",
+        "pd.grid-splitter" => "Place in a Grid with at least two rows or columns.",
         "pd.window-title-bar" => "Place at the top of the window. Set window chrome to Custom for caption actions.",
         _ => null
     };
@@ -196,13 +197,13 @@ internal static class DesignPlacement
     };
 
     internal static ImmutableDictionary<string, DesignValue> StarterProperties(DesignControlDescriptor descriptor,
-        DesignSlotDescriptor slot, LayoutElement? owner, ImmutableDictionary<string, DesignValue> placement,
+        DesignSlotDescriptor slot, AvaloniaControl? owner, ImmutableDictionary<string, DesignValue> placement,
         Rect2D? room = null)
     {
         var result = BuiltInDesignControls.EmptyValues;
-        if (descriptor.RuntimeType == typeof(GridSplitter) && owner is GridPanel grid)
+        if (descriptor.TypeId == "pd.grid-splitter" && owner is Grid grid)
         {
-            bool columns = grid.Columns.Length >= 2;
+            bool columns = grid.ColumnDefinitions.Count >= 2;
             string axis = columns ? BuiltInDesignControls.Column : BuiltInDesignControls.Row;
             int track = placement.GetValueOrDefault(axis)?.LiteralValue is int index ? index : 0;
             return BuiltInDesignControls.Values(
@@ -212,17 +213,15 @@ internal static class DesignPlacement
                 (columns ? "horizontal-alignment" : "vertical-alignment", new DesignLiteral<LayoutAlignment>(LayoutAlignment.End)));
         }
         if (slot.Layout == DesignLayoutKind.Canvas || slot.Id is "context-menu" or "tabs" or "panes" ||
-            descriptor.RuntimeType == typeof(MenuItem) || descriptor.InitialCanvasSize is not { } size) { return result; }
+            descriptor.TypeId == "pd.menu-item" || descriptor.InitialCanvasSize is not { } size) { return result; }
 
-        bool container = descriptor.Category == "Layout" || descriptor.RuntimeType == typeof(WorkspaceHost) ||
-            descriptor.RuntimeType == typeof(TabControl);
-        bool strip = descriptor.RuntimeType == typeof(MenuBar) || descriptor.RuntimeType == typeof(ToolBar) ||
-            descriptor.RuntimeType == typeof(StatusBar) || descriptor.RuntimeType == typeof(WindowTitleBar);
+        bool container = descriptor.Category == "Layout" || descriptor.TypeId is "pd.workspace-host" or "pd.tab-control";
+        bool strip = descriptor.TypeId is "pd.menu-bar" or "pd.tool-bar" or "pd.status-bar" or "pd.window-title-bar";
         var side = placement.GetValueOrDefault(BuiltInDesignControls.Dock)?.LiteralValue as DockSide?;
         if (slot.Layout == DesignLayoutKind.Dock && side is null && owner is DockPanel { LastChildFill: false }) { side = DockSide.Left; }
         bool verticalEdge = side is DockSide.Left or DockSide.Right;
         bool horizontalEdge = side is DockSide.Top or DockSide.Bottom;
-        bool horizontalStack = slot.Layout == DesignLayoutKind.Stack && owner is StackPanel { Orientation: Orientation.Horizontal };
+        bool horizontalStack = slot.Layout == DesignLayoutKind.Stack && owner is StackPanel { Orientation: AOrientation.Horizontal };
         bool verticalStack = slot.Layout == DesignLayoutKind.Stack && !horizontalStack;
         if (verticalEdge || horizontalStack || !container && !strip)
         {
@@ -259,16 +258,16 @@ internal static class DesignPlacement
         return new(right ? region.Right - width : region.X, bottom ? region.Bottom - height : region.Y, width, height);
     }
 
-    private static (string Slot, Rect2D Bounds)? FindSplitPane(VisualSnapshot snapshot, PD.Controls.SplitView split,
+    private static (string Slot, Rect2D Bounds)? FindSplitPane(DesignRealization design, Grid split, DesignElement element,
         Point2D point, Rect2D content)
     {
         if (!Contains(content, point)) { return null; }
-        if (split.Definition.CollapsedPane == PD.Controls.SplitPane.First) { return ("second", content); }
-        if (split.Definition.CollapsedPane == PD.Controls.SplitPane.Second) { return ("first", content); }
-        var splitter = split.Children.OfType<GridPanel>().SelectMany(panel => panel.Children)
-            .OfType<PD.Controls.GridSplitter>().FirstOrDefault();
-        if (splitter is null || !TryBounds(snapshot, splitter, split, out var grip)) { return null; }
-        if (split.Definition.Orientation == Orientation.Horizontal)
+        var definition = DesignApplicationFeatures.Read(element.Properties, "definition", SplitLayout.DefaultDefinition);
+        if (definition.CollapsedPane == SplitPane.First) { return ("second", content); }
+        if (definition.CollapsedPane == SplitPane.Second) { return ("first", content); }
+        var splitter = split.Children.OfType<GridSplitter>().FirstOrDefault();
+        if (splitter is null || !TryBounds(design, splitter, split, out var grip)) { return null; }
+        if (definition.Orientation == Orientation.Horizontal)
         {
             if (point.X < grip.X) { return ("first", new(content.X, content.Y, grip.X - content.X, content.Height)); }
             if (point.X >= grip.Right) { return ("second", new(grip.Right, content.Y, content.Right - grip.Right, content.Height)); }
@@ -298,15 +297,15 @@ internal static class DesignPlacement
         for (int i = 0; i < count; i++)
         {
             var visual = design.Visuals[children[i].Element.Id];
-            if (visual.Visibility == Visibility.Collapsed ||
-                !design.Snapshot.TryGetPlacement(visual, out var placement) || placement.DesiredSize is not { } desired) { continue; }
+            if (!visual.IsVisible || !design.IsShown(visual)) { continue; }
+            var desired = visual.DesiredSize;
             double width = Math.Min(desired.Width, free.Width);
             double height = Math.Min(desired.Height, free.Height);
             free = DockPanel.GetDock(visual) switch
             {
-                DockSide.Left => new(free.X + width, free.Y, free.Width - width, free.Height),
-                DockSide.Right => new(free.X, free.Y, free.Width - width, free.Height),
-                DockSide.Top => new(free.X, free.Y + height, free.Width, free.Height - height),
+                Avalonia.Controls.Dock.Left => new(free.X + width, free.Y, free.Width - width, free.Height),
+                Avalonia.Controls.Dock.Right => new(free.X, free.Y, free.Width - width, free.Height),
+                Avalonia.Controls.Dock.Top => new(free.X, free.Y + height, free.Width, free.Height - height),
                 _ => new(free.X, free.Y, free.Width, free.Height - height)
             };
         }
@@ -346,27 +345,24 @@ internal static class DesignPlacement
         return total;
     }
 
-    internal static bool TryBounds(VisualSnapshot snapshot, LayoutElement visual, LayoutElement? basis, out Rect2D bounds)
+    internal static bool TryBounds(DesignRealization design, AvaloniaControl visual, AvaloniaControl? basis, out Rect2D bounds)
     {
         bounds = default;
-        if (!snapshot.TryGetPlacement(visual, out var placement) || !placement.IsVisible ||
-            !TryQuad(snapshot, visual, basis, placement.LocalBounds, out var points)) { return false; }
+        if (!design.IsShown(visual) || !TryQuad(design, visual, basis, DesignRealization.LocalBounds(visual), out var points)) { return false; }
         double left = points.Min(p => p.X), top = points.Min(p => p.Y);
         bounds = new(left, top, points.Max(p => p.X) - left, points.Max(p => p.Y) - top);
         return true;
     }
 
-    internal static bool TryQuad(VisualSnapshot snapshot, Visual? visual, Visual? basis, Rect2D rect, out Point2D[] points)
+    internal static bool TryQuad(DesignRealization design, Avalonia.Visual? visual, Avalonia.Visual? basis, Rect2D rect, out Point2D[] points)
     {
         points = [new(rect.X, rect.Y), new(rect.Right, rect.Y), new(rect.Right, rect.Bottom), new(rect.X, rect.Bottom)];
-        for (int i = 0; i < points.Length; i++)
-        {
-            if (!snapshot.TryConvertPoint(visual, basis, points[i], out points[i])) { return false; }
-        }
+        if (!design.TryGetTransform(visual, basis, out var transform)) { return false; }
+        for (int i = 0; i < points.Length; i++) { points[i] = transform.Transform(points[i]); }
         return true;
     }
 
-    internal static (Vector2D Delta, LineSegment2D[] Guides) Snap(DesignRealization design, LayoutElement parent,
+    internal static (Vector2D Delta, LineSegment2D[] Guides) Snap(DesignRealization design, AvaloniaControl parent,
         IEnumerable<DesignChild> siblings, Rect2D bounds, DesignerSurfaceOptions options, bool bypass, double zoom,
         double scale, Rect2D content, DesignerInteractionOptions? interaction = null, GridAppearance? gridAppearance = null)
     {
@@ -374,12 +370,11 @@ internal static class DesignPlacement
         var lattice = Lattice(design, parent, options, interaction, gridAppearance, content);
         double gridX = options.SnapToGrid ? SnapAxis(bounds.X, lattice.Origin.X, lattice.Step.X) - bounds.X : 0;
         double gridY = options.SnapToGrid ? SnapAxis(bounds.Y, lattice.Origin.Y, lattice.Step.Y) - bounds.Y : 0;
-        if (!options.SnapToAlignment || !design.Snapshot.TryGetPlacement(parent, out var parentPlacement))
+        if (!options.SnapToAlignment || !design.TryGetTransform(parent, null, out var transform))
         {
             return (new(gridX, gridY), []);
         }
 
-        Affine2D transform = parentPlacement.LocalToViewport;
         double pixelsX = double.Hypot(transform.M11, transform.M21) * zoom * scale;
         double pixelsY = double.Hypot(transform.M12, transform.M22) * zoom * scale;
         var guideX = (Distance: double.PositiveInfinity, Delta: 0d, Target: 0d);
@@ -388,7 +383,7 @@ internal static class DesignPlacement
         List<Rect2D>? otherBounds = interaction?.EqualSpacing == true ? [] : null;
         foreach (var sibling in siblings)
         {
-            if (TryBounds(design.Snapshot, design.Visuals[sibling.Element.Id], parent, out var siblingBounds))
+            if (TryBounds(design, design.Visuals[sibling.Element.Id], parent, out var siblingBounds))
             {
                 if (interaction?.SiblingEdges != false) { Compare(siblingBounds); }
                 otherBounds?.Add(siblingBounds);
@@ -463,12 +458,12 @@ internal static class DesignPlacement
         }
     }
 
-    internal static (Point2D Origin, Vector2D Step) Lattice(DesignRealization design, LayoutElement parent,
+    internal static (Point2D Origin, Vector2D Step) Lattice(DesignRealization design, AvaloniaControl parent,
         DesignerSurfaceOptions options, DesignerInteractionOptions? interaction, GridAppearance? grid, Rect2D content)
     {
         if (interaction?.MatchVisibleGrid == true && grid is { IsValid: true } &&
-            design.Snapshot.TryGetPlacement(parent, out var placement) &&
-            placement.LocalToViewport is { M11: 1, M22: 1, M12: 0, M21: 0 } translation)
+            design.TryGetTransform(parent, null, out var placement) &&
+            placement is { M11: 1, M22: 1, M12: 0, M21: 0 } translation)
         {
             return (new(grid.Origin.X + grid.Offset.X - translation.OffsetX, grid.Origin.Y + grid.Offset.Y - translation.OffsetY),
                 new(grid.HorizontalSpacing / grid.HorizontalSubdivisions, grid.VerticalSpacing / grid.VerticalSubdivisions));

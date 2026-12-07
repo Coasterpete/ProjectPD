@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Shared build settings for the Avalonia-based ProjectPD solution.
+
+    Outputs use the .NET SDK artifacts layout under artifacts/build so the legacy native
+    outputs in src/*/bin and src/*/obj stay untouched until the migrated PD Designer is accepted.
+  -->
+  <PropertyGroup>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts\build</ArtifactsPath>
+    <!-- Retained legacy bin/obj folders contain generated sources; never glob them into new builds. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- Exact dependency pins. Avalonia packages are MIT licensed and need no account or license key. -->
+  <PropertyGroup>
+    <PdAvaloniaVersion>12.2.1</PdAvaloniaVersion>
+    <!-- Avalonia.Skia 12.2.1 declares SkiaSharp >= 3.119.4; ProjectPD keeps its verified 4.158.0 pin. See docs/AvaloniaArchitecture.md#dependency-graph. -->
+    <PdSkiaSharpVersion>4.158.0</PdSkiaSharpVersion>
+    <PdHarfBuzzSharpVersion>15.0.0</PdHarfBuzzSharpVersion>
+  </PropertyGroup>
+</Project>

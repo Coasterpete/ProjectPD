@@ -1,20 +1,12 @@
 <Solution>
-  <Project Path="src/PD.Core/PD.Core.csproj" />
-  <Project Path="src/PD.Controls/PD.Controls.csproj" />
-  <Project Path="src/PD.Designer/PD.Designer.csproj" />
-  <Project Path="src/PD.Designer.App/PD.Designer.App.csproj" />
   <Project Path="src/PD.Geometry/PD.Geometry.csproj" />
-  <Project Path="src/PD.Input/PD.Input.csproj" />
-  <Project Path="src/PD.Layout/PD.Layout.csproj" />
-  <Project Path="src/PD.Platform/PD.Platform.csproj" />
-  <Project Path="src/PD.Platform.Windows/PD.Platform.Windows.csproj" />
   <Project Path="src/PD.Rendering/PD.Rendering.csproj" />
   <Project Path="src/PD.Rendering.Skia/PD.Rendering.Skia.csproj" />
-  <Project Path="src/PD.Serialization/PD.Serialization.csproj" />
+  <Project Path="src/PD.Controls/PD.Controls.csproj" />
   <Project Path="src/PD.Themes/PD.Themes.csproj" />
-  <Project Path="samples/PD.Samples.Windowing/PD.Samples.Windowing.csproj" />
-  <Project Path="samples/PD.Samples.Rendering/PD.Samples.Rendering.csproj" />
-  <Project Path="samples/PD.Samples.Controls/PD.Samples.Controls.csproj" />
-  <Project Path="samples/PD.Samples.Workspace/PD.Samples.Workspace.csproj" />
+  <Project Path="src/PD.Designer/PD.Designer.csproj" />
+  <Project Path="src/PD.Serialization/PD.Serialization.csproj" />
+  <Project Path="src/PD.Designer.App/PD.Designer.App.csproj" />
+  <Project Path="samples/PD.Samples.CurveReview/PD.Samples.CurveReview.csproj" />
   <Project Path="tests/PD.Tests/PD.Tests.csproj" />
 </Solution>

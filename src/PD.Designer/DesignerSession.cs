@@ -1,19 +1,23 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using Avalonia.Styling;
+using Avalonia.Threading;
 using PD.Controls;
-using PD.Core;
-using PD.Platform;
-using PD.Themes;
+using AvaloniaControl = Avalonia.Controls.Control;
 
 namespace PD.Designer;
 
-public sealed record DesignerPreviewServices(ControlTextServices TextServices, ControlTheme? Theme = null);
+/// <summary>The services of design-time realization: text for ProjectPD controls and the requested theme variant.</summary>
+public sealed record DesignerPreviewServices(ControlTextServices TextServices, ThemeVariant? Variant = null)
+{
+    public static DesignerPreviewServices Default { get; } = new(ControlTextServices.Default);
+}
 
 public sealed class DesignerSession : IDisposable
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private readonly EditHistory _history;
-    private readonly ConditionalWeakTable<PD.Layout.LayoutElement, object> _created = new();
+    private readonly ConditionalWeakTable<AvaloniaControl, object> _created = new();
     private DesignState _state;
     private DesignRealization _realization;
     private EventHandler? _changed;
@@ -28,16 +32,16 @@ public sealed class DesignerSession : IDisposable
     private DesignDocument? _sharedLibrary;
     private DesignEditGesture? _gesture;
 
-    public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+    public DesignerSession(Dispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
         DesignerPreviewServices previewServices, int historyCapacity = 100)
         : this(dispatcher, registry, document, previewServices, historyCapacity, null) { }
 
-    public DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+    public DesignerSession(Dispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
         DesignerPreviewServices previewServices, DesignDocument sharedLibrary, int historyCapacity = 100)
         : this(dispatcher, registry, document, previewServices, historyCapacity,
             sharedLibrary ?? throw new ArgumentNullException(nameof(sharedLibrary))) { }
 
-    private DesignerSession(IPlatformDispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
+    private DesignerSession(Dispatcher dispatcher, DesignControlRegistry registry, DesignDocument document,
         DesignerPreviewServices previewServices, int historyCapacity, DesignDocument? sharedLibrary)
     {
         Dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
@@ -70,7 +74,7 @@ public sealed class DesignerSession : IDisposable
         remove { VerifyAccess(); _changed -= value; }
     }
 
-    internal IPlatformDispatcher Dispatcher { get; }
+    internal Dispatcher Dispatcher { get; }
     internal DesignControlRegistry Registry { get; }
     internal DesignerPreviewServices Services { get; }
     internal DesignRealization Realization
@@ -107,7 +111,7 @@ public sealed class DesignerSession : IDisposable
         return _realization.Model.Resources.Uses.TryGetValue(resourceId, out var uses) ? uses : [];
     }
 
-    public IPropertyInspectionSource Inspect(Guid id)
+    public IDesignInspection Inspect(Guid id)
     {
         VerifyLive();
         if (!_realization.Model.Contains(id, Document.Window.Id))
@@ -316,12 +320,10 @@ public sealed class DesignerSession : IDisposable
         try
         {
             if (!ForceFullRealization && _sharedLibrary is null && state.Document.Features.IsEmpty &&
-                _state.Document.Features.IsEmpty && previous.TryPatch(_state.Document, state.Document, Registry, Services, _created,
-                out string? patch, out var cleanup))
+                _state.Document.Features.IsEmpty && previous.TryPatch(_state.Document, state.Document, Registry, out string? patch))
             {
                 next = previous;
                 LastRealizationPath = patch;
-                if (cleanup is not null) { RememberPublicationError(cleanup); }
             }
             else
             {
@@ -387,7 +389,7 @@ public sealed class DesignerSession : IDisposable
     internal DesignRealization PrepareSharedLibrary(DesignDocument? library)
     {
         VerifyEditable();
-        return DesignRealization.Build(_state.Document, Registry, Dispatcher, Services, _created, library);
+        return DesignRealization.Build(_state.Document, Registry, Services, _created, library);
     }
 
     internal void InstallSharedLibrary(DesignDocument? library, DesignRealization candidate)
@@ -406,7 +408,7 @@ public sealed class DesignerSession : IDisposable
 
     private DesignRealization Build(DesignDocument document)
     {
-        try { return DesignRealization.Build(document, Registry, Dispatcher, Services, _created, _sharedLibrary); }
+        try { return DesignRealization.Build(document, Registry, Services, _created, _sharedLibrary); }
         catch (DesignRejection) { throw; }
         catch (Exception error)
         {

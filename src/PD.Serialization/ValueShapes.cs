@@ -1,19 +1,17 @@
 using PD.Controls;
-using PD.Core;
 using System.Collections.Immutable;
 using PD.Designer;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Text;
 using PD.Rendering.Vector;
+using QuantumDynamix.Mathematics;
 
 namespace PD.Serialization;
 
 internal sealed partial class ValueCodec
 {
-    private static Dictionary<Type, Shape> CreateShapes(bool phaseC, bool phaseD = false, bool phaseE = false)
+    private static Dictionary<Type, Shape> CreateShapes(bool phaseC, bool phaseD = false, bool phaseE = false, bool phaseF = false)
     {
         var shapes = new Dictionary<Type, Shape>();
         Add<Point2D>("point", "X Y");
@@ -117,6 +115,12 @@ internal sealed partial class ValueCodec
         Add<DesignScalarFunction.Segment>("design-scalar-segment", "Domain Function Scale Offset");
         Add<DesignScalarFunction.Piecewise>("design-scalar-piecewise", "Segments Boundary AllowDiscontinuities");
         Add<DesignScalarFunction.Keyframes>("design-scalar-keyframes", "Keys Interpolation Easing Boundary");
+        Add<FunctionDefinition>("v7-function", "Kind Domain Direction Parameters Children Scale Offset Reverse AllowDiscontinuities Contacts Endpoints?");
+        Add<FunctionEndpoints>("v7-function-endpoints", "Start End");
+        Add<CompositionContact>("v7-composition-contact", "Coordinate OuterBreakpoint Left Right");
+        Add<DesignScalarFunction.Mathematical>("v7-scalar-function", "Value");
+        Add<DesignScalarFunction.Resource>("v7-scalar-resource", "Id");
+        Add<DesignTimelineFunction>("v7-timeline-function", "ItemId IsRegion Function");
         Add<DesignGraph>("design-graph", "View Series");
         Add<DesignTimelineChannel>("design-channel", "Id Name Keys Regions Appearance");
         Add<DesignTimeline>("design-timeline", "View Channels");
@@ -213,14 +217,25 @@ internal sealed partial class ValueCodec
             Add<DesignPlotStroke>("v6-plot-stroke", "Brush Stroke WidthMode", a =>
                 new((DesignValue)a[0]!, (StrokeStyle)a[1]!) { WidthMode = (PlotStrokeWidthMode)a[2]! });
         }
+        if (phaseF)
+        {
+            Add<DesignTransition>("phase-transition", "TargetId PropertyId Options Function?", a =>
+                new((Guid)a[0]!, (string)a[1]!, (TransitionOptions)a[2]!) { Function = (DesignScalarFunction?)a[3] });
+            Add<DesignTimelineChannel>("design-channel", "Id Name Keys Regions Appearance Functions?", a =>
+                new((string)a[0]!, (string)a[1]!, (ImmutableArray<TimelineKey>)a[2]!,
+                    (ImmutableArray<TimelineRegion>)a[3]!, (DesignPlotStroke)a[4]!) { Functions = (ImmutableArray<DesignTimelineFunction>?)a[5] });
+        }
         return shapes;
 
         void Add<T>(string tag, string properties, Func<object?[], T>? read = null,
             Func<string[], object?[], string>? construct = null) where T : notnull
         {
             // All runtime types and bound properties come from the checked-in table above.
-            var fields = properties.Split(' ').Select(name => new Field(
-                char.ToLowerInvariant(name[0]) + name[1..], typeof(T).GetProperty(name)!)).ToArray();
+            var fields = properties.Split(' ').Select(member =>
+            {
+                string name = member.TrimEnd('?');
+                return new Field(char.ToLowerInvariant(name[0]) + name[1..], typeof(T).GetProperty(name)!, member.EndsWith('?'));
+            }).ToArray();
             if (read is null)
             {
                 var constructor = typeof(T).GetConstructor(fields.Select(f => f.Property.PropertyType).ToArray())

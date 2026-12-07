@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Collections.Immutable;
-using PD.Core;
+using Avalonia.Input;
 using PD.Geometry;
-using PD.Input;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Text;
 
@@ -74,10 +72,19 @@ internal sealed record PlotNavigationOptions(bool AxisModifiers = false, double 
     bool InvertWheel = false, double FramePadding = .05, PlotPointSnap PointSnap = PlotPointSnap.Off,
     double SnapX = 1, double SnapY = 1, double LargeNudge = 10);
 
-internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView, Action<PlotViewport> setView,
+/// <summary>
+/// Shared plot framing, navigation and point dragging for the graph, timeline and shared-region editors.
+/// </summary>
+/// <remarks>
+/// Rendering and input use the same frame, computed from the control's current arranged bounds and current view. The
+/// legacy runtime reused the frame stored in the last presented snapshot, which could be stale after a re-layout and
+/// produced pointer offsets. A drag keeps the offset between the pointer and the grabbed handle, so a point never jumps
+/// to the pointer on the first move.
+/// </remarks>
+internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readView, Action<PlotViewport> setView,
     Func<T> read, Action<T> write, Func<IEditSink?> sink, Func<Point2D, bool> choose,
     Func<T, Point2D, T> move, Action<T, T> committed, string editDescription,
-    Func<bool>? enabled = null, Action<string?>? reportEdit = null)
+    Func<bool>? enabled = null, Action<string?>? reportEdit = null, Func<Point2D, Point2D?>? anchor = null)
 {
     private Gesture? _gesture;
     private readonly Dictionary<string, TextLayout?> _labels = new(StringComparer.Ordinal);
@@ -88,22 +95,24 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
     internal PlotPresentationOptions? ReferencePresentation { get; set; }
     internal GridAppearance? GridAppearance { get; set; }
     internal PlotNavigationOptions Navigation { get; set; } = new();
+    internal bool UseDesignerKeymap { get; set; }
     internal bool IsEditing => _gesture is not null;
 
     internal void Connect()
     {
-        owner.AddHandler(InputEvents.PointerPressed, Press);
-        owner.AddHandler(InputEvents.PointerWheel, Wheel);
-        owner.AddHandler(InputEvents.DragUpdated, (_, e) => Move(e.Position, e.Modifiers));
-        owner.AddHandler(InputEvents.DragCompleted, (_, e) => { Move(e.Position, e.Modifiers); Finish(true); });
-        owner.AddHandler(InputEvents.DragCanceled, (_, _) => Finish(false));
-        owner.AddHandler(InputEvents.KeyPressed, (_, e) =>
+        owner.AddHandler(InputElement.PointerPressedEvent, Press);
+        owner.AddHandler(InputElement.PointerMovedEvent, Moved);
+        owner.AddHandler(InputElement.PointerReleasedEvent, Released);
+        owner.AddHandler(InputElement.PointerCaptureLostEvent, CaptureLost);
+        owner.AddHandler(InputElement.PointerWheelChangedEvent, Wheel);
+        owner.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (e.Input.LogicalKey == Key.Escape && Cancel()) { e.Handled = true; }
+            if (!UseDesignerKeymap && e.Key == Key.Escape && Cancel()) { e.Handled = true; }
         });
     }
 
-    internal PlotFrame Record(Rect2D bounds)
+    /// <summary>Computes the frame for <paramref name="bounds"/> from the current view and presentation.</summary>
+    internal PlotFrame Compute(Rect2D bounds)
     {
         Rect2D area = PlotFrame.PlotBounds(bounds);
         if (ReferencePresentation is { } reference)
@@ -121,7 +130,16 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
             double bottom = settings.HorizontalTitle.Length == 0 ? 0 : Math.Min(18, area.Height / 4);
             area = new(area.X + left, area.Y + top, area.Width - left, area.Height - top - bottom);
         }
-        Recording = new(area, readView(), read(), bounds);
+        var frame = new PlotFrame(area, readView(), read(), bounds);
+        // Legend regions are laid out while drawing. Reuse them only for an identical frame.
+        if (Recording is { } recorded && recorded.Bounds == frame.Bounds && recorded.Content == frame.Content &&
+            recorded.View == frame.View) { frame = frame with { Legend = recorded.Legend }; }
+        return frame;
+    }
+
+    internal PlotFrame Record(Rect2D bounds)
+    {
+        Recording = Compute(bounds) with { Legend = default };
         return Recording.Value;
     }
 
@@ -158,7 +176,7 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
     internal void DrawLegend(PlotFrame frame, DrawingContext context,
         IEnumerable<(string Id, string Text, DrawingBrush Brush, bool Selected, bool Hidden)> entries)
     {
-        if (ReferencePresentation is not { ShowLegend: true } || owner.Foreground is not { } ink ||
+        if (ReferencePresentation is not { ShowLegend: true } || owner.PdForeground is not { } ink ||
             frame.Bounds.Y - frame.Content.Y < 21) { return; }
 
         double y = frame.Content.Y + 3;
@@ -171,7 +189,7 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
             if (x + width > frame.Content.Right - 4) { break; }
             var item = new Rect2D(x, y, width, 18);
             regions.Add((id, item));
-            if (selected && owner.IndicatorBrush is { } accent)
+            if (selected && owner.PdIndicatorBrush is { } accent)
             {
                 context.StrokeRoundedRectangle(new(item, new(4, 4)), accent, new(1));
             }
@@ -200,47 +218,83 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         return _labels[text] = owner.LayoutText(text);
     }
 
+    /// <summary>Gets the frame that maps the control's current local coordinates to graph coordinates.</summary>
     internal bool TryGetPresented(out PlotFrame frame)
     {
-        frame = default;
-        if ((owner.Input?.PresentedSnapshot ?? owner.Tree?.Snapshot)?.Find(owner)?.InteractionState is not PlotFrame current)
-        {
-            return false;
-        }
-        frame = current;
-        return frame.Token is T state && EqualityComparer<T>.Default.Equals(read(), state) &&
-            frame.View == readView() && frame.IsUsable;
+        frame = Compute(owner.LocalBounds);
+        return frame.IsUsable;
     }
 
     internal bool Cancel()
     {
         if (_gesture is not { } gesture) { return false; }
         try { Finish(false); }
-        finally { _ = owner.Input?.CancelDrag(gesture.Pointer, owner); }
+        finally
+        {
+            if (gesture.Pointer.Captured == owner) { gesture.Pointer.Capture(null); }
+        }
         return true;
     }
 
-    private void Press(object? sender, PointerEventArgs e)
+    private void Press(object? sender, PointerPressedEventArgs e)
     {
-        if (enabled?.Invoke() == false || _gesture is not null || owner.Input is not { } input ||
-            !TryGetPresented(out PlotFrame frame) || !e.TryGetPosition(owner, out Point2D local) ||
-            !frame.Contains(local) || e.Snapshot?.Find(owner)?.Inverse is not Affine2D inverse) { return; }
-        bool pan = e.ChangedButton == PointerButton.Middle;
-        if (!pan && (e.ChangedButton != PointerButton.Primary || !choose(local))) { return; }
+        if (e.Handled || enabled?.Invoke() == false || _gesture is not null || !TryGetPresented(out PlotFrame frame)) { return; }
+        var position = e.GetPosition(owner);
+        Point2D local = new(position.X, position.Y);
+        if (!frame.Contains(local)) { return; }
+        var kind = e.GetCurrentPoint(owner).Properties.PointerUpdateKind;
+        bool pan = kind == PointerUpdateKind.MiddleButtonPressed;
+        if (!pan && kind != PointerUpdateKind.LeftButtonPressed) { return; }
         _ = owner.TryFocus();
-        if (!input.TryBeginDrag(e.Sample.Id, owner, e.ChangedButton)) { return; }
+        if (!pan && !choose(local)) { return; }
+        Vector2D grab = default;
+        if (!pan && anchor?.Invoke(frame.ToGraph(local)) is { } held)
+        {
+            Point2D at = frame.ToLocal(held);
+            if (double.IsFinite(at.X) && double.IsFinite(at.Y)) { grab = new(at.X - local.X, at.Y - local.Y); }
+        }
         var edit = pan ? null : WorkspaceEditing.Begin(editDescription, read(), read, write, sink());
-        _gesture = new(e.Sample.Id, frame, inverse, local, edit);
+        _gesture = new(e.Pointer, frame, local, grab, edit,
+            pan ? PointerUpdateKind.MiddleButtonReleased : PointerUpdateKind.LeftButtonReleased);
+        e.Pointer.Capture(owner);
         e.Handled = true;
     }
 
-    private void Move(Point2D viewport, KeyModifiers modifiers)
+    private void Moved(object? sender, PointerEventArgs e)
+    {
+        if (_gesture is not { } gesture || e.Pointer != gesture.Pointer) { return; }
+        var position = e.GetPosition(owner);
+        Move(new(position.X, position.Y), e.KeyModifiers);
+        e.Handled = true;
+    }
+
+    private void Released(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_gesture is not { } gesture || e.Pointer != gesture.Pointer ||
+            e.GetCurrentPoint(owner).Properties.PointerUpdateKind != gesture.ReleaseKind) { return; }
+        var position = e.GetPosition(owner);
+        Move(new(position.X, position.Y), e.KeyModifiers);
+        Finish(true);
+        gesture.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void CaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_gesture is { } gesture && e.Pointer == gesture.Pointer) { Finish(false); }
+    }
+
+    private void Move(Point2D local, KeyModifiers modifiers)
     {
         if (_gesture is not { } gesture) { return; }
-        Point2D local = gesture.Inverse.Transform(viewport);
         if (gesture.Edit is { } edit)
         {
-            Point2D point = gesture.Frame.ToGraph(local);
+            if (local == gesture.Start)
+            {
+                edit.Update(edit.Original);
+                return;
+            }
+            Point2D point = gesture.Frame.ToGraph(new(local.X + gesture.Grab.X, local.Y + gesture.Grab.Y));
             if (!modifiers.HasFlag(KeyModifiers.Shift)) { point = SnapPoint(point); }
             if (reportEdit is null) { edit.Update(move(edit.Original, point)); }
             else
@@ -282,17 +336,20 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         else if (!commit) { setView(gesture.Frame.View); }
     }
 
-    private void Wheel(object? sender, PointerEventArgs e)
+    private void Wheel(object? sender, PointerWheelEventArgs e)
     {
-        if (enabled?.Invoke() == false || _gesture is not null ||
-            e.WheelDeltaY == 0 && (!Navigation.AxisModifiers || e.WheelDeltaX == 0) || !TryGetPresented(out PlotFrame frame) ||
-            !e.TryGetPosition(owner, out Point2D local) || !frame.Contains(local)) { return; }
-        var modifiers = e.Sample.Modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta);
-        bool horizontalPan = Navigation.AxisModifiers && (e.WheelDeltaX != 0 || modifiers == KeyModifiers.Shift);
+        double deltaX = e.Delta.X, deltaY = e.Delta.Y;
+        if (e.Handled || enabled?.Invoke() == false || _gesture is not null ||
+            deltaY == 0 && (!Navigation.AxisModifiers || deltaX == 0) || !TryGetPresented(out PlotFrame frame)) { return; }
+        var position = e.GetPosition(owner);
+        Point2D local = new(position.X, position.Y);
+        if (!frame.Contains(local)) { return; }
+        var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta);
+        bool horizontalPan = Navigation.AxisModifiers && (deltaX != 0 || modifiers == KeyModifiers.Shift);
         double direction = Navigation.InvertWheel ? -1 : 1;
         if (horizontalPan)
         {
-            double units = e.WheelDeltaX != 0 ? e.WheelDeltaX : -e.WheelDeltaY;
+            double units = deltaX != 0 ? deltaX : -deltaY;
             if (TryShift(frame.View.Horizontal, Math.Clamp(units, -12, 12) * direction * (frame.View.Horizontal.Width / 12), out var shifted))
             {
                 setView(frame.View with { Horizontal = shifted });
@@ -300,13 +357,13 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
             }
             return;
         }
-        double factor = Math.Pow(Navigation.WheelStep, -direction * Math.Clamp(e.WheelDeltaY, -12, 12));
-        Point2D anchor = frame.ToGraph(local);
+        double factor = Math.Pow(Navigation.WheelStep, -direction * Math.Clamp(deltaY, -12, 12));
+        Point2D graphAnchor = frame.ToGraph(local);
         var x = frame.View.Horizontal;
         var y = frame.View.Vertical;
         bool horizontalOnly = Navigation.AxisModifiers && modifiers == KeyModifiers.Control;
         bool verticalOnly = Navigation.AxisModifiers && modifiers == (KeyModifiers.Control | KeyModifiers.Shift);
-        if ((verticalOnly || Zoom(x, anchor.X, factor, out x)) && (horizontalOnly || Zoom(y, anchor.Y, factor, out y)))
+        if ((verticalOnly || Zoom(x, graphAnchor.X, factor, out x)) && (horizontalOnly || Zoom(y, graphAnchor.Y, factor, out y)))
         {
             setView(new(x, y));
             e.Handled = true;
@@ -351,8 +408,8 @@ internal sealed class PlotSurface<T>(Control owner, Func<PlotViewport> readView,
         return true;
     }
 
-    private sealed record Gesture(PointerId Pointer, PlotFrame Frame, Affine2D Inverse, Point2D Start,
-        EditTransaction<T>? Edit);
+    private sealed record Gesture(IPointer Pointer, PlotFrame Frame, Point2D Start, Vector2D Grab,
+        EditTransaction<T>? Edit, PointerUpdateKind ReleaseKind);
 }
 
 internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, object? Token, Rect2D Content)
@@ -398,14 +455,14 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
         view.Vertical.RequirePositive(nameof(view));
     }
 
-    internal void PresentAxes(Control owner, DrawingContext context, bool showGrid, bool showLabels,
+    internal void PresentAxes(PdControl owner, DrawingContext context, bool showGrid, bool showLabels,
         string horizontal, string vertical, Func<string, TextLayout?> layout, PlotAxisAppearance? appearance,
         PlotPresentationOptions options, GridAppearance? gridAppearance)
     {
         if (!IsUsable) { return; }
         Rect2D plot = Bounds;
         Rect2D content = Content;
-        DrawingBrush? labels = appearance?.LabelBrush ?? owner.Foreground;
+        DrawingBrush? labels = appearance?.LabelBrush ?? owner.PdForeground;
         DrawingBrush? major = appearance?.GridBrush ?? new SolidBrush(options.MajorGridColor ?? new(119, 135, 159, 107));
         DrawingBrush minor = new SolidBrush(options.MinorGridColor ?? new(122, 142, 166, 52));
         var majorStroke = appearance?.GridStroke ?? new StrokeStyle(.75);
@@ -480,14 +537,14 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
         static string TitleText(string title, string unit) => title.Length == 0 ? unit : unit.Length == 0 ? title : $"{title} ({unit})";
     }
 
-    internal void AdaptiveAxes(Control owner, DrawingContext context, bool showGrid, bool showLabels,
+    internal void AdaptiveAxes(PdControl owner, DrawingContext context, bool showGrid, bool showLabels,
         string horizontal, string vertical, Func<string, TextLayout?> layout, PlotAxisAppearance? appearance,
         PlotPresentation presentation)
     {
         var bounds = Bounds;
         var content = Content;
-        var foreground = appearance?.LabelBrush ?? owner.Foreground;
-        var grid = appearance?.GridBrush ?? owner.BorderBrush ?? foreground;
+        var foreground = appearance?.LabelBrush ?? owner.PdForeground;
+        var grid = appearance?.GridBrush ?? owner.PdBorderBrush ?? foreground;
         var stroke = appearance?.GridStroke ?? new StrokeStyle(.5);
         DrawAxis(View.Horizontal, bounds.Width, horizontal, true);
         DrawAxis(View.Vertical, bounds.Height, vertical, false);
@@ -545,12 +602,12 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
         }
     }
 
-    internal void Axes(Control owner, DrawingContext context, bool showGrid, bool showLabels, string horizontal, string vertical,
+    internal void Axes(PdControl owner, DrawingContext context, bool showGrid, bool showLabels, string horizontal, string vertical,
         Func<string, TextLayout?> layout, PlotAxisAppearance? appearance)
     {
         if (!IsUsable) { return; }
-        var foreground = appearance?.LabelBrush ?? owner.Foreground;
-        var line = appearance?.GridBrush ?? (foreground is null && appearance is null ? null : owner.BorderBrush ?? foreground);
+        var foreground = appearance?.LabelBrush ?? owner.PdForeground;
+        var line = appearance?.GridBrush ?? (foreground is null && appearance is null ? null : owner.PdBorderBrush ?? foreground);
         var pen = appearance?.GridStroke ?? new StrokeStyle(0.5);
         for (int i = 0; i <= 4; i++)
         {

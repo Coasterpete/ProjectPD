@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PD Designer's document model, catalog and design surface. Authored documents realize real
+    Avalonia controls (and ProjectPD controls for mathematical content); nothing here is a
+    separate designer-only control system.
+  -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -8,13 +13,9 @@
     <InternalsVisibleTo Include="PD.Tests" />
     <InternalsVisibleTo Include="PD.Designer.App" />
     <InternalsVisibleTo Include="PD.Serialization" />
+    <PackageReference Include="Avalonia" Version="[$(PdAvaloniaVersion)]" />
     <ProjectReference Include="../PD.Controls/PD.Controls.csproj" />
-    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
     <ProjectReference Include="../PD.Geometry/PD.Geometry.csproj" />
-    <ProjectReference Include="../PD.Input/PD.Input.csproj" />
-    <ProjectReference Include="../PD.Layout/PD.Layout.csproj" />
-    <ProjectReference Include="../PD.Platform/PD.Platform.csproj" />
     <ProjectReference Include="../PD.Rendering/PD.Rendering.csproj" />
-    <ProjectReference Include="../PD.Themes/PD.Themes.csproj" />
   </ItemGroup>
 </Project>

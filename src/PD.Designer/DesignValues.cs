@@ -3,8 +3,6 @@ using System.Globalization;
 using System.Text;
 using PD.Controls;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering;
 using PD.Rendering.Images;
 using PD.Rendering.Text;
@@ -26,7 +24,7 @@ internal static class DesignValues
         typeof(Rect2D), typeof(Path2D), typeof(Curve2D), typeof(WindowSize), typeof(GridTrack), typeof(SplitDefinition),
         typeof(ImmutableArray<GridTrack>), typeof(ImmutableArray<SelectionItem>),
         typeof(ImmutableArray<string>), typeof(ControlTemplate), typeof(ControlIcon), typeof(FontFace), typeof(FontDescription),
-        typeof(TimeSpan), typeof(GridAppearance), typeof(NumericPresentation), typeof(PlotPresentationOptions)
+        typeof(TimeSpan), typeof(GridAppearance), typeof(NumericPresentation), typeof(PlotPresentationOptions), typeof(FunctionDefinition)
     ];
 
     internal static readonly DesignSlotDescriptor WindowSlot = new(
@@ -158,4 +156,12 @@ internal static class DesignValues
     internal static T Read<T>(ImmutableDictionary<string, DesignValue> properties, string id,
         ImmutableDictionary<string, DesignValue> resources, T defaultValue) =>
         properties.TryGetValue(id, out var value) ? (T)Resolve(value, typeof(T), resources)! : defaultValue;
+
+    /// <summary>Formats a value for display with the invariant culture; doubles use the shortest round-trip form.</summary>
+    internal static string Display(object? value) => value switch
+    {
+        null => "",
+        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? ""
+    };
 }

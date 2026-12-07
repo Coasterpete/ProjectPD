@@ -5,7 +5,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../PD.Core/PD.Core.csproj" />
-    <InternalsVisibleTo Include="PD.Controls" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[$(PdAvaloniaVersion)]" />
   </ItemGroup>
 </Project>

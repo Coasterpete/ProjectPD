@@ -1,10 +1,8 @@
 using System.Collections.Immutable;
 using PD.Controls;
-using PD.Core;
 using PD.Geometry;
-using PD.Layout;
-using PD.Platform;
 using PD.Rendering.Images;
+using A = Avalonia.Controls;
 
 namespace PD.Designer;
 
@@ -93,9 +91,9 @@ internal static class DesignApplicationFeatures
         var converters = features.Converters.ToDictionary(converter => converter.Id, StringComparer.Ordinal);
         foreach (DesignBinding binding in features.Bindings)
         {
-            PropertyDefinition property = TargetProperty(model, registry, binding.TargetId, binding.PropertyId);
+            DesignPropertyDescriptor property = TargetProperty(model, registry, binding.TargetId, binding.PropertyId);
             bool writable = binding.Mode is BindingMode.TwoWay or BindingMode.OneWayToSource;
-            if (property.IsReadOnly || !Enum.IsDefined(binding.Mode) || !Enum.IsDefined(binding.UpdateTrigger) ||
+            if (!Enum.IsDefined(binding.Mode) || !Enum.IsDefined(binding.UpdateTrigger) ||
                 !sources.TryGetValue(binding.SourceId, out var source) || writable && !source.CanWrite)
             {
                 throw new DesignRejection($"Invalid binding for '{binding.PropertyId}' from '{binding.SourceId}'.");
@@ -113,7 +111,7 @@ internal static class DesignApplicationFeatures
         foreach (DesignCommand command in features.Commands)
         {
             Symbol(command.CommandId);
-            DesignNode node = Target(command.TargetId, typeof(ButtonBase));
+            DesignNode node = Commandable(command.TargetId);
             if (node.Element.TypeId == "pd.menu-item" && (!node.Element.Children.IsEmpty ||
                 Read(node.Element.Properties, "kind", MenuItemKind.Command) == MenuItemKind.Separator))
             {
@@ -125,14 +123,18 @@ internal static class DesignApplicationFeatures
         {
             Symbol(shortcut.CommandId);
             if (shortcut.ScopeId is Guid scope) { _ = model.Get(scope); }
-            try { using var check = new ControlRoot().RegisterShortcut(new(shortcut.Gesture, new DelegateCommand(_ => { }))); }
-            catch (ArgumentException error) { throw new DesignRejection(error.Message); }
+            const KeyModifiers modifiers = KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta |
+                KeyModifiers.CapsLock | KeyModifiers.NumLock | KeyModifiers.ScrollLock;
+            if (shortcut.Gesture.Key == Key.Unknown || !Enum.IsDefined(shortcut.Gesture.Key) ||
+                !Enum.IsDefined(shortcut.Gesture.KeyKind) || (shortcut.Gesture.Modifiers & ~modifiers) != 0)
+            {
+                throw new DesignRejection("A shortcut needs a defined key, key kind and modifiers.");
+            }
             if (shortcut.Parameter is { } value) { ValidateParameter(value); }
         }
         foreach (DesignTransition transition in features.Transitions)
         {
-            _ = Target(transition.TargetId, typeof(Control));
-            PropertyDefinition property = TargetProperty(model, registry, transition.TargetId, transition.PropertyId);
+            DesignPropertyDescriptor property = TargetProperty(model, registry, transition.TargetId, transition.PropertyId);
             const TransitionTriggers triggers = TransitionTriggers.Hover | TransitionTriggers.Press |
                 TransitionTriggers.Enabled | TransitionTriggers.Theme | TransitionTriggers.Focus | TransitionTriggers.Selection |
                 TransitionTriggers.Expanded;
@@ -141,10 +143,18 @@ internal static class DesignApplicationFeatures
             {
                 throw new DesignRejection($"Invalid state transition for '{transition.PropertyId}'.");
             }
+            if (transition.Function is { } function)
+            {
+                try { _ = FunctionSegment.Transition(new(0, 1), 0, 1, model.Resources.Scalar(function, 1)); }
+                catch (Exception error) when (error is ArgumentException or ArithmeticException)
+                {
+                    throw new DesignRejection($"Invalid function for '{transition.PropertyId}': {error.Message}");
+                }
+            }
         }
         foreach (var inspection in features.Inspections)
         {
-            _ = Target(inspection.TargetId, typeof(PropertyGrid));
+            _ = Target(inspection.TargetId, typeof(PD.Controls.PropertyGrid));
             Symbol(inspection.SourceId);
             RequireUnique(inspection.SampleRows, row => row.Id);
             foreach (var row in inspection.SampleRows)
@@ -158,7 +168,7 @@ internal static class DesignApplicationFeatures
         }
         foreach (var caption in features.CaptionButtons)
         {
-            _ = Target(caption.TargetId, typeof(ButtonBase));
+            _ = Target(caption.TargetId, typeof(A.Button));
             if (!Enum.IsDefined(caption.Action) || features.Commands.Any(command => command.TargetId == caption.TargetId))
             {
                 throw new DesignRejection("A caption button needs one valid action and no separate command.");
@@ -166,7 +176,7 @@ internal static class DesignApplicationFeatures
         }
         foreach (var tree in features.Trees)
         {
-            _ = Target(tree.TargetId, typeof(TreeView));
+            _ = Target(tree.TargetId, typeof(A.TreeView));
             var pending = new Stack<(DesignTreeItem Item, int Depth)>();
             foreach (var root in tree.Roots) { pending.Push((root, 1)); }
             var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -183,12 +193,23 @@ internal static class DesignApplicationFeatures
         }
         foreach (var workspace in features.Workspaces)
         {
-            var node = Target(workspace.TargetId, typeof(WorkspaceHost));
-            var panes = node.Element.Children.Where(child => child.SlotId == "panes")
-                .Select(child => new DockPane(Read(child.Properties, "dock-role", DockRole.Document),
-                    new TabItem(child.Element.Id.ToString("N"), "", new Canvas()))).ToImmutableArray();
-            try { new WorkspaceHost().SetWorkspace(panes, workspace.Layout); }
-            catch (ArgumentException error) { throw new DesignRejection(error.Message); }
+            var node = model.Get(workspace.TargetId);
+            if (node.Element.TypeId != "pd.workspace-host")
+            {
+                throw new DesignRejection($"Element {workspace.TargetId:D} is incompatible with workspace declarations.");
+            }
+            ValidateWorkspace(Panes(node.Element), workspace.Layout);
+        }
+
+        DesignNode Commandable(Guid id)
+        {
+            DesignNode node = model.Get(id);
+            Type runtime = registry.Get(node.Element.TypeId).RuntimeType;
+            if (!typeof(A.Button).IsAssignableFrom(runtime) && !typeof(A.MenuItem).IsAssignableFrom(runtime))
+            {
+                throw new DesignRejection($"Element {id:D} is incompatible with command declarations.");
+            }
+            return node;
         }
 
         DesignNode Target(Guid id, Type type)
@@ -208,11 +229,86 @@ internal static class DesignApplicationFeatures
         }
     }
 
-    internal static PropertyDefinition TargetProperty(DesignModel model, DesignControlRegistry registry, Guid target, string id)
+    internal static DesignPropertyDescriptor TargetProperty(DesignModel model, DesignControlRegistry registry, Guid target, string id)
     {
         DesignNode node = model.Get(target);
-        return DesignModel.FindProperty(registry.Get(node.Element.TypeId), node.Slot, id)?.Property ??
+        return DesignModel.FindProperty(registry.Get(node.Element.TypeId), node.Slot, id) ??
             throw new DesignRejection($"Property '{id}' does not exist on {target:D}.");
+    }
+
+    /// <summary>A workspace pane authored in a workspace host's <c>panes</c> slot.</summary>
+    internal sealed record WorkspacePane(string Id, DockRole Role, DesignChild Child);
+
+    internal static ImmutableArray<WorkspacePane> Panes(DesignElement host) =>
+        [.. host.Children.Where(child => child.SlotId == "panes").Select(child =>
+            new WorkspacePane(child.Element.Id.ToString("N"), Read(child.Properties, "dock-role", DockRole.Document), child))];
+
+    internal static WorkspaceLayout DefaultWorkspace(ImmutableArray<WorkspacePane> panes)
+    {
+        ImmutableArray<string> documents = [.. panes.Where(pane => pane.Role == DockRole.Document).Select(pane => pane.Id)];
+        ImmutableArray<string> tools = [.. panes.Where(pane => pane.Role == DockRole.Tool).Select(pane => pane.Id)];
+        var documentGroup = new DockGroup("documents", DockRole.Document, documents, documents.FirstOrDefault());
+        var toolGroup = new DockGroup("tools", DockRole.Tool, tools, tools.FirstOrDefault());
+        return new(tools.IsEmpty ? documentGroup : documents.IsEmpty ? toolGroup :
+            new DockSplit("workspace", new(Orientation.Horizontal, new(GridUnit.Star, 3), new(GridUnit.Star, 1)),
+                documentGroup, toolGroup), []);
+    }
+
+    internal static IEnumerable<DockNode> Nodes(DockNode root)
+    {
+        var pending = new Stack<DockNode>([root]);
+        while (pending.TryPop(out var node))
+        {
+            yield return node;
+            if (node is DockSplit split) { pending.Push(split.Second); pending.Push(split.First); }
+        }
+    }
+
+    /// <summary>The validation rules of the legacy workspace host: every pane occurs in exactly one group of its role.</summary>
+    internal static void ValidateWorkspace(ImmutableArray<WorkspacePane> panes, WorkspaceLayout layout)
+    {
+        if (layout is null || layout.HiddenPaneIds.IsDefault || layout.Root is null)
+        {
+            throw new DesignRejection("Workspace arrays and root must be initialized.");
+        }
+        var byPane = panes.ToDictionary(pane => pane.Id, StringComparer.Ordinal);
+        var hidden = layout.HiddenPaneIds.ToHashSet(StringComparer.Ordinal);
+        if (hidden.Count != layout.HiddenPaneIds.Length || hidden.Any(id => id is null || !byPane.ContainsKey(id)))
+        {
+            throw new DesignRejection("Hidden IDs must name distinct workspace panes.");
+        }
+        var nodes = new HashSet<string>(StringComparer.Ordinal);
+        var assigned = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<(DockNode? Node, int Depth)>([(layout.Root, 1)]);
+        while (stack.TryPop(out var entry))
+        {
+            if (entry.Node is not { } node || entry.Depth > 64 || string.IsNullOrWhiteSpace(node.Id) || !nodes.Add(node.Id))
+            {
+                throw new DesignRejection("All docking nodes need distinct IDs.");
+            }
+            switch (node)
+            {
+                case DockGroup group when Enum.IsDefined(group.Role) && !group.PaneIds.IsDefault:
+                    foreach (string id in group.PaneIds)
+                    {
+                        if (id is null || !byPane.TryGetValue(id, out var pane) || pane.Role != group.Role || !assigned.Add(id))
+                        {
+                            throw new DesignRejection("A pane must occur in exactly one group matching its role.");
+                        }
+                    }
+                    if (group.SelectedPaneId is { } chosen && (!group.PaneIds.Contains(chosen) || hidden.Contains(chosen)))
+                    {
+                        throw new DesignRejection("The selected pane must be visible and belong to the group.");
+                    }
+                    break;
+                case DockSplit split when Enum.IsDefined(split.Definition.Orientation) && Enum.IsDefined(split.Definition.CollapsedPane):
+                    stack.Push((split.Second, entry.Depth + 1));
+                    stack.Push((split.First, entry.Depth + 1));
+                    break;
+                default: throw new DesignRejection("Invalid docking node.");
+            }
+        }
+        if (assigned.Count != byPane.Count) { throw new DesignRejection("Each pane needs a group."); }
     }
 
     internal static T Read<T>(ImmutableDictionary<string, DesignValue> values, string id, T fallback) =>
