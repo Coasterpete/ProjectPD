@@ -234,9 +234,14 @@ internal sealed partial class DesignerWindow
         };
     }
 
+    private DesignResources EditingResources(Guid id) =>
+        _project?.Library is { } library && library.ResourceLibrary.ContainsKey(id)
+            ? DesignModel.Read(library, _registry).Resources : _session.Realization.Model.Resources;
+
     internal async Task EditResource(Guid id, Window? owner = null)
     {
-        if (!Designing || !_session.Document.ResourceLibrary.TryGetValue(id, out var resource)) { return; }
+        var resource = _session.Document.ResourceLibrary.GetValueOrDefault(id) ?? _project?.Library?.ResourceLibrary.GetValueOrDefault(id);
+        if (!Designing || resource is null) { return; }
         switch (resource.Value.LiteralValue)
         {
             case FunctionDefinition definition:
@@ -277,10 +282,18 @@ internal sealed partial class DesignerWindow
     }
 
     private Task EditResourceDefinition(DesignResource resource) => EditJson(resource.Name, typeof(DesignValue), resource.Value, value =>
-        Apply(new DesignEdit.SetResourceEntry(resource with { Value = (DesignValue)value! })));
+        CommitResource(resource with { Value = (DesignValue)value! }));
 
     private bool SetResource<T>(DesignResource resource, T value) =>
-        Apply(new DesignEdit.SetResourceEntry(resource with { Value = new DesignLiteral<T>(value) }));
+        CommitResource(resource with { Value = new DesignLiteral<T>(value) });
+
+    private bool CommitResource(DesignResource resource)
+    {
+        if (_project?.Library?.ResourceLibrary.ContainsKey(resource.Id) != true)
+        { return Apply(new DesignEdit.SetResourceEntry(resource)); }
+        try { InstallProjectResource(resource); return true; }
+        catch (Exception e) when (Recoverable(e)) { Report(e.Message); return false; }
+    }
 
     private sealed class ResourceDraftHistory<T>(T initial) where T : class
     {
@@ -319,7 +332,7 @@ internal sealed partial class DesignerWindow
         var editor = new GraphEditor { UseDesignerKeymap = true, SelectionRadius = _interaction.PlotRadius };
         editor.SharedPlot.SelectionRadius = _interaction.PlotRadius;
         ConfigurePlot(editor);
-        _session.Realization.Model.Resources.ApplyPlot(editor, resource.Id);
+        EditingResources(resource.Id).ApplyPlot(editor, resource.Id);
         var model = graph;
         var history = new ResourceDraftHistory<DesignGraph>(graph);
         editor.EditCommitted += (_, e) =>
@@ -437,7 +450,7 @@ internal sealed partial class DesignerWindow
         var editor = new TimelineEditor { UseDesignerKeymap = true, SelectionRadius = _interaction.PlotRadius };
         editor.SharedPlot.SelectionRadius = _interaction.PlotRadius;
         ConfigurePlot(editor);
-        _session.Realization.Model.Resources.ApplyPlot(editor, resource.Id);
+        EditingResources(resource.Id).ApplyPlot(editor, resource.Id);
         var model = timeline;
         var history = new ResourceDraftHistory<DesignTimeline>(timeline);
         editor.EditCommitted += (_, e) =>
@@ -706,7 +719,7 @@ internal sealed partial class DesignerWindow
     {
         var editor = new VectorView
         {
-            Height = 420, Source = _session.Realization.Model.Resources.Get(resource.Id) as VectorAsset, Background = _palette["VectorBackground"],
+            Height = 420, Source = EditingResources(resource.Id).Get(resource.Id) as VectorAsset, Background = _palette["VectorBackground"],
             Focusable = true
         };
         var drawing = artwork;
@@ -916,7 +929,8 @@ internal sealed partial class DesignerWindow
         void Show(DesignVectorArtwork next)
         {
             var entry = resource with { Value = new DesignLiteral<DesignVectorArtwork>(next) };
-            var document = _session.Document with { ResourceLibrary = _session.Document.ResourceLibrary.SetItem(resource.Id, entry) };
+            var document = _project?.Library is { } library && library.ResourceLibrary.ContainsKey(resource.Id) ? library : _session.Document;
+            document = document with { ResourceLibrary = document.ResourceLibrary.SetItem(resource.Id, entry) };
             editor.Source = (VectorAsset)DesignModel.Read(document, _registry, sharedLibrary: _project?.Library).Resources.Get(resource.Id);
             drawing = next;
             if (selectedPoint is { } old)

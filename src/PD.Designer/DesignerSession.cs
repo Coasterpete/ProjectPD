@@ -18,6 +18,7 @@ public sealed class DesignerSession : IDisposable
     private readonly Thread _owner = Thread.CurrentThread;
     private readonly EditHistory _history;
     internal Action? EditRecorded { get; set; }
+    internal Action<DesignDocument, DesignRealization, DesignDocument?, bool>? ComposeProject { get; set; }
 
     private sealed class SessionSink(DesignerSession session) : IEditSink
     {
@@ -103,7 +104,7 @@ public sealed class DesignerSession : IDisposable
     {
         VerifyEditable();
         if (ids.IsDefault || ids.Distinct().Count() != ids.Length ||
-            ids.Any(id => !_realization.Model.Contains(id, _state.Document.Window.Id)) ||
+            ids.Any(id => !_realization.Model.Contains(id, _state.Document.Window.Id) || _realization.Blocked(id)) ||
             ids.Length > 1 && ids.Contains(_state.Document.Window.Id)) { return false; }
         if (_state.Selection.AsSpan().SequenceEqual(ids.AsSpan())) { return true; }
         CompleteGesture();
@@ -329,7 +330,7 @@ public sealed class DesignerSession : IDisposable
         DesignRealization next;
         try
         {
-            if (!ForceFullRealization && _sharedLibrary is null && state.Document.Features.IsEmpty &&
+            if (!ForceFullRealization && ComposeProject == null && _sharedLibrary is null && state.Document.Features.IsEmpty &&
                 _state.Document.Features.IsEmpty && previous.TryPatch(_state.Document, state.Document, Registry, out string? patch))
             {
                 next = previous;
@@ -351,7 +352,7 @@ public sealed class DesignerSession : IDisposable
             }
             throw new DesignRejection(recovery!);
         }
-        var selection = state.Selection.Where(id => next.Model.Contains(id, state.Document.Window.Id)).ToImmutableArray();
+        var selection = state.Selection.Where(id => next.Model.Contains(id, state.Document.Window.Id) && !next.Blocked(id)).ToImmutableArray();
         _realization = next;
         _state = state with { Selection = selection };
         _revision = nextRevision;
@@ -393,13 +394,13 @@ public sealed class DesignerSession : IDisposable
     internal DesignRealization BuildPreview()
     {
         VerifyLive();
-        return Build(_state.Document);
+        return Prepare(_state.Document, _sharedLibrary, true);
     }
 
     internal DesignRealization PrepareSharedLibrary(DesignDocument? library)
     {
         VerifyEditable();
-        return DesignRealization.Build(_state.Document, Registry, Services, _created, library);
+        return Prepare(_state.Document, library, false);
     }
 
     internal void InstallSharedLibrary(DesignDocument? library, DesignRealization candidate)
@@ -422,9 +423,16 @@ public sealed class DesignerSession : IDisposable
         finally { _busy = false; }
     }
 
+    private DesignRealization Prepare(DesignDocument doc, DesignDocument? library, bool preview)
+    {
+        var candidate = DesignRealization.Build(doc, Registry, Services, _created, library, !preview);
+        try { ComposeProject?.Invoke(doc, candidate, library, preview); return candidate; }
+        catch { candidate.Dispose(); throw; }
+    }
+
     private DesignRealization Build(DesignDocument document)
     {
-        try { return DesignRealization.Build(document, Registry, Services, _created, _sharedLibrary); }
+        try { return Prepare(document, _sharedLibrary, false); }
         catch (DesignRejection) { throw; }
         catch (Exception error)
         {

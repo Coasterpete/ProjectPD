@@ -13,7 +13,8 @@ internal sealed partial class DesignerWindow
 {
     private async Task EditBrush(DesignResource resource, object? authored, Func<object?, bool>? local = null)
     {
-        var resolved = local is null ? (PD.Rendering.DrawingBrush)_session.Realization.Model.Resources.Get(resource.Id)
+        var resources = EditingResources(resource.Id);
+        var resolved = local is null ? (PD.Rendering.DrawingBrush)resources.Get(resource.Id)
             : authored as PD.Rendering.DrawingBrush ?? new PD.Rendering.SolidBrush(new(48, 118, 205));
         var (originalMode, origin, end, radius, stops) = resolved switch
         {
@@ -58,8 +59,8 @@ internal sealed partial class DesignerWindow
             {
                 DesignValue next = Build();
                 if (!DesignResourceSemantics.Equal(initial, resource with { Value = next }) &&
-                    !(local is null ? Apply(new DesignEdit.SetResourceEntry(resource with { Value = next }))
-                        : local(_session.Realization.Model.Resources.Compile(next.LiteralValue)))) { feedback.Text = _status.Text; return; }
+                    !(local is null ? CommitResource(resource with { Value = next })
+                        : local(resources.Compile(next.LiteralValue)))) { feedback.Text = _status.Text; return; }
                 if (local is not null && authored is null && DesignResourceSemantics.Equal(initial, resource with { Value = next }) &&
                     !local(resolved)) { feedback.Text = _status.Text; return; }
                 dialog.Close();
@@ -80,7 +81,7 @@ internal sealed partial class DesignerWindow
 
         void Insert(DesignGradientStop stop)
         {
-            var color = _session.Realization.Model.Resources.Resolve<ColorRgba32>(stop.Color);
+            var color = resources.Resolve<ColorRgba32>(stop.Color);
             var offset = Number(stop.Offset);
             var text = new TextBox { Text = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}" };
             rows.Add((stop, offset, text));
@@ -125,7 +126,7 @@ internal sealed partial class DesignerWindow
             if (kind.SelectedIndex == 0) { return new DesignLiteral<DesignSolidBrush>(new(ColorValue(rows[0]))); }
             var values = rows.Select(row => new DesignGradientStop(Parse(row.Offset), ColorValue(row))).OrderBy(stop => stop.Offset).ToImmutableArray();
             var colorStops = values.Select(stop => new PD.Rendering.GradientStop(stop.Offset,
-                _session.Realization.Model.Resources.Resolve<ColorRgba32>(stop.Color))).ToArray();
+                resources.Resolve<ColorRgba32>(stop.Color))).ToArray();
             var start = new Point2D(Parse(x), Parse(y));
             if (kind.SelectedIndex == 1)
             {
@@ -141,7 +142,7 @@ internal sealed partial class DesignerWindow
         DesignValue ColorValue((DesignGradientStop Original, TextBox Offset, TextBox Color) row)
         {
             if (!TryColor(row.Color.Text ?? "", out var color)) { throw new FormatException("Enter an RGB or RGBA hex color."); }
-            return color == _session.Realization.Model.Resources.Resolve<ColorRgba32>(row.Original.Color)
+            return color == resources.Resolve<ColorRgba32>(row.Original.Color)
                 ? row.Original.Color : new DesignLiteral<ColorRgba32>(color);
         }
 
@@ -150,7 +151,7 @@ internal sealed partial class DesignerWindow
             try
             {
                 var draft = Build().LiteralValue;
-                var brush = (PD.Rendering.DrawingBrush?)_session.Realization.Model.Resources.Compile(draft);
+                var brush = (PD.Rendering.DrawingBrush?)resources.Compile(draft);
                 swatch.Background = AvaloniaRealization.Brush(brush);
                 feedback.Text = "";
             }

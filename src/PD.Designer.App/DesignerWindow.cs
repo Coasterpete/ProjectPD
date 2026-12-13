@@ -30,7 +30,7 @@ internal sealed partial class DesignerWindow : Window
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
-    private readonly TreeView _hierarchy = new();
+    private readonly TreeView _hierarchy = new() { SelectionMode = SelectionMode.Multiple };
     private readonly StackPanel _inspector = new() { Spacing = 7, Margin = new Avalonia.Thickness(9) };
     private readonly StackPanel _resources = new() { Spacing = 7, Margin = new Avalonia.Thickness(9) };
     private readonly ComboBox _forms = new() { MinWidth = 165, IsVisible = false };
@@ -102,9 +102,10 @@ internal sealed partial class DesignerWindow : Window
 
         _hierarchy.SelectionChanged += (_, _) =>
         {
-            if (!_refreshing && Designing && _hierarchy.SelectedItem is TreeViewItem { Tag: Guid id })
+            if (!_refreshing && Designing && _hierarchy.SelectedItems is { Count: > 0 } items)
             {
-                _session.TrySelect([id]);
+                if (!_session.TrySelect([.. items.OfType<TreeViewItem>().Select(row => (Guid)row.Tag!)
+                    .Where(id => !_session.Realization.Blocked(id))])) { _hierarchy.SelectedItem = null; }
             }
         };
         _hierarchy.AddHandler(PointerPressedEvent, (_, e) =>
@@ -182,7 +183,7 @@ internal sealed partial class DesignerWindow : Window
         DockPanel.SetDock(search, Dock.Top);
         toolbox.Children.Add(search);
         toolbox.Children.Add(Scroll(palette));
-        var left = PaneTabs("left", ("toolbox", "Toolbox", toolbox, search), ("hierarchy", "Hierarchy", _hierarchy, _hierarchy));
+        var left = PaneTabs("left", ("toolbox", "Toolbox", toolbox, search), ("hierarchy", "Hierarchy", HierarchyPanel(), _hierarchy));
         var right = PaneTabs("right", ("inspector", "Inspector", InspectorPanel(), _propertySearch),
             ("resources", "Resources", Scroll(_resources), null));
         var bottom = PaneTabs("bottom", ("source", "Generated C#", _code, _code), ("output", "Output", _output, _output));
@@ -201,7 +202,7 @@ internal sealed partial class DesignerWindow : Window
         var tools = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Margin = new Avalonia.Thickness(9, 5), ItemSpacing = 5 };
         foreach (Control control in new Control[]
         {
-            CommandButton("file.open", "Open"), CommandButton("file.save"), Divider(), CommandButton("edit.undo"), CommandButton("edit.redo"),
+            CommandButton("file.open", "Open"), CommandButton("file.save"), CommandButton("project.structure", "Structure"), Divider(), CommandButton("edit.undo"), CommandButton("edit.redo"),
             Divider(), CommandButton("view.preview", existing: _preview),
             CommandButton("view.fit", "Fit"), CommandButton("view.frameSelection", "Frame"),
             CommandButton("view.zoomActual", "100%", existing: _zoomButton),
@@ -220,13 +221,13 @@ internal sealed partial class DesignerWindow : Window
         _menu.ItemsSource = new[]
         {
             Group("_File", "file.new", "file.open", "file.save", "file.saveAs", "file.newProject", "file.addForm",
-                "file.previousForm", "file.nextForm", "file.exit"),
+                "project.structure", "file.previousForm", "file.nextForm", "file.exit"),
             Group("_Edit", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.pasteInPlace", "edit.duplicate",
                 "edit.delete", "edit.rename", "edit.selectAll", "edit.selectParent", "edit.clearSelection"),
             Group("_Arrange", "arrange.align.left", "arrange.align.horizontalCenter", "arrange.align.right", "arrange.align.top",
                 "arrange.align.verticalCenter", "arrange.align.bottom", "arrange.distributeHorizontal", "arrange.distributeVertical",
                 "arrange.resize.wider", "arrange.resize.narrower", "arrange.resize.taller", "arrange.resize.shorter", "arrange.front", "arrange.back"),
-            MenuGroup("_View", Command("view.palette"), Command("view.preview"), Command("view.fit"), Command("view.frameSelection"),
+            MenuGroup("_View", Command("view.palette"), Command("view.preview"), Command("view.sizes"), Command("view.fit"), Command("view.frameSelection"),
                 Command("view.zoomIn"), Command("view.zoomOut"), Command("view.zoomActual"), Command("view.grid"), Command("view.snap"),
                 Command("view.rulers"), Command("view.guides"), Group("Workspace", "workspace.artboard", "workspace.show.toolbox",
                     "workspace.show.hierarchy", "workspace.show.inspector", "workspace.show.resources", "workspace.show.source",
@@ -240,20 +241,12 @@ internal sealed partial class DesignerWindow : Window
             Group("_Help", "help.about")
         };
 
-        foreach (var (host, scope) in new[] { ((Control)_hierarchy, ShortcutScope.Hierarchy), (_artboard, ShortcutScope.Artboard) })
+        _artboard.ContextMenu = new ContextMenu
         {
-            host.ContextMenu = new ContextMenu
-            {
-                ItemsSource = new[] { "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.rename", "edit.selectParent" }
-                    .Select(id => Command(id, preferredScope: scope)).ToArray()
-            };
-            if (host == _hierarchy)
-            {
-                host.ContextMenu.ItemsSource = host.ContextMenu.ItemsSource!.Cast<MenuItem>().Append(
-                    LocalMenu("Move to parent or slot…", () => ChooseSite(null))).ToArray();
-            }
-            if (host == _artboard) { host.ContextMenu.Opening += (_, e) => e.Cancel = !Designing; }
-        }
+            ItemsSource = new[] { "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.rename", "edit.selectParent" }
+                .Select(id => Command(id, preferredScope: ShortcutScope.Artboard)).ToArray()
+        };
+        _artboard.ContextMenu.Opening += (_, e) => e.Cancel = !Designing;
 
         var root = new DockPanel();
         DockPanel.SetDock(_menu, Dock.Top);
@@ -325,6 +318,12 @@ internal sealed partial class DesignerWindow : Window
         var candidate = _project?.Library is { } library
             ? new DesignerSession(Dispatcher.UIThread, _registry, document, services, library)
             : new DesignerSession(Dispatcher.UIThread, _registry, document, services);
+        if (_project is { } active)
+        {
+            candidate.ComposeProject = (doc, design, shared, preview) => ComposeProject(active, doc, design, shared, preview);
+            try { candidate.ComposeProject(candidate.Document, candidate.Realization, active.Library, false); }
+            catch { candidate.Dispose(); throw; }
+        }
         var surface = new DesignerSurface(candidate) { ShowLayoutGuides = true, UseDesignerKeymap = true };
         surface.ZoomChanged += () => { if (_surface == surface) { UpdateZoom(); } };
         surface.InteractionFinished += (_, _) =>
@@ -426,7 +425,7 @@ internal sealed partial class DesignerWindow : Window
                 if (previous is null || previous.Window.Name != document.Window.Name ||
                     !SameHierarchy(previous.Window.Content, document.Window.Content))
                 {
-                    _hierarchy.ItemsSource = new[] { Node(document.Window.Id, document.Window.Name, document.Window.Content) };
+                    RebuildHierarchy();
                 }
                 Sample("tree");
                 _sourcePending = true;
@@ -465,17 +464,26 @@ internal sealed partial class DesignerWindow : Window
         return node;
     }
 
-    private TreeViewItem NodeForElement(DesignElement element, string? slot = null) => new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Stretch, Tag = element.Id, Header = (slot is null or "children" or "content" ? "" : DesignPlacement.SlotName(slot) + " · ") + (element.Name ?? _registry.Get(element.TypeId).DisplayName), IsExpanded = true,
-        ItemsSource = element.Children.Select(child => NodeForElement(child.Element, child.SlotId)).ToArray()
-    };
-
     private void SelectTree()
     {
+        Breadcrumbs();
         if (_session.SelectedIds.FirstOrDefault() is var selected && selected != Guid.Empty)
         {
-            _hierarchy.SelectedItem = Find(_hierarchy.Items.OfType<TreeViewItem>(), selected);
+            if (_session.SelectedIds.Length == 1) { _hierarchy.SelectedItem = Find(_hierarchy.Items.OfType<TreeViewItem>(), selected); }
+            else
+            {
+                var wanted = _session.SelectedIds.ToHashSet();
+                var rows = new List<TreeViewItem>();
+                void Collect(TreeViewItem item)
+                {
+                    if (item.Tag is Guid key && wanted.Contains(key)) { rows.Add(item); }
+                    int count = rows.Count;
+                    foreach (var child in item.Items.OfType<TreeViewItem>()) { Collect(child); }
+                    if (rows.Count > count) { item.IsExpanded = true; }
+                }
+                foreach (var root in _hierarchy.Items.OfType<TreeViewItem>()) { Collect(root); }
+                _hierarchy.SelectedItems = rows;
+            }
         }
         else { _hierarchy.SelectedItem = null; }
 
@@ -484,7 +492,7 @@ internal sealed partial class DesignerWindow : Window
             foreach (var item in items)
             {
                 if (item.Tag is Guid tag && tag == id) { return item; }
-                if (Find(item.Items.OfType<TreeViewItem>(), id) is { } child) { return child; }
+                if (Find(item.Items.OfType<TreeViewItem>(), id) is { } child) { item.IsExpanded = true; return child; }
             }
             return null;
         }
@@ -498,7 +506,7 @@ internal sealed partial class DesignerWindow : Window
     {
         if (ReferenceEquals(a, b)) { return true; }
         if (a is null || b is null || a.Id != b.Id || a.TypeId != b.TypeId || a.Name != b.Name ||
-            a.Children.Length != b.Children.Length) { return false; }
+            a.Metadata != b.Metadata || a.Children.Length != b.Children.Length) { return false; }
         for (int i = 0; i < a.Children.Length; i++)
         {
             if (a.Children[i].SlotId != b.Children[i].SlotId || !SameHierarchy(a.Children[i].Element, b.Children[i].Element)) { return false; }
@@ -516,7 +524,10 @@ internal sealed partial class DesignerWindow : Window
         _sourcePending = false;
         try
         {
-            var form = _exporter.Inspect(_session.Document, _namespace, _sourceStyle, _project?.Library, hosted: _project is not null);
+            if (_project != null) { SyncProject(_project); }
+            var form = _project is { Manifest.RequiresVersion2: true } project
+                ? new CSharpApplicationGenerator(_registry).Generate(project.Manifest, project.Documents, project.Library).Forms[_session.Document.Id]
+                : _exporter.Inspect(_session.Document, _namespace, _sourceStyle, _project?.Library, hosted: _project is not null);
             _code.Text = System.Text.Encoding.UTF8.GetString(form.Files.First(file => file.RelativePath.EndsWith(".g.cs", StringComparison.Ordinal)).Bytes.AsSpan());
             if (!form.Notes.IsEmpty) { _output.Text = string.Join(Environment.NewLine, form.Notes); }
         }

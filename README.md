@@ -8,7 +8,7 @@
 
 [User guide](docs/DesignerUserGuide.md) · [Tutorial](docs/M5DesignerTutorial.md) · [Build and test](#build-and-test) · [Architecture](docs/AvaloniaArchitecture.md) · [Roadmap](ROADMAP.md)
 
-> **M8 is open for Windows qualification.** Source builds are available for x64 and x86. Native desktop acceptance and historical compatibility review remain pending. See the [qualification report](docs/M8Qualification.md).
+> **[M9 is ready for owner review](docs/M9Qualification.md).** Windows development builds are available for x64 and x86. [M8 qualification](docs/M8Qualification.md) remains open for native desktop acceptance and historical compatibility review.
 
 ## Use PDV Studio
 
@@ -16,10 +16,10 @@ Start with a blank Canvas or open a `.pdform`. Drag a TextBox from **Toolbox**, 
 
 | Workspace | What you can do |
 | --- | --- |
-| Artboard and Hierarchy | Move, resize, align and duplicate selections. Use **Insert into…** or **Move to parent or slot…** to choose a compatible destination. Canvas supports free placement, StackPanel orders children and GridPanel uses cells. |
+| Artboard and Hierarchy | Search nested groups, lock or hide branches, drag to reparent, move, resize, align and duplicate selections. Use **Insert into…** or **Move to parent or slot…** to choose a compatible destination. Canvas supports free placement, StackPanel orders children and GridPanel uses cells. |
 | Inspector | Search properties and events, check where values come from and edit sizes, margins, grid tracks, fonts, colors and gradients graphically. |
-| Resources | Create and assign local resources, search or exchange libraries and share functions across forms. Apply or cancel editor drafts separately from the assignment. |
-| Application projects | Group forms in a `.pdproject`, switch between them and use Undo and Redo across form and shared library edits. |
+| Resources | Create and assign local resources, search or exchange libraries and share resources and their dependencies across forms. Apply or cancel editor drafts separately from the assignment. |
+| Application projects | Open [Structure](docs/DesignerUserGuide.md#application-structure) to connect windows and dialogs, navigate pages, place reusable components and inspect dependencies. Undo and Redo span design, structure and library edits. |
 
 ### Mathematical authoring
 
@@ -49,32 +49,41 @@ The Studio host is available for x64 and x86. The in-app Build command targets x
 
 ### Windows prerequisites
 
-Use PowerShell from the repository root on `avalonia-migration`. Install the .NET 10 SDK or a newer SDK that can target .NET 10. Install the **.NET 10 runtime matching each executable** you want to run, including the x86 runtime for 32-bit Studio on 64-bit Windows.
+Use PowerShell from the repository root on `development/application-structure`. Install the .NET 10 SDK or a newer SDK that can target .NET 10. Install the **.NET 10 runtime matching each executable** you want to run, including the x86 runtime for 32-bit Studio on 64-bit Windows.
 
-Restore requires NuGet.org and **QuantumDynamix.Mathematics 0.1.1-functions.1** from the approved local NuGet feed or a cache previously populated from it. The checkout does not supply that package. Configure the feed as a NuGet source before building if the package is absent. See the [dependency graph](docs/AvaloniaArchitecture.md#dependency-graph).
+[NuGet.Config](NuGet.Config) selects the [qualified mathematics archive](third_party/Mathematics/README.md) and NuGet.org. The checkout uses its own cache under `artifacts/nuget`. No developer feed or QuantumDynamixLib checkout is needed. Leave `NUGET_PACKAGES` unset to use this cache. The build checks both hashes.
+
+On another Windows computer, clone a repository that contains the M9 commits. This development branch is local until the owner shares it. For a transfer from the development computer, enter the path of the accessible Git repository when prompted.
+
+```powershell
+$repository = Read-Host 'Repository path or URL'
+git clone --branch development/application-structure $repository ProjectPD
+Set-Location ProjectPD
+dotnet build ProjectPD.slnx -c Release
+```
 
 ### Build and install locally
 
 Run either command for the desired architecture. Each creates a framework-dependent application folder.
 
 ```powershell
-dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/M8Local/win-x64
-dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x86 --self-contained false -o artifacts/M8Local/win-x86
+dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/M9/win-x64
+dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x86 --self-contained false -o artifacts/M9/win-x86
 ```
 
 Open the matching folder and double-click **PD.Designer.App.exe**. To install locally elsewhere, copy the entire folder to a new location, including its DLLs, branding and third-party notices. You can create a shortcut named **PDV Studio** to the executable. Keep the checkout and SDK available for builds that reference ProjectPD controls.
 
 | Windows target | Studio executable |
 | --- | --- |
-| x64 | `artifacts\M8Local\win-x64\PD.Designer.App.exe` |
-| x86 | `artifacts\M8Local\win-x86\PD.Designer.App.exe` |
+| x64 | `artifacts\M9\win-x64\PD.Designer.App.exe` |
+| x86 | `artifacts\M9\win-x86\PD.Designer.App.exe` |
 
 ### Developer checks
 
 ```powershell
 dotnet build ProjectPD.slnx -c Release
-dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M8Checkpoint/x64 --filter 'TestCategory!=GeneratedIntegration'
-dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M8Checkpoint/x64 --no-build --filter 'TestCategory=GeneratedIntegration'
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M9/build/x64 --filter 'TestCategory!=GeneratedIntegration'
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M9/build/x64 --no-build --filter 'TestCategory=GeneratedIntegration'
 ```
 
 Run the regular test command first to build the test binaries. For other configurations, change `Release` to `Debug` or replace both occurrences of `x64` in the regular command with `x86`. The separate generated application checks build and run temporary projects on Release x64.
@@ -91,4 +100,4 @@ The SDK uses managed C# and .NET 10. MIT-licensed Avalonia provides desktop cont
 
 Studio saves Avalonia forms as `.pdform` v7. Older v1–v6 documents can contain declarations with limited Avalonia equivalents. Review **Output** and save edited standalone legacy forms to a different file. Historical coverage is incomplete. The `pd-native-final` tag preserves the earlier native implementation. See [coverage reconciliation](docs/M8Qualification.md#coverage-reconciliation).
 
-**Planned M9 — Application Structure and Advanced Window Design** covers level-based window design, visual page navigation, reusable components and visual window relationships. Work awaits M8 acceptance and owner authorization. The [roadmap](ROADMAP.md) retains M10 for SDK and Windows distribution and M11 for separately authorized cross-platform qualification.
+**M9 — Application Structure and Advanced Window Design** adds the [Structure workspace](docs/DesignerUserGuide.md#application-structure), nested editing, page and component composition, project commands and responsive preview. See the [implementation and qualification record](docs/M9Qualification.md). The [roadmap](ROADMAP.md) retains M10 for SDK and Windows distribution and M11 for separately authorized cross-platform qualification.

@@ -1,6 +1,6 @@
 # PDV Studio developer reference
 
-Windows x64 · Code-only Avalonia · ProjectPD
+Windows x64 and x86 Studio · Code-only Avalonia · ProjectPD
 
 ## Design and export
 
@@ -21,6 +21,27 @@ A form starts with a Canvas. Drag controls from Toolbox onto the artboard. Use H
 | _pd/ and Generated/ | Generated assets, MSBuild imports, and file ownership records |
 
 Generated files are rebuilt from the design. Add your logic to the handwritten files. Regeneration checks the existing generated file hashes and stops if it finds a conflict.
+
+## Application structure in C#
+
+Choose **Structure** in an application project. Make a page called `NotesPage`, put an empty Border and a Button on the main design, then connect Navigate. Inspect **Generated C#** on each design. The button owns an ICommand. Its delegate asks the host's PageHistory to create a page using `ProjectForms.CreateNotesPage()`. A persistent destination returns the same object when you navigate back. A transient destination runs the factory again. The page waits for navigation before creating controls. Use the Structure workspace to opt into shared DataContext. For isolated state set your page model in the handwritten constructor after InitializeComponent or on Loaded.
+
+For project startup `BeginApp`, exit `EndApp` and an ApplicationCommand called `SaveAll`, create a handwritten `ProjectForms.cs` beside App.cs, substituting the namespace you chose. The partial method declaration and its implementation compile into the same class. The optional callbacks do nothing until implemented.
+
+```csharp
+namespace DesignedApplication;
+
+public static partial class ProjectForms
+{
+    static partial void BeginApp() { /* Initialize shared state. */ }
+    static partial void ExecuteSaveAll() { /* Ask the model to save. */ }
+    static partial void EndApp() { /* Release application resources. */ }
+}
+```
+
+Two controls using the same ApplicationCommand reference the same ICommand object. A form's existing command declaration belongs to its own handwritten class. For views, Opened and Closed map to Loaded and Unloaded, which can occur more than once. Window Closing supports cancellation through `WindowClosingEventArgs.Cancel`. Modal factories return a Task. For an explicit shutdown policy connect a Shutdown trigger or call the Avalonia desktop lifetime's Shutdown method from your code.
+
+Creating an application writes one handwritten constructor per member. Regenerating replaces only owned files. After adding a class to an already scaffolded application, supply a matching public partial class with a parameterless constructor calling `InitializeComponent();` and implement any new required handlers or partial properties. A fresh scaffold in an empty folder shows the signatures. Keep handwritten files outside Generated. Build math consumers with `-p:ProjectPDRoot=C:\DEV1\ProjectPD` when the checkout is outside the application tree. Generated imports select the checkout's NuGet configuration for those dependencies.
 
 ## Read the generated C#
 
@@ -83,7 +104,7 @@ Open Resources > Function Library. Search by name or category and compare the mi
 - Open a graph or timeline resource in the workspace. Select a scalar series, the outgoing segment after a key, a named timeline region, or a channel region in a shared partition. The partition boundaries remain shared.
 - Assign resource keeps a link to the named definition. Use local definition makes an independent copy and disconnects an existing link. Apply publishes the resource draft to the form.
 
-Resource Manager searches by name, type and category, previews functions and opens resources on double-click. Use Import library and Export library to exchange a set of resource definitions in a resource-only form. In a project, copy a local function to the project library and use it on each form that needs a shared preset.
+Resource Manager searches by name, type and category, previews functions and opens resources on double-click. Use Import library and Export library to exchange a set of resource definitions in a resource-only form. In a project, copy a local resource to the project library and use it on each design that needs the shared definition.
 
 Use draft Undo and Redo in the docked plot and vector editors to step through individual gestures. Apply saves a single document edit.
 

@@ -40,6 +40,37 @@ public sealed class GeneratedAvaloniaApplicationTests
     }
 
     [TestMethod]
+    [DataRow(DesignSourceStyle.Readable)]
+    [DataRow(DesignSourceStyle.FullyQualified)]
+    public async Task StructureApplicationsBuildAndNavigate(DesignSourceStyle style)
+    {
+        string repo = Repository();
+        string root = Directory.CreateDirectory(Path.Combine(repo, "artifacts", "M9", "consumers", $"{style}-{Guid.NewGuid():N}")).FullName;
+        string path = "";
+        await Ui(() =>
+        {
+            var files = new ApplicationProjectFiles(new(Registry), new(Registry));
+            var app = ApplicationStructureTests.Example(Path.Combine(root, "Structure.pdproject"), style);
+            files.SaveAll(app, app.Documents.Keys.ToHashSet());
+            var project = files.Open(app.Path);
+            var folder = Directory.CreateDirectory(Path.Combine(root, "Export")).FullName;
+            path = files.CreateApplication(project, folder);
+            var developer = Path.Combine(folder, $"Form_{project.Manifest.StartupFormId:N}.cs");
+            var pageId = project.Documents.Values.Single(d => d.Window.Name == "FirstPage").Id;
+            var pageFile = Path.Combine(folder, $"Form_{pageId:N}.cs");
+            File.WriteAllText(pageFile, File.ReadAllText(pageFile).Replace("InitializeComponent();", "InitializeComponent(); DataContext = \"local\";"));
+            File.AppendAllText(developer, "\npublic static partial class ProjectForms { public static int Starts, Saves; static partial void BeginApp() => Starts++; static partial void ExecuteSaveAll() => Saves++; }\n");
+            var before = Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllBytes);
+            files.ExportApplication(project, folder);
+            foreach (var file in before) { CollectionAssert.AreEqual(file.Value, File.ReadAllBytes(file.Key), file.Key); }
+        });
+        using var independent = new IndependentExport(root);
+        var exe = await independent.Build(path, repo);
+        AssertRuntimeDependencies(exe, false);
+        await independent.RunHeadless(path, "structure", repo);
+    }
+
+    [TestMethod]
     public async Task DesignerBuildAndRunChecksExternalOutputIdentity()
     {
         var folder = Directory.CreateTempSubdirectory("pd-external-");
@@ -210,6 +241,12 @@ public sealed class GeneratedAvaloniaApplicationTests
         var names = deps.RootElement.GetProperty("libraries").EnumerateObject().Select(item => item.Name.Split('/')[0]).ToHashSet();
         Assert.AreEqual(needsProjectPD, names.Contains("PD.Controls"));
         Assert.AreEqual(needsProjectPD, names.Contains("QuantumDynamix.Mathematics"));
+        if (needsProjectPD)
+        {
+            var dll = Path.Combine(Path.GetDirectoryName(app)!, "QuantumDynamix.Mathematics.dll");
+            Assert.AreEqual("502F15682FD029171CC9DF4F464BEE2F34BAC3ECCB9C400A469899D1800466B0",
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(dll))));
+        }
         Assert.IsFalse(names.Contains("PD.Designer"));
         Assert.IsFalse(names.Contains("PD.Serialization"));
         Assert.IsFalse(names.Contains("Avalonia.Headless"));
@@ -278,12 +315,43 @@ public sealed class GeneratedAvaloniaApplicationTests
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
                 .UseSkia().UseHarfBuzz().SetupWithoutStarting();
             var assembly = typeof(Generated.App).Assembly;
-            var form = args[0] == "multi"
+            var form = args[0] is "multi" or "structure"
                 ? (Window)assembly.GetType("Generated.ProjectForms")!.GetMethod("CreateStartup")!.Invoke(null, null)!
                 : (Window)Activator.CreateInstance(assembly.GetType("Generated.MainWindow")!)!;
             form.Show();
             using var frame = form.CaptureRenderedFrame() ?? throw new InvalidOperationException("A frame was not rendered.");
             var visuals = form.GetVisualDescendants().ToArray();
+            if (args[0] == "structure")
+            {
+                object Field(string name) => form.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(form)!;
+                void Click(string name) => ((Button)Field(name)).Command!.Execute(null);
+                object Page() => ((TransitioningContentControl)((Border)Field("pageHost")).Child!).Content!;
+                if (!Equals(assembly.GetType("Generated.ProjectForms")!.GetField("Starts")!.GetValue(null), 1))
+                    throw new Exception("Startup handler did not run exactly once.");
+                if (!visuals.OfType<TextBlock>().Any(t => t.Text == "override") || !visuals.OfType<TextBlock>().Any(t => t.Text == "original"))
+                    throw new Exception("Expected two independent component instances.");
+                if (visuals.OfType<CheckBox>().Count(c => c.IsChecked == true) != 1 || visuals.OfType<CheckBox>().Count(c => c.IsChecked == false) != 1)
+                    throw new Exception("Expected an independent checked state per instance.");
+                Click("openPage");
+                var first = Page();
+                if (!Equals(((Control)first).DataContext, "local")) throw new Exception("Overwrote the page model.");
+                Click("nextPage");
+                var second = Page();
+                Click("goBack");
+                if (first.GetType().Name != "FirstPage" || Page() != first) throw new Exception("Lost persistent page.");
+                Click("goForward");
+                if (Page().GetType().Name != "SecondPage" || Page() == second) throw new Exception("Reused transient page.");
+                Click("runShared");
+                var other = (Button)Page().GetType().GetField("alsoRunShared", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Page())!;
+                if (!ReferenceEquals(other.Command, ((Button)Field("runShared")).Command)) throw new Exception("Separate command instances.");
+                other.Command!.Execute(null);
+                if (!Equals(assembly.GetType("Generated.ProjectForms")!.GetField("Saves")!.GetValue(null), 2))
+                    throw new Exception("Shared command did not execute once per activation.");
+                Click("prompt");
+                var prompt = form.OwnedWindows.Single();
+                if (prompt.Owner != form) throw new Exception("Missing modal owner.");
+                prompt.Close();
+            }
             if (args[0] == "standard" && !visuals.OfType<TextBox>().Any(box => box.Text == "An authored value"))
                 throw new InvalidOperationException("The authored text did not reach the runtime application.");
             if (args[0] == "curve" && !new[] { "GraphEditor", "TimelineEditor", "VectorView" }.All(name => visuals.Any(control => control.GetType().Name == name)))
@@ -366,6 +434,10 @@ public sealed class GeneratedAvaloniaApplicationTests
             start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
             start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
             start.Environment["UseSharedCompilation"] = "false";
+            if (stage.EndsWith("-headless", StringComparison.Ordinal))
+            {
+                start.Environment["NUGET_PACKAGES"] = Path.Combine(Repository(), "artifacts", "nuget");
+            }
             foreach (string item in arguments) { start.ArgumentList.Add(item); }
             using var process = Process.Start(start) ?? throw new IOException("Could not start the .NET SDK.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));

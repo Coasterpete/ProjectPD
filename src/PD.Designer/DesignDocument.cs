@@ -77,6 +77,7 @@ public abstract record DesignEdit
         internal ImmutableDictionary<Guid, Point2D>? CanvasPositions { get; init; }
     }
     public sealed record Rename(Guid Id, string? Name) : DesignEdit;
+    public sealed record SetMetadata(Guid Id, string Key, string? Value) : DesignEdit;
 
     public sealed record MoveTo(
         Guid Id, DesignChildSite Site, bool ReplaceOccupied = false) : DesignEdit;

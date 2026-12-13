@@ -4,11 +4,11 @@ using PD.Designer;
 
 namespace PD.Serialization;
 
-public sealed class DesignProjectCodec
+public sealed partial class DesignProjectCodec
 {
     private const int MaximumBytes = 1024 * 1024;
     private const int MaximumForms = 256;
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
     public const string FileExtension = ".pdproject";
 
     public DesignProjectDocument Read(Stream source)
@@ -25,10 +25,11 @@ public sealed class DesignProjectCodec
                 buffer.Write(chunk[..read]);
             }
             using var json = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), new() { MaxDepth = 16 });
-            var root = new ObjectFields(json.RootElement, "$", "format version id name namespace startupFormId forms sharedLibraryPath generation");
-            if (root.Text("format") != "projectpd.project" || root["version"].GetInt32() != CurrentVersion)
+            var root = new ObjectFields(json.RootElement, "$", "format version id name namespace startupFormId forms sharedLibraryPath generation structure?");
+            bool advanced = root.Contains("structure");
+            if (root.Text("format") != "projectpd.project" || root["version"].GetInt32() != (advanced ? CurrentVersion : 1))
             {
-                throw FormatRules.Fail("PD1101", "$", "Expected projectpd.project version 1.");
+                throw FormatRules.Fail("PD1101", "$", "Expected projectpd.project v1 or v2 with structure.");
             }
             var forms = ImmutableArray.CreateBuilder<DesignProjectForm>();
             foreach (JsonElement child in root["forms"].EnumerateArray())
@@ -45,6 +46,7 @@ public sealed class DesignProjectCodec
                 root.Guid("startupFormId"), forms.ToImmutable(), Optional(root, "sharedLibraryPath"),
                 new(generation.Text("outputDirectory"), ReadEnum<DesignSourceStyle>(generation, "sourceStyle"),
                     ReadEnum<DesignRuntimeTarget>(generation, "runtimeTarget"), Optional(generation, "existingProjectPath")));
+            if (advanced) { project = ReadStructure(root["structure"], project); }
             Validate(project);
             return project;
         }
@@ -63,7 +65,7 @@ public sealed class DesignProjectCodec
         {
             writer.WriteStartObject();
             writer.WriteString("format", "projectpd.project");
-            writer.WriteNumber("version", CurrentVersion);
+            writer.WriteNumber("version", project.RequiresVersion2 ? CurrentVersion : 1);
             writer.WriteString("id", project.Id);
             writer.WriteString("name", project.Name);
             writer.WriteString("namespace", project.Namespace);
@@ -88,6 +90,7 @@ public sealed class DesignProjectCodec
             writer.WriteString("runtimeTarget", project.Generation.RuntimeTarget.ToString());
             writer.WriteString("existingProjectPath", project.Generation.ExistingProjectPath);
             writer.WriteEndObject();
+            if (project.RequiresVersion2) { WriteStructure(writer, project); }
             writer.WriteEndObject();
         }
         if (buffer.Length >= MaximumBytes) { throw FormatRules.Limit("$", "project bytes"); }
@@ -139,6 +142,8 @@ public sealed class DesignProjectCodec
                 }
             }
         }
+
+        ValidateStructure(project, entries);
 
         void AddPath(string path, string extension)
         {

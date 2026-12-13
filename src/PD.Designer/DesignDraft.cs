@@ -15,6 +15,10 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
     {
         switch (edit)
         {
+            case DesignEdit.SetMetadata metadata:
+                if (string.IsNullOrWhiteSpace(metadata.Key)) { throw new DesignRejection("A metadata key is required."); }
+                Update(metadata.Id, element => element with { Metadata = Set(element.Metadata, metadata.Key, metadata.Value) });
+                break;
             case DesignEdit.SetFormFeatures features:
                 Document = Document with { Features = features.Features ?? throw new DesignRejection("Form features are required.") };
                 break;
@@ -272,8 +276,8 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
                 GetSlot(site).Layout == DesignLayoutKind.Canvas)
             {
                 copy = copy with { Properties = copy.Properties
-                    .SetItem(BuiltInDesignControls.Left, new DesignLiteral<double>(position.X))
-                    .SetItem(BuiltInDesignControls.Top, new DesignLiteral<double>(position.Y)) };
+                    .SetItem(copy.Properties.ContainsKey(BuiltInDesignControls.Right) ? BuiltInDesignControls.Right : BuiltInDesignControls.Left, new DesignLiteral<double>(position.X))
+                    .SetItem(copy.Properties.ContainsKey(BuiltInDesignControls.Bottom) ? BuiltInDesignControls.Bottom : BuiltInDesignControls.Top, new DesignLiteral<double>(position.Y)) };
             }
             Insert(site, copy, current.Edge.Properties, false);
             copies.Add(copy.Id);
@@ -367,7 +371,15 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
         {
             throw new DesignRejection("The element has no such authored property in its current slot.");
         }
-        Update(property.Id, element => element with { Properties = Set(element.Properties, property.PropertyId, property.Value) });
+        string? opposite = property.PropertyId switch
+        {
+            BuiltInDesignControls.Left => BuiltInDesignControls.Right, BuiltInDesignControls.Right => BuiltInDesignControls.Left,
+            BuiltInDesignControls.Top => BuiltInDesignControls.Bottom, BuiltInDesignControls.Bottom => BuiltInDesignControls.Top,
+            _ => null
+        };
+        Update(property.Id, element => element with { Properties = Set(
+            opposite != null && property.Value != null ? element.Properties.Remove(opposite) : element.Properties,
+            property.PropertyId, property.Value) });
     }
 
     private void SetSlotProperty(DesignEdit.SetSlotProperty property)

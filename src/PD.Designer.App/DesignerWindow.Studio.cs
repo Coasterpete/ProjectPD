@@ -104,7 +104,7 @@ internal sealed partial class DesignerWindow
         foreach (var node in design.Model.Nodes.Values.OrderByDescending(n => _session.SelectedIds.Contains(n.Element.Id)))
         {
             var parent = node.Element;
-            if (parent.Id == moving || DesignPlacement.IsDescendant(design.Model, parent.Id, moving)) { continue; }
+            if (design.Blocked(parent.Id) || parent.Id == moving || DesignPlacement.IsDescendant(design.Model, parent.Id, moving)) { continue; }
             var owner = design.Visuals.GetValueOrDefault(parent.Id);
             var control = _registry.Get(parent.TypeId);
             foreach (var slot in control.Slots)
@@ -147,7 +147,7 @@ internal sealed partial class DesignerWindow
         panel.Children.Add(list);
         panel.Children.Add(DialogButtons(dialog, moving.HasValue ? "Move" : "Insert", () =>
         {
-            if (list.SelectedIndex >= 0 && Apply(targets[list.SelectedIndex].Edit)) { dialog.Close(); }
+            if (list.SelectedIndex >= 0 && Apply(targets[list.SelectedIndex].Edit is DesignEdit.MoveTo m ? PositionMove(m) : targets[list.SelectedIndex].Edit)) { dialog.Close(); }
         }));
         await dialog.ShowDialog(this);
     });

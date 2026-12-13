@@ -110,6 +110,7 @@ public sealed class DesignControlRegistry
 
     public ImmutableArray<DesignEventDescriptor> WindowEvents { get; } =
     [
+        new("opened", "Opened") { HandlerEventArgsType = typeof(EventArgs), ClrEvent = "Opened" },
         new("closing", "Closing") { HandlerEventArgsType = typeof(Avalonia.Controls.WindowClosingEventArgs), ClrEvent = "Closing" },
         new("closed", "Closed") { HandlerEventArgsType = typeof(EventArgs), ClrEvent = "Closed" },
         new("size-changed", "Size changed") { HandlerEventArgsType = typeof(Avalonia.Controls.SizeChangedEventArgs), ClrEvent = "SizeChanged" },

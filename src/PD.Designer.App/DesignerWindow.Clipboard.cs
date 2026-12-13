@@ -177,11 +177,11 @@ internal sealed partial class DesignerWindow
             removed.UnionWith(element.Properties.Keys.Except(properties.Keys));
             if (candidate.Slot.Layout == DesignLayoutKind.Canvas && !inPlace)
             {
-                double x = CanvasOffset(element, BuiltInDesignControls.Left), y = CanvasOffset(element, BuiltInDesignControls.Top);
-                double nextX = x + 16;
-                double nextY = y + 16;
-                properties = properties.SetItem(BuiltInDesignControls.Left, new DesignLiteral<double>(nextX))
-                    .SetItem(BuiltInDesignControls.Top, new DesignLiteral<double>(nextY));
+                bool right = properties.ContainsKey(BuiltInDesignControls.Right), bottom = properties.ContainsKey(BuiltInDesignControls.Bottom);
+                string x = right ? BuiltInDesignControls.Right : BuiltInDesignControls.Left;
+                string y = bottom ? BuiltInDesignControls.Bottom : BuiltInDesignControls.Top;
+                properties = properties.SetItem(x, new DesignLiteral<double>(CanvasOffset(element, x) + (right ? -16 : 16)))
+                    .SetItem(y, new DesignLiteral<double>(CanvasOffset(element, y) + (bottom ? -16 : 16)));
             }
             var edge = child.Properties.RemoveRange(child.Properties.Keys.Where(key => !candidate.Slot.Properties.Any(item => item.Id == key)));
             removed.UnionWith(child.Properties.Keys.Except(edge.Keys));

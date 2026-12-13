@@ -146,7 +146,14 @@ internal sealed partial class DesignerWindow
             Install(project.Documents[id]);
             _savedTabs[id] = _session.Document;
         }
-        else if (!ReferenceEquals(_session, tab.Session)) { Use(tab.Session, tab.Surface, null, null); }
+        else if (!ReferenceEquals(_session, tab.Session))
+        {
+            if (project.Manifest.Components.Any(c => c.FormId == id))
+            {
+                tab.Session.InstallSharedLibrary(project.Library, tab.Session.PrepareSharedLibrary(project.Library));
+            }
+            Use(tab.Session, tab.Surface, null, null);
+        }
         _refreshing = true;
         _forms.SelectedItem = project.Manifest.Forms.First(member => member.FormId == id);
         _refreshing = false;
@@ -170,12 +177,21 @@ internal sealed partial class DesignerWindow
             var legacy = project.Manifest.Forms.Where(form => dirty.Contains(form.FormId) && project.Hashes[form.FormId] is not null)
                 .Select(form => (Path: ApplicationProjectFiles.Resolve(root, form.RelativePath), Hash: project.Hashes[form.FormId]))
                 .Where(item => DocumentFiles.IsLegacy(item.Path)).ToArray();
-            if (legacy.Length != 0)
+            bool upgrade = false;
+            if (project.Manifest.RequiresVersion2 && project.ManifestHash != null)
             {
-                if (!await Confirm("Upgrade legacy project forms", $"Save {legacy.Length} edited legacy form(s) as v7 and keep the original files as backups?", "Upgrade and save"))
+                using var input = File.OpenRead(project.Path);
+                upgrade = !new DesignProjectCodec().Read(input).RequiresVersion2;
+            }
+            if (legacy.Length != 0 || upgrade)
+            {
+                string changes = (upgrade ? "Save the application structure in a v2 project. Earlier Studio versions require v1. " : "") +
+                    (legacy.Length > 0 ? $"Upgrade {legacy.Length} edited form(s) to v7. " : "");
+                if (!await Confirm("Upgrade project files", changes + "Keep original files as backups and continue?", "Upgrade and save"))
                 {
                     return;
                 }
+                if (upgrade) { BackUpLegacy(project.Path, project.ManifestHash); }
                 foreach (var item in legacy) { BackUpLegacy(item.Path, item.Hash); }
             }
             _projects.SaveAll(project, dirty);

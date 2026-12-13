@@ -171,20 +171,21 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Integrate the verified shared mathematics function package with the visual Function Library, reusable picker, plot and transition resources, diagnostics, and independent C# exports. Restore resource search, exchange, and docked editing in the same refinement.
 - Share grid rendering and authored-coordinate snapping across the artboard and mathematical editors. Keep workspace appearance and navigation independent of generated applications.
 - Refine the PDV Studio shell, unified preferences, property and resource editors, layout workflows and project feedback. Include independent Studio colors and Low Contrast Dark across owned dialogs and editor workspaces. [Professional authoring guide](docs/DesignerUserGuide.md)
-- Complete owner desktop acceptance before advancing.
+- Complete owner desktop acceptance. The owner authorized M9 while M8 remains open.
 
 [M8 qualification record](docs/M8Qualification.md) · **Incomplete pending acceptance.** PDV Studio is the official product name. M8 includes the [temporary logo and Windows branding](assets/branding/README.md). ProjectPD remains the repository and SDK identity.
 
 ## M9 — Application Structure and Advanced Window Design
 
-Planned only. Start after M8 acceptance and explicit owner authorization.
+Implemented on `development/application-structure` while M8 remains open. [Implementation and qualification](docs/M9Qualification.md).
 
 - Organize window authoring into levels so authors can work on application structure, individual windows and the controls within each window.
 - Provide visual navigation between levels, windows and pages while retaining the current editing context.
 - Define reusable components and show where each component is used across windows.
 - Make window relationships visible and editable, including startup, ownership and modal or modeless behavior.
+- Maintain compatible form and project reads, a verified local mathematics feed, safe generation and independent consumer verification.
 
-Review the proposed workflows, compatibility and generated C# with the owner before implementation.
+Owner review and native acceptance remain open. M10 and M11 remain deferred.
 
 ## M10 — SDK and Windows distribution
 
