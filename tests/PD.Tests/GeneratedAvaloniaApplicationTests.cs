@@ -39,6 +39,38 @@ public sealed class GeneratedAvaloniaApplicationTests
         }
     }
 
+    [TestMethod]
+    public async Task DesignerBuildAndRunChecksExternalOutputIdentity()
+    {
+        var folder = Directory.CreateTempSubdirectory("pd-external-");
+        try
+        {
+            string project = Path.Combine(folder.FullName, "External.csproj");
+            string marker = Path.Combine(folder.FullName, "started.txt");
+            File.WriteAllText(project, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                    <OutputType>WinExe</OutputType>
+                  </PropertyGroup>
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(folder.FullName, "Program.cs"),
+                """System.IO.File.WriteAllText(@"MARKER", "started");""".Replace("MARKER", marker));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var build = await ApplicationBuild.Build(project, "Release", "x64", timeout.Token);
+            Assert.AreEqual(0, build.ExitCode, build.Output);
+            Assert.IsFalse(File.Exists(marker));
+            ApplicationBuild.Run(project, build);
+            while (!File.Exists(marker)) { await Task.Delay(50, timeout.Token); }
+            Assert.AreEqual("started", File.ReadAllText(marker));
+            string output = Path.GetDirectoryName(build.Executable!)!;
+            File.WriteAllText(Path.Combine(output, "changed.txt"), "new output");
+            Assert.ThrowsExactly<IOException>(() => ApplicationBuild.Run(project, build));
+        }
+        finally { folder.Delete(true); }
+    }
+
     private static async Task<(string Standard, string Curves, string Multi, string Functions)> HeadlessExports(
         string root, string samplePath, CSharpFormSourceStyle style)
     {
@@ -160,7 +192,9 @@ public sealed class GeneratedAvaloniaApplicationTests
                 Sources = [new("Notes", "string", true)],
                 Bindings = [new(edit.Id, "text", "Notes", BindingMode.TwoWay, BindingUpdateTrigger.PropertyChanged)],
                 Commands = [new(button.Id, "Submit")],
-                Shortcuts = [new(null, "Submit", new(Key.S, KeyModifiers.Control))],
+                Shortcuts = [new(null, "Submit", new(Key.S, KeyModifiers.Control)),
+                    new(null, "Submit", new(Key.Q, KeyModifiers.Control, ShortcutKeyKind.Physical)),
+                    new(edit.Id, "Submit", new(Key.F8, KeyModifiers.None), AllowRepeat: true, AllowInTextEditor: true)],
                 Transitions = [new(button.Id, "opacity", new(TimeSpan.FromMilliseconds(100), TransitionTriggers.Hover))],
                 Workspaces = [new(workspace.Id, new(new DockSplit("split",
                     new(Orientation.Horizontal, new(GridUnit.Star, 2), new(GridUnit.Star, 1)),
@@ -281,6 +315,25 @@ public sealed class GeneratedAvaloniaApplicationTests
                 button.Command!.Execute(null);
                 if (!Equals(form.GetType().GetProperty("Activations")!.GetValue(form), 1))
                     throw new InvalidOperationException("The generated command did not run once.");
+                void Press(Key key, RawInputModifiers modifiers, int expected)
+                {
+                    form.KeyPress(key, modifiers, PhysicalKey.None, "");
+                    form.KeyPress(key, modifiers, PhysicalKey.None, "");
+                    form.KeyRelease(key, modifiers, PhysicalKey.None, "");
+                    if (!Equals(form.GetType().GetProperty("Activations")!.GetValue(form), expected))
+                        throw new InvalidOperationException($"Shortcut {key} expected {expected} activations.");
+                }
+                visuals.OfType<TextBox>().First(box => box.Text == "Bound text").Focus();
+                Press(Key.S, RawInputModifiers.Control, 1);
+                Press(Key.F8, RawInputModifiers.None, 3);
+                button.Focus();
+                Press(Key.F8, RawInputModifiers.None, 3);
+                Press(Key.S, RawInputModifiers.Control, 4);
+                Press(Key.S, RawInputModifiers.Control, 5);
+                form.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.Q, "");
+                form.KeyRelease(Key.A, RawInputModifiers.Control, PhysicalKey.Q, "");
+                if (!Equals(form.GetType().GetProperty("Activations")!.GetValue(form), 6))
+                    throw new InvalidOperationException("Physical shortcut was interpreted as a logical key.");
                 if (!visuals.OfType<GridSplitter>().Any() || visuals.OfType<TabControl>().Count() != 2)
                     throw new InvalidOperationException("The authored workspace split was not applied.");
                 var hosted = (Window)assembly.GetType("Generated.ProjectForms")!.GetMethod("ShowMainWindow")!.Invoke(null, [form])!;

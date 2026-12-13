@@ -149,6 +149,28 @@ internal static class AvaloniaRealization
     };
 
     /// <summary>The Avalonia keyboard gesture of an authored shortcut, or null when Avalonia has no equivalent.</summary>
+    internal static (Avalonia.Input.PhysicalKey Key, AKeyModifiers Modifiers)? PhysicalGesture(ShortcutGesture gesture)
+    {
+        // Physical locations are independent of the text produced by the keyboard layout.
+        if (Gesture(gesture with { Key = Key.A }) is not { } modifiers) { return null; }
+        string location = gesture.Key switch
+        {
+            Key.Left or Key.Right or Key.Up or Key.Down => "Arrow" + gesture.Key,
+            Key.LeftControl or Key.Control => "ControlLeft", Key.RightControl => "ControlRight",
+            Key.LeftAlt or Key.Alt => "AltLeft", Key.RightAlt => "AltRight",
+            Key.LeftShift or Key.Shift => "ShiftLeft", Key.RightShift => "ShiftRight",
+            Key.LeftMeta => "MetaLeft", Key.RightMeta => "MetaRight",
+            Key.NumpadSeparator => "NumPadComma",
+            Key.Oem1 => "Semicolon", Key.Oem2 => "Slash", Key.Oem3 => "Backquote",
+            Key.Oem4 => "BracketLeft", Key.Oem5 => "Backslash", Key.Oem6 => "BracketRight",
+            Key.Oem7 => "Quote", Key.Oem102 => "IntlBackslash", Key.OemPlus => "Equal",
+            Key.OemMinus => "Minus", Key.OemComma => "Comma", Key.OemPeriod => "Period",
+            _ => gesture.Key.ToString()
+        };
+        return Enum.TryParse<Avalonia.Input.PhysicalKey>(location, true, out var key)
+            ? (key, modifiers.KeyModifiers) : null;
+    }
+
     internal static Avalonia.Input.KeyGesture? Gesture(ShortcutGesture gesture)
     {
         if (ToKey(gesture.Key) is not { } key ||

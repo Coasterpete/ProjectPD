@@ -108,13 +108,11 @@ public static class DesignCompatibility
             }
             foreach (var shortcut in features.Shortcuts)
             {
-                if (AvaloniaRealization.Gesture(shortcut.Gesture) is null)
+                if (shortcut.Gesture.KeyKind == ShortcutKeyKind.Physical
+                    ? AvaloniaRealization.PhysicalGesture(shortcut.Gesture) is null
+                    : AvaloniaRealization.Gesture(shortcut.Gesture) is null)
                 {
                     notes.Add(new(shortcut.ScopeId, $"The {shortcut.Gesture.Modifiers}+{shortcut.Gesture.Key} shortcut has no Avalonia key gesture."));
-                }
-                else if (shortcut.Gesture.KeyKind == ShortcutKeyKind.Physical)
-                {
-                    notes.Add(new(shortcut.ScopeId, $"The physical-key shortcut for '{shortcut.CommandId}' uses Avalonia's logical key gesture."));
                 }
             }
             if (!features.Transitions.IsEmpty)
