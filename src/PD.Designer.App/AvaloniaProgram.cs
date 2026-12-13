@@ -29,7 +29,11 @@ internal static class AvaloniaProgram
 
 internal sealed class DesignerApplication : Application
 {
-    public override void Initialize() => Styles.Add(DesignerTheme.Create());
+    public override void Initialize()
+    {
+        Name = "PDV Studio";
+        Styles.Add(DesignerTheme.Create());
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

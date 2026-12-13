@@ -34,8 +34,10 @@ internal sealed partial class DesignerWindow : Window
     private readonly StackPanel _inspector = new() { Spacing = 7, Margin = new Avalonia.Thickness(9) };
     private readonly StackPanel _resources = new() { Spacing = 7, Margin = new Avalonia.Thickness(9) };
     private readonly ComboBox _forms = new() { MinWidth = 165, IsVisible = false };
+    private readonly List<Button> _toolbar = [];
     private readonly Button _preview = new() { Content = "Preview" };
     private readonly SettingsStore _settings;
+    private readonly string _themeDirectory;
     private readonly LayoutTransformControl _interface = new();
     private readonly Menu _menu = new();
     private readonly ContentControl _dockedResourceEditor = new() { IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -63,6 +65,7 @@ internal sealed partial class DesignerWindow : Window
     internal DesignerWindow(string? initialPath = null, string? settingsDirectory = null)
     {
         settingsDirectory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectPD", "Designer");
+        _themeDirectory = Path.Combine(settingsDirectory, "Themes");
         _settings = new(Path.Combine(settingsDirectory, "avalonia-settings.json"));
         RegisterCommands(settingsDirectory);
         var codec = new DesignDocumentCodec(_registry, _assets);
@@ -70,7 +73,13 @@ internal sealed partial class DesignerWindow : Window
         _exporter = new(_registry, _documents);
         _projects = new(codec, new(_registry));
 
-        Title = "PD Designer";
+        Title = "PDV Studio";
+        using var logo = typeof(DesignerWindow).Assembly.GetManifestResourceStream("ProjectPD.Branding.Logo.png")
+            ?? throw new InvalidOperationException("Missing PDV Studio logo.");
+        _logo = new Avalonia.Media.Imaging.Bitmap(logo);
+        logo.Position = 0;
+        Icon = new WindowIcon(logo);
+        Closed += (_, _) => _logo.Dispose();
         Width = 1380;
         Height = 850;
         MinWidth = 840;
@@ -78,10 +87,18 @@ internal sealed partial class DesignerWindow : Window
         _dark = !_settings.TryGet("dark", out var dark) || dark?.ToString() != "false";
         RestoreAppearance();
         _interaction = DesignerInteractionPreferences.Load(_settings);
-        _interface.Child = Compose();
+        _interface.Child = Compose(string.IsNullOrWhiteSpace(initialPath) && ShowWelcome);
         Content = _interface;
         ApplyInteractionPreferences();
         RestoreWorkspace();
+        _code.AttachedToVisualTree += (_, _) => EnsureSource();
+        foreach (var host in _paneHosts.Values)
+        {
+            host.SelectionChanged += (_, _) =>
+            {
+                if (host.SelectedItem is TabItem tab && ReferenceEquals(tab.Content, _code)) { EnsureSource(); }
+            };
+        }
 
         _hierarchy.SelectionChanged += (_, _) =>
         {
@@ -118,8 +135,9 @@ internal sealed partial class DesignerWindow : Window
     internal DesignerSurface Surface => _surface;
     private bool Designing => _surface.Mode == DesignerMode.Design;
 
-    private Control Compose()
+    private Control Compose(bool showWelcome)
     {
+        ScalingChanged += (_, _) => UpdateScaleLabel();
         var search = new TextBox { PlaceholderText = "Find controls" };
         var palette = new StackPanel { Spacing = 2 };
         void UpdateToolbox()
@@ -130,7 +148,7 @@ internal sealed partial class DesignerWindow : Window
                 palette.Children.Add(new TextBlock { Text = category.Key, FontWeight = FontWeight.SemiBold, Margin = new Avalonia.Thickness(6, 8, 0, 2) });
                 foreach (var item in category)
                 {
-                    var row = new Border { Background = Brushes.Transparent, Focusable = true,
+                    var row = new Border { Focusable = true,
                         Child = new TextBlock { Text = item.DisplayName, TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false } };
                     row.Classes.Add("toolbox-row");
                     Avalonia.Automation.AutomationProperties.SetName(row, item.DisplayName);
@@ -140,24 +158,32 @@ internal sealed partial class DesignerWindow : Window
                         else if (_surface.LastInteractionError is { } error) { Report(error); }
                     };
                     BindLocal(row, "toolbox.insert", insert);
-                    row.ContextMenu = new ContextMenu { Items = { Command("toolbox.insert", insert, ShortcutScope.Toolbox) } };
-                    row.AddHandler(PointerPressedEvent, (_, e) =>
+                    row.ContextMenu = new ContextMenu { Items = { Command("toolbox.insert", insert, ShortcutScope.Toolbox),
+                        LocalMenu("Insert into…", () => ChooseSite(item.TypeId)) } };
+                    ToolTip.SetTip(row, DesignPlacement.PlacementHint(item) ?? "Drag onto the form or right-click to choose a parent and slot.");
+                    var line = new DockPanel { Background = Brushes.Transparent };
+                    line.AddHandler(PointerPressedEvent, (_, e) =>
                     {
                         if (_surface.TryBeginToolboxDrag(item.TypeId, e)) { e.Handled = true; }
                     }, RoutingStrategies.Tunnel);
-                    palette.Children.Add(row);
+                    var icon = ToolboxIcon(item.TypeId, item.Category);
+                    DockPanel.SetDock(icon, Dock.Left);
+                    line.Children.Add(icon);
+                    line.Children.Add(row);
+                    palette.Children.Add(line);
                 }
             }
         }
         search.TextChanged += (_, _) => UpdateToolbox();
         UpdateToolbox();
 
+        Avalonia.Automation.AutomationProperties.SetName(_forms, "Active project form");
         var toolbox = new DockPanel { Margin = new Avalonia.Thickness(8) };
         DockPanel.SetDock(search, Dock.Top);
         toolbox.Children.Add(search);
         toolbox.Children.Add(Scroll(palette));
         var left = PaneTabs("left", ("toolbox", "Toolbox", toolbox, search), ("hierarchy", "Hierarchy", _hierarchy, _hierarchy));
-        var right = PaneTabs("right", ("inspector", "Properties and events", Scroll(_inspector), null),
+        var right = PaneTabs("right", ("inspector", "Inspector", InspectorPanel(), _propertySearch),
             ("resources", "Resources", Scroll(_resources), null));
         var bottom = PaneTabs("bottom", ("source", "Generated C#", _code, _code), ("output", "Output", _output, _output));
 
@@ -175,10 +201,17 @@ internal sealed partial class DesignerWindow : Window
         var tools = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Margin = new Avalonia.Thickness(9, 5), ItemSpacing = 5 };
         foreach (Control control in new Control[]
         {
-            CommandButton("file.open", "Open"), CommandButton("file.save"), CommandButton("edit.undo"), CommandButton("edit.redo"),
-            CommandButton("view.preview", existing: _preview), CommandButton("view.fit", "Fit"), _forms
+            CommandButton("file.open", "Open"), CommandButton("file.save"), Divider(), CommandButton("edit.undo"), CommandButton("edit.redo"),
+            Divider(), CommandButton("view.preview", existing: _preview),
+            CommandButton("view.fit", "Fit"), CommandButton("view.frameSelection", "Frame"),
+            CommandButton("view.zoomActual", "100%", existing: _zoomButton),
+            CommandButton("view.grid", "Grid", existing: _gridButton), CommandButton("view.snap", "Snap", existing: _snapButton),
+            CommandButton("view.rulers", "Rulers"), CommandButton("view.guides", "Guides"), Divider(),
+            WindowDimensions(), _forms, Divider(), CommandButton("workspace.show.source", "C#"),
+            CommandButton("code.export", "Export"), CommandButton("application.build", "Build"), CommandButton("application.run", "Run")
         })
         {
+            if (control is Button command) { _toolbar.Add(command); }
             control.Classes.Add("designer-toolbar");
             tools.Children.Add(control);
         }
@@ -202,7 +235,9 @@ internal sealed partial class DesignerWindow : Window
                 "application.declarations", "application.export", "application.build", "application.run"),
             Group("_Resources", "resource.manager", "resource.functionLibrary", "resource.new", "resource.import",
                 "resource.importLibrary", "resource.exportLibrary", "workspace.show.resources"),
-            Group("_Preferences", "preferences.interface", "preferences.shortcuts", "appearance.toggle", "appearance.openTheme", "appearance.editTheme")
+            Group("_Preferences", "preferences.all", "preferences.interface", "preferences.appearance", "preferences.grid.Artboard", "preferences.grid.Graph",
+                "preferences.grid.Timeline", "preferences.grid.Vector", "preferences.shortcuts", "appearance.toggle", "appearance.openTheme", "appearance.editTheme"),
+            Group("_Help", "help.about")
         };
 
         foreach (var (host, scope) in new[] { ((Control)_hierarchy, ShortcutScope.Hierarchy), (_artboard, ShortcutScope.Artboard) })
@@ -212,18 +247,34 @@ internal sealed partial class DesignerWindow : Window
                 ItemsSource = new[] { "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.rename", "edit.selectParent" }
                     .Select(id => Command(id, preferredScope: scope)).ToArray()
             };
+            if (host == _hierarchy)
+            {
+                host.ContextMenu.ItemsSource = host.ContextMenu.ItemsSource!.Cast<MenuItem>().Append(
+                    LocalMenu("Move to parent or slot…", () => ChooseSite(null))).ToArray();
+            }
             if (host == _artboard) { host.ContextMenu.Opening += (_, e) => e.Cancel = !Designing; }
         }
 
         var root = new DockPanel();
         DockPanel.SetDock(_menu, Dock.Top);
         DockPanel.SetDock(tools, Dock.Top);
-        var status = new Border { Padding = new Avalonia.Thickness(10, 5), Child = _status };
+        var statusLine = new DockPanel();
+        DockPanel.SetDock(_scaleLabel, Dock.Right);
+        statusLine.Children.Add(_scaleLabel);
+        statusLine.Children.Add(_status);
+        var status = new Border { Padding = new Avalonia.Thickness(10, 5), Child = statusLine };
         DockPanel.SetDock(status, Dock.Bottom);
-        _shellFontRoots.AddRange([_menu, tools, status]);
+        _scaleLabel.Classes.Add("secondary");
+        _shellFontRoots.AddRange([_menu, tools, status, _dockedResourceEditor]);
         root.Children.Add(_menu);
         root.Children.Add(tools);
         root.Children.Add(status);
+        if (showWelcome)
+        {
+            var welcome = WelcomePanel();
+            DockPanel.SetDock(welcome, Dock.Top);
+            root.Children.Add(welcome);
+        }
         root.Children.Add(_work);
         return root;
     }
@@ -268,13 +319,14 @@ internal sealed partial class DesignerWindow : Window
         new(Guid.NewGuid(), name, new(740, 550), BuiltInDesignControls.Empty("pd.canvas") with { Id = Guid.NewGuid() },
             BuiltInDesignControls.EmptyValues), BuiltInDesignControls.EmptyValues);
 
-    private void Install(DesignDocument document, string? path = null, string? fingerprint = null)
+    internal void Install(DesignDocument document, string? path = null, string? fingerprint = null)
     {
         var services = DesignerPreviewServices.Default with { Variant = Avalonia.Styling.ThemeVariant.Light };
         var candidate = _project?.Library is { } library
             ? new DesignerSession(Dispatcher.UIThread, _registry, document, services, library)
             : new DesignerSession(Dispatcher.UIThread, _registry, document, services);
         var surface = new DesignerSurface(candidate) { ShowLayoutGuides = true, UseDesignerKeymap = true };
+        surface.ZoomChanged += () => { if (_surface == surface) { UpdateZoom(); } };
         surface.InteractionFinished += (_, _) =>
         {
             if (surface.LastInteractionError is { } error) { Report(error); }
@@ -282,12 +334,26 @@ internal sealed partial class DesignerWindow : Window
         surface.ElementActivated += (_, args) =>
         {
             if (candidate.Realization.Model.Nodes.TryGetValue(args.ElementId, out var node) &&
-                node.Element.PlotResourceId is Guid resource)
+                AssignedResource(node.Element) is Guid resource && candidate.Document.ResourceLibrary.ContainsKey(resource))
             {
                 args.Handled = Invoke("resource.editAssigned", () => Run(() => EditResource(resource)));
             }
+            else if (node?.Element.TypeId is "pd.graph-editor" or "pd.timeline-editor" or "pd.vector-view")
+            {
+                candidate.TrySelect([args.ElementId]);
+                ShowPane("inspector");
+                _propertySearch.Text = "";
+                Refresh();
+                _inspector.Children.FirstOrDefault()?.BringIntoView();
+                args.Handled = true;
+            }
         };
-        if (_project is not null) { _projectTabs.Add(document.Id, (candidate, surface)); }
+        if (_project is not null)
+        {
+            _projectTabs.Add(document.Id, (candidate, surface));
+            candidate.EditRecorded = () => _projectHistory.Record(new("Edit form",
+                () => ReplayForm(candidate, true), () => ReplayForm(candidate, false)));
+        }
         Use(candidate, surface, path, fingerprint);
     }
 
@@ -313,11 +379,13 @@ internal sealed partial class DesignerWindow : Window
         _savedDocument = session.Document;
         _shownRevision = -1;
         _artboard.Content = surface;
+        UpdateZoom();
+        _dimensions.IsEnabled = true;
         ApplyAppearance();
         _preview.Content = "Preview";
         _inspector.IsEnabled = _resources.IsEnabled = true;
         _session.Changed += SessionChanged;
-        _session.TrySelect([session.Document.Window.Id]);
+        if (session.SelectedIds.IsEmpty) { _session.TrySelect([session.Document.Window.Id]); }
         Refresh();
     }
 
@@ -332,28 +400,62 @@ internal sealed partial class DesignerWindow : Window
         }, DispatcherPriority.Background);
     }
 
-    private void Refresh()
+    internal Action<string, long>? RefreshSample { get; set; }
+
+    internal void Refresh()
     {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Sample(string name)
+        {
+            if (RefreshSample is null) { return; }
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            RefreshSample(name, now - start);
+            start = now;
+        }
         _refreshing = true;
         try
         {
+            var document = _session.Document;
+            var previous = _shownRevision < 0 ? null : _shownDocument;
+            bool selectionChanged = !_shownSelection.SequenceEqual(_session.SelectedIds);
             bool changed = _shownRevision != _session.DocumentRevision;
             if (changed)
             {
                 _shownRevision = _session.DocumentRevision;
-                _hierarchy.ItemsSource = new[] { Node(_session.Document.Window.Id, _session.Document.Window.Name, _session.Document.Window.Content) };
-                RefreshSource();
-                RefreshResources();
+                _shownDocument = document;
+                if (previous is null || previous.Window.Name != document.Window.Name ||
+                    !SameHierarchy(previous.Window.Content, document.Window.Content))
+                {
+                    _hierarchy.ItemsSource = new[] { Node(document.Window.Id, document.Window.Name, document.Window.Content) };
+                }
+                Sample("tree");
+                _sourcePending = true;
+                if (_code.IsAttachedToVisualTree() && _code.IsEffectivelyVisible) { EnsureSource(); }
+                Sample("source");
+                if (previous is null || !document.ResourceLibrary.IsEmpty || !document.Resources.IsEmpty ||
+                    !previous.ResourceLibrary.IsEmpty || !previous.Resources.IsEmpty || _project is not null)
+                {
+                    RefreshResources();
+                }
+                Sample("resources");
             }
-            SelectTree();
-            if (changed || !_shownSelection.SequenceEqual(_session.SelectedIds))
+            else if (selectionChanged && Equals(_resourceFilter.SelectedItem, ResourceCatalog.SelectionFilter)) { RefreshResources(); }
+            if (changed || selectionChanged) { SelectTree(); RefreshToolbar(); }
+            Sample("selection");
+            if (changed || selectionChanged)
             {
                 _shownSelection = _session.SelectedIds;
-                RefreshInspector();
+                RefreshInspector(!selectionChanged && previous is not null && previous.Resources == document.Resources &&
+                    previous.ResourceLibrary == document.ResourceLibrary && previous.Features == document.Features &&
+                    _shownLibrary == _project?.Library);
+                _shownLibrary = _project?.Library;
+                Sample("inspector");
             }
-            Title = $"{_session.Document.Window.Name}{(IsDirty ? " *" : "")} — PD Designer";
+            if (changed) { ReadDimensions(); }
+            string project = _project is null ? "" : $" · {Path.GetFileName(_project.Path)}";
+            Title = $"{_session.Document.Window.Name}{project}{(IsDirty ? " *" : "")} — PDV Studio";
         }
-        finally { _refreshing = false; }
+        finally { _refreshing = false; Sample("title"); }
     }
 
     private TreeViewItem Node(Guid id, string name, DesignElement? child)
@@ -363,10 +465,10 @@ internal sealed partial class DesignerWindow : Window
         return node;
     }
 
-    private TreeViewItem NodeForElement(DesignElement element) => new()
+    private TreeViewItem NodeForElement(DesignElement element, string? slot = null) => new()
     {
-        HorizontalAlignment = HorizontalAlignment.Stretch, Tag = element.Id, Header = element.Name ?? _registry.Get(element.TypeId).DisplayName, IsExpanded = true,
-        ItemsSource = element.Children.Select(child => NodeForElement(child.Element)).ToArray()
+        HorizontalAlignment = HorizontalAlignment.Stretch, Tag = element.Id, Header = (slot is null or "children" or "content" ? "" : DesignPlacement.SlotName(slot) + " · ") + (element.Name ?? _registry.Get(element.TypeId).DisplayName), IsExpanded = true,
+        ItemsSource = element.Children.Select(child => NodeForElement(child.Element, child.SlotId)).ToArray()
     };
 
     private void SelectTree()
@@ -388,8 +490,30 @@ internal sealed partial class DesignerWindow : Window
         }
     }
 
+    private DesignDocument? _shownDocument;
+    private DesignDocument? _shownLibrary;
+    private bool _sourcePending;
+
+    private static bool SameHierarchy(DesignElement? a, DesignElement? b)
+    {
+        if (ReferenceEquals(a, b)) { return true; }
+        if (a is null || b is null || a.Id != b.Id || a.TypeId != b.TypeId || a.Name != b.Name ||
+            a.Children.Length != b.Children.Length) { return false; }
+        for (int i = 0; i < a.Children.Length; i++)
+        {
+            if (a.Children[i].SlotId != b.Children[i].SlotId || !SameHierarchy(a.Children[i].Element, b.Children[i].Element)) { return false; }
+        }
+        return true;
+    }
+
+    private void EnsureSource()
+    {
+        if (_sourcePending) { RefreshSource(); }
+    }
+
     private void RefreshSource()
     {
+        _sourcePending = false;
         try
         {
             var form = _exporter.Inspect(_session.Document, _namespace, _sourceStyle, _project?.Library, hosted: _project is not null);
@@ -407,13 +531,15 @@ internal sealed partial class DesignerWindow : Window
         return applied;
     }
 
-    private void Undo()
+    internal void Undo()
     {
+        if (_project is not null) { ReplayProject(true); return; }
         if (Designing && !_session.TryUndo(out string? error) && error is not null) { Report(error); }
     }
 
-    private void Redo()
+    internal void Redo()
     {
+        if (_project is not null) { ReplayProject(false); return; }
         if (Designing && !_session.TryRedo(out string? error) && error is not null) { Report(error); }
     }
 
@@ -435,7 +561,8 @@ internal sealed partial class DesignerWindow : Window
         var mode = Designing ? DesignerMode.Preview : DesignerMode.Design;
         if (!_surface.TrySetMode(mode, out var error)) { Report(error!); return; }
         _preview.Content = mode == DesignerMode.Preview ? "Return to Design" : "Preview";
-        _inspector.IsEnabled = _resources.IsEnabled = Designing;
+        _dimensions.IsEnabled = _inspector.IsEnabled = _resources.IsEnabled = Designing;
+        RefreshToolbar();
         Report(mode == DesignerMode.Preview ? "Interactive preview" : "Design mode");
     }
 
@@ -451,19 +578,30 @@ internal sealed partial class DesignerWindow : Window
     }
 
     private void Report(string message) => _status.Text = message;
-    private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException;
+    private static bool Recoverable(Exception error) => error is DesignRejection or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException;
 
     private async void Run(Func<Task> operation)
     {
         if (_busy) { return; }
         _busy = true;
+        RefreshToolbar();
         try { await operation(); }
         catch (Exception error) when (Recoverable(error))
         {
             Report(error.GetBaseException().Message);
             _output.Text = error.Message;
         }
-        finally { _busy = false; }
+        finally { _busy = false; if (!_closeConfirmed) { RefreshToolbar(); } }
+    }
+
+    private void RefreshToolbar()
+    {
+        foreach (var button in _toolbar)
+        {
+            if (button.Tag is not string id) { continue; }
+            bool enabled = CanInvoke(_commands[id], null) && (id != "application.run" || _buildResult is not null);
+            if (button.IsEnabled != enabled) { button.IsEnabled = enabled; }
+        }
     }
 
     private void ToggleTheme()

@@ -40,6 +40,8 @@ internal sealed class ShellTheme
         };
     internal static readonly string[] DesignerKeys =
     [
+        "GraphBackground", "TimelineBackground", "VectorBackground", "FunctionBackground", "AxisLabels", "TickMarks",
+        "DialogBackground", "CodeBackground",
         "Workspace", "Artboard", "SelectionOutline", "HandleFill", "HandleOutline", "Marquee", "DropRegion",
         "InsertionPreview", "AlignmentGuide", "RulerBackground", "RulerTick", "RulerText", "HintBackground",
         "HintText", "LayoutOverlay", "IconLayout", "IconInput", "IconDisplay", "IconOther", "CodeKeyword",
@@ -58,6 +60,21 @@ internal sealed class ShellTheme
     private ShellTheme(JsonObject document) => _document = document;
     internal string Name => _document["name"]!.GetValue<string>();
     internal string Base => _document["base"]!.GetValue<string>();
+    // Keep the v1 Dark base readable by earlier builds. The preset only supplies missing Studio paints.
+    internal const string MutedDark = "Low Contrast Dark";
+    internal string Preset => Base == "Dark" && Tokens["StudioPreset"] is JsonValue token &&
+        token.TryGetValue<string>(out var preset) && preset == MutedDark ? MutedDark : Base;
+
+    internal ShellTheme WithPreset(string preset)
+    {
+        if (Version > 1) { throw new IOException("This theme uses a newer format version."); }
+        var copy = Duplicate(Name);
+        copy._document["base"] = preset == MutedDark ? "Dark" : preset;
+        if (preset == MutedDark) { copy.Tokens["StudioPreset"] = MutedDark; }
+        else { copy.Tokens.Remove("StudioPreset"); }
+        return copy;
+    }
+
     internal int Version => _document["version"]!.GetValue<int>();
     private JsonObject Tokens => (JsonObject)_document["tokens"]!;
     internal IEnumerable<string> TokenNames => ReferenceKeys.Keys.Concat(DesignerKeys).Distinct();
@@ -74,7 +91,7 @@ internal sealed class ShellTheme
             root["base"] is not JsonValue rawBase || !rawBase.TryGetValue<string>(out var basis) ||
             basis is not ("Light" or "Dark" or "High contrast") || root["tokens"] is not JsonObject)
         {
-            throw new FormatException("Expected a PD Designer theme with a name, reference base, and token object.");
+            throw new FormatException("Expected a PDV Studio theme with a name, reference base, and token object.");
         }
         return new(root);
     }

@@ -56,7 +56,8 @@ public sealed class AvaloniaDesignerTests
     [TestMethod]
     public Task DesignerWindowPlacesARealAvaloniaControlAndCanUndoRedoAndPreview() => UiAsync(async () =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         try
         {
             window.Show();
@@ -111,7 +112,8 @@ public sealed class AvaloniaDesignerTests
     [TestMethod]
     public Task ResourceEditorsRetainConicWeightAndCommitBrushEditsWithUndo() => UiAsync(async () =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         window.Show();
         try
         {
@@ -137,6 +139,10 @@ public sealed class AvaloniaDesignerTests
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             window.MouseUp(end, MouseButton.Left);
+            window.Close();
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(edit.IsCompleted);
+            Assert.IsTrue(window.GetVisualDescendants().Contains(view));
             Apply(window);
             await edit;
             var updated = ((DesignLiteral<DesignVectorArtwork>)window.Session.Document.ResourceLibrary[artId].Value).Value;

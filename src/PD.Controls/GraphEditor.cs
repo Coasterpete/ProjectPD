@@ -63,6 +63,27 @@ public sealed class GraphEditor : PdControl
         AddHandler(KeyDownEvent, KeyPress);
     }
 
+    internal IEnumerable<Point2D> SnapPoints()
+    {
+        foreach (var series in _series)
+        {
+            if (series is ScalarGraphSeries scalar)
+            {
+                yield return new(scalar.Function.Domain.Minimum, 0);
+                yield return new(scalar.Function.Domain.Maximum, 0);
+            }
+            else if (series is ParametricGraphSeries parametric && series.Id != _selection?.SeriesId)
+            {
+                yield return parametric.Curve.Start;
+                yield return parametric.Curve.End;
+            }
+            for (int i = 0; TryPoint(series, i, out var point, out _); i++)
+            {
+                if (_selection != new GraphPointSelection(series.Id, i)) { yield return point; }
+            }
+        }
+    }
+
     public bool ShowGrid { get => GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
     internal double SelectionRadius { get; set; } = 8;
     internal bool UseDesignerKeymap

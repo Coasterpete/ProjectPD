@@ -1,5 +1,7 @@
 # Windows dispatcher architecture
 
+> Historical native design. See the [preserved checkout](https://github.com/Coasterpete/ProjectPD/tree/pd-native-final) and [current Avalonia architecture](AvaloniaArchitecture.md).
+
 ## Starting the backend
 
 `WindowsPlatform.CreateBackend()` returns an uninitialized `IPlatformBackend`. Initialize it on the Windows UI thread, create any initial windows, and enter the dispatcher on that thread.
@@ -20,7 +22,7 @@ dispatcher.Run();
 
 The application chooses when to stop. The example requests shutdown in `Closed` for a single-window application. Closing the final window by itself leaves the dispatcher running.
 
-The standalone sample follows this pattern and selects the Windows backend at its entry point. [Windowing sample guide](../samples/PD.Samples.Windowing/README.md)
+The standalone sample follows this pattern and selects the Windows backend at its entry point. [Windowing sample guide](https://github.com/Coasterpete/ProjectPD/blob/pd-native-final/samples/PD.Samples.Windowing/README.md)
 
 ## Ownership and cleanup
 

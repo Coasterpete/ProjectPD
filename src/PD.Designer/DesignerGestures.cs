@@ -351,7 +351,7 @@ public sealed partial class DesignerSurface
     {
         var drop = DesignPlacement.Find(_session, document, typeId, null, _options, bypass, _view.Zoom, DisplayScale, InteractionOptions, _artboardGrid);
         LastInteractionError = drop is null ? DesignPlacement.PlacementHint(_session.Registry.Get(typeId)) ??
-            "No available slot here. Select a container in Hierarchy to view placement options." : null;
+            "Drop inside a container with free space or right-click the Toolbox control and choose Insert into…" : null;
         return drop is null ? null : DropDraft(new DesignEdit.Place(typeId, drop.Site,
             drop.Properties.SetItems(drop.InitialProperties)), drop);
     }
@@ -399,6 +399,8 @@ public sealed partial class DesignerSurface
             var snap = DesignPlacement.Snap(design, canvas, others, rectangle, _options, bypass, _view.Zoom, DisplayScale,
                 content, InteractionOptions, _artboardGrid);
             delta += snap.Delta;
+            if (InteractionOptions.Direction == DragDirection.Horizontal) { delta = new(delta.X, 0); }
+            if (InteractionOptions.Direction == DragDirection.Vertical) { delta = new(0, delta.Y); }
             var edit = CanvasMove(group, delta);
             var outlines = new List<Point2D[]>();
             foreach (Guid item in group)
@@ -586,8 +588,25 @@ public sealed partial class DesignerSurface
         {
             var spacing = canvas is null ? new Vector2D(_options.GridSpacing, InteractionOptions.VerticalSpacing ?? _options.GridSpacing) :
                 DesignPlacement.Lattice(design, canvas, _options, InteractionOptions, _artboardGrid, default).Step;
-            if (handle.X != 0 && delta.X != 0) { width = DesignPlacement.Round(width, spacing.X); }
-            if (handle.Y != 0 && delta.Y != 0) { height = DesignPlacement.Round(height, spacing.Y); }
+            if (InteractionOptions.AttractionPixels is double radius && design.TryGetTransform(visual, null, out var transform))
+            {
+                double ResizeAxis(double size, double original, double sign, double offset, double origin, double step, double pixels)
+                {
+                    double fixedEdge = offset + (sign < 0 ? original : 0);
+                    double moving = fixedEdge + sign * size;
+                    return size + sign * (WorkspaceGrid.Attract(moving, origin, step, pixels * _view.Zoom * DisplayScale, radius) - moving);
+                }
+                bool translated = transform is { M11: 1, M22: 1, M12: 0, M21: 0 };
+                if (handle.X != 0 && delta.X != 0) { width = ResizeAxis(width, old.Width, handle.X, translated ? transform.OffsetX : 0,
+                    _artboardGrid.Origin.X, spacing.X, double.Hypot(transform.M11, transform.M21)); }
+                if (handle.Y != 0 && delta.Y != 0) { height = ResizeAxis(height, old.Height, handle.Y, translated ? transform.OffsetY : 0,
+                    _artboardGrid.Origin.Y, spacing.Y, double.Hypot(transform.M12, transform.M22)); }
+            }
+            else
+            {
+                if (handle.X != 0 && delta.X != 0) { width = DesignPlacement.Round(width, spacing.X); }
+                if (handle.Y != 0 && delta.Y != 0) { height = DesignPlacement.Round(height, spacing.Y); }
+            }
         }
         width = Math.Clamp(width, visual.MinWidth, Math.Max(visual.MinWidth, visual.MaxWidth));
         height = Math.Clamp(height, visual.MinHeight, Math.Max(visual.MinHeight, visual.MaxHeight));

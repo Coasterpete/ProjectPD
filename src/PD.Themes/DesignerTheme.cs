@@ -16,10 +16,10 @@ public static class DesignerTheme
             window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         }
         root.Resources["SystemAccentColor"] = Color.Parse(dark ? "#82B6FF" : "#205FC2");
-        root.Resources["SystemControlBackgroundAltHighBrush"] = Brush(dark ? "#161C25" : "#EDF0F5");
+        root.Resources["SystemControlBackgroundAltHighBrush"] = Brush(dark ? "#151B26" : "#E7ECF4");
         root.Resources["SystemControlForegroundBaseHighBrush"] = Brush(dark ? "#E6EDF6" : "#233146");
         root.Resources["SystemControlForegroundBaseMediumBrush"] = Brush(dark ? "#B4C2D5" : "#53647C");
-        root.Resources["SystemControlBackgroundBaseLowBrush"] = Brush(dark ? "#2A3545" : "#F9FAFC");
+        root.Resources["SystemControlBackgroundBaseLowBrush"] = Brush(dark ? "#242D3C" : "#F8FAFE");
         root.Resources["SystemControlForegroundBaseLowBrush"] = Brush(dark ? "#425268" : "#C5CEDB");
     }
 

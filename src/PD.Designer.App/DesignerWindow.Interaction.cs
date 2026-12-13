@@ -95,7 +95,7 @@ internal sealed partial class DesignerWindow
         bool vertical = direction == GridResizeDirection.Columns;
         var splitter = Split(direction);
         splitter.Background = Brushes.Transparent;
-        splitter.Template = new FuncControlTemplate<GridSplitter>((_, _) => new Border
+        var track = new Border
         {
             Background = Brushes.Transparent,
             Child = new Border
@@ -105,7 +105,10 @@ internal sealed partial class DesignerWindow
                 HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
                 VerticalAlignment = vertical ? VerticalAlignment.Stretch : VerticalAlignment.Center
             }
-        });
+        };
+        splitter.Template = new FuncControlTemplate<GridSplitter>((_, _) => track);
+        splitter.PointerEntered += (_, _) => track.Background = new SolidColorBrush(Color.FromArgb(105, 76, 149, 239));
+        splitter.PointerExited += (_, _) => track.Background = Brushes.Transparent;
         _splitters.Add(panel, splitter);
         splitter.DragCompleted += (_, _) => SaveWorkspace();
         return splitter;
@@ -132,6 +135,7 @@ internal sealed partial class DesignerWindow
             if (id == "bottom") { _work.RowDefinitions[2].Height = original; }
             else { _work.ColumnDefinitions[column].Width = original; }
             host.IsVisible = true;
+            if (host.SelectedItem is TabItem tab && ReferenceEquals(tab.Content, _code)) { EnsureSource(); }
         }
         else
         {
@@ -219,6 +223,7 @@ internal sealed partial class DesignerWindow
 
     private void ApplyInteractionPreferences()
     {
+        UpdateScaleLabel();
         _interface.LayoutTransform = new ScaleTransform(_interaction.Scale, _interaction.Scale);
         _artboardScale.LayoutTransform = new ScaleTransform(1 / _interaction.Scale, 1 / _interaction.Scale);
         foreach (Control root in _shellFontRoots)
@@ -250,20 +255,59 @@ internal sealed partial class DesignerWindow
         row<MenuItem>();
         row<TreeViewItem>();
         row<TextBox>();
+        var secondary = new Style(x => x.OfType<TextBlock>().Class("secondary"));
+        secondary.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension("StudioMutedText")));
+        root.Children.Add(secondary);
+        var function = new Style(x => x.OfType<PD.Controls.FunctionPreview>());
+        function.Setters.Add(new Setter(PD.Controls.FunctionPreview.PlotBackgroundProperty, new DynamicResourceExtension("StudioFunctionBackground")));
+        root.Children.Add(function);
+        foreach (var surface in new Style[] { new(x => x.OfType<ListBox>()), new(x => x.OfType<TreeView>()),
+            new(x => x.OfType<ContextMenu>()), new(x => x.OfType<Expander>()) })
+        {
+            surface.Setters.Add(new Setter(TemplatedControl.BackgroundProperty, new DynamicResourceExtension("StudioPanel")));
+            surface.Setters.Add(new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("StudioText")));
+            root.Children.Add(surface);
+        }
         var toolbar = new Style(x => x.OfType<Button>().Class("designer-toolbar"));
         toolbar.Setters.Add(new Setter(MinHeightProperty, new DynamicResourceExtension("DesignerToolbarSize")));
         toolbar.Setters.Add(new Setter(MinWidthProperty, new DynamicResourceExtension("DesignerToolbarSize")));
         root.Children.Add(toolbar);
         var toolbox = new Style(x => x.OfType<Border>().Class("toolbox-row"));
+        toolbox.Setters.Add(new Setter(Border.BackgroundProperty, Brushes.Transparent));
         toolbox.Setters.Add(new Setter(MinHeightProperty, new DynamicResourceExtension("DesignerRowHeight")));
         toolbox.Setters.Add(new Setter(Border.PaddingProperty, new DynamicResourceExtension("DesignerPadding")));
         root.Children.Add(toolbox);
+        foreach (string state in new[] { ":pointerover", ":focus", ":pressed" })
+        {
+            var highlight = new Style(x => x.OfType<Border>().Class("toolbox-row").Class(state));
+            highlight.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("StudioHover")));
+            root.Children.Add(highlight);
+        }
+        var tab = new Style(x => x.OfType<TabItem>());
+        tab.Setters.Add(new Setter(FontSizeProperty, new DynamicResourceExtension("StudioSize")));
+        tab.Setters.Add(new Setter(FontWeightProperty, FontWeight.SemiBold));
+        root.Children.Add(tab);
+        var focused = new Style(x => x.OfType<TextBox>().Class(":focus"));
+        focused.Setters.Add(new Setter(TemplatedControl.BorderThicknessProperty, new Avalonia.Thickness(1, 1, 1, 2)));
+        root.Children.Add(focused);
+        var disabled = new Style(x => x.OfType<Button>().Class(":disabled"));
+        disabled.Setters.Add(new Setter(OpacityProperty, .65d));
+        root.Children.Add(disabled);
+        var bar = new Style(x => x.OfType<ScrollBar>());
+        bar.Setters.Add(new Setter(OpacityProperty, .9d));
+        root.Children.Add(bar);
         host.Styles.Add(root);
         return root;
 
         void row<T>() where T : TemplatedControl
         {
             var style = new Style(x => x.OfType<T>());
+            style.Setters.Add(new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("StudioText")));
+            if (typeof(T) == typeof(TextBox) || typeof(T) == typeof(Button) || typeof(T) == typeof(ComboBox))
+            {
+                style.Setters.Add(new Setter(TemplatedControl.BackgroundProperty, new DynamicResourceExtension("StudioField")));
+                style.Setters.Add(new Setter(TemplatedControl.BorderBrushProperty, new DynamicResourceExtension("StudioOutline")));
+            }
             style.Setters.Add(new Setter(MinHeightProperty, new DynamicResourceExtension("DesignerRowHeight")));
             style.Setters.Add(new Setter(TemplatedControl.PaddingProperty, new DynamicResourceExtension("DesignerPadding")));
             root.Children.Add(style);
@@ -278,32 +322,54 @@ internal sealed partial class DesignerWindow
             DesignerDensity.Comfortable => (36d, new Avalonia.Thickness(12, 7)),
             _ => (29d, new Avalonia.Thickness(9, 4))
         };
+        style.Resources["StudioSize"] = _interaction.FontSize;
         style.Resources["DesignerRowHeight"] = height;
         style.Resources["DesignerPadding"] = padding;
         style.Resources["DesignerToolbarSize"] = _interaction.ToolbarSize;
     }
 
-    private async Task ShowInterfacePreferences()
+    private Task ShowInterfacePreferences() => Preferences("Interface");
+
+    private void InterfacePage(Window dialog, StackPanel panel, Action shortcuts)
     {
-        var dialog = Dialog("Designer Preferences", out var panel);
-        dialog.Width = 540;
         var fields = new[] { DesignerInteractionPreferences.ScaleSetting, DesignerInteractionPreferences.FontSetting,
             DesignerInteractionPreferences.ToolbarSetting, DesignerInteractionPreferences.ResizeSetting,
             DesignerInteractionPreferences.PlotSetting, DesignerInteractionPreferences.SplitterSetting };
         var editors = new TextBox[fields.Length];
+        var limits = new (double Low, double High)[] { (.75, 2), (10, 26), (22, 60), (4, 24), (4, 28), (4, 24) };
+        var sample = new Button { Content = "Interface preview" };
         for (int i = 0; i < fields.Length; i++)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,100") };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,180,95") };
             Add(row, new TextBlock { Text = fields[i].Label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0, 0);
             editors[i] = new TextBox { PlaceholderText = fields[i].Label };
             Avalonia.Automation.AutomationProperties.SetName(editors[i], fields[i].Label);
-            Add(row, editors[i], 1, 0);
+            var box = editors[i];
+            var slider = new Slider { Minimum = limits[i].Low, Maximum = limits[i].High, TickFrequency = i == 0 ? .05 : 1, IsSnapToTickEnabled = true };
+            Avalonia.Automation.AutomationProperties.SetName(slider, fields[i].Label);
+            bool syncing = false;
+            slider.ValueChanged += (_, _) => { if (!syncing) { box.Text = Math.Round(slider.Value, 2).ToString(); } };
+            box.TextChanged += (_, _) =>
+            {
+                if (!double.TryParse(box.Text, System.Globalization.NumberStyles.Float, null, out double value) || !double.IsFinite(value)) { return; }
+                syncing = true;
+                slider.Value = value;
+                syncing = false;
+                if (box == editors[1]) { sample.FontSize = Math.Clamp(value, 10, 26); }
+                if (box == editors[2]) { sample.MinHeight = Math.Clamp(value, 22, 60); }
+                if (box == editors[0]) { sample.RenderTransform = new ScaleTransform(Math.Clamp(value, .75, 2), Math.Clamp(value, .75, 2)); }
+            };
+            Add(row, slider, 1, 0);
+            Add(row, box, 2, 0);
             panel.Children.Add(row);
         }
         var density = new ComboBox { ItemsSource = Enum.GetValues<DesignerDensity>() };
         panel.Children.Add(new TextBlock { Text = "Control density" });
         Avalonia.Automation.AutomationProperties.SetName(density, "Control density");
         panel.Children.Add(density);
+        sample.HorizontalAlignment = HorizontalAlignment.Center;
+        sample.Margin = new Avalonia.Thickness(0, 22);
+        panel.Children.Add(sample);
         var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(feedback);
         var controls = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 };
@@ -311,11 +377,10 @@ internal sealed partial class DesignerWindow
             () => Read(DesignerInteractionPreferences.Defaults)));
         controls.Children.Add(DialogCommand(dialog, "preferences.interface.apply", "Apply", ApplyPreferences));
         controls.Children.Add(DialogCommand(dialog, "preferences.interface.shortcuts", "Keyboard shortcuts…",
-            async () => await ShowShortcutPreferences(dialog)));
+            shortcuts));
         controls.Children.Add(DialogCommand(dialog, "dialog.cancel", "Close", dialog.Close));
-        panel.Children.Add(controls);
+        panel.Children.Insert(1, controls);
         Read(_interaction);
-        await dialog.ShowDialog(this);
 
         void Read(DesignerInteractionPreferences preferences)
         {
@@ -330,7 +395,7 @@ internal sealed partial class DesignerWindow
             var values = new double[fields.Length];
             for (int i = 0; i < fields.Length; i++)
             {
-                if (!double.TryParse(editors[i].Text, out values[i]) || !fields[i].IsValid(values[i]))
+                if (!double.TryParse(editors[i].Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out values[i]) || !fields[i].IsValid(values[i]))
                 {
                     feedback.Text = fields[i].Description;
                     editors[i].Focus();

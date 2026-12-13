@@ -48,5 +48,9 @@ internal sealed partial class DesignerWindow
 
     private void ZoomArtboard(double factor) => _surface.CenterView(Math.Clamp(_surface.View.Zoom * factor, .125, 8));
 
-    private Task CopyGeneratedSource() => Clipboard?.SetTextAsync(_code.Text ?? "") ?? Task.CompletedTask;
+    private Task CopyGeneratedSource()
+    {
+        RefreshSource();
+        return Clipboard?.SetTextAsync(_code.Text ?? "") ?? Task.CompletedTask;
+    }
 }

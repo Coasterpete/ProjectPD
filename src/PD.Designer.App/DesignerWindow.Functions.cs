@@ -154,7 +154,7 @@ internal sealed partial class DesignerWindow
                 styled.PropertyType == typeof(Avalonia.CornerRadius) || styled.PropertyType == typeof(Avalonia.Media.IBrush)))];
     }
 
-    private async Task EditTransitions(Guid id)
+    internal async Task EditTransitions(Guid id)
     {
         var properties = TransitionProperties(id);
         if (properties.IsEmpty) { return; }
@@ -167,21 +167,29 @@ internal sealed partial class DesignerWindow
         var transitions = original.Transitions;
         DesignTransition? Current() => selector.SelectedIndex < 0 ? null : transitions.FirstOrDefault(item =>
             item.TargetId == id && item.PropertyId == properties[selector.SelectedIndex].Id);
+        var drafts = new Dictionary<int, string?>();
+        int index = -1;
         void Show()
         {
+            index = selector.SelectedIndex;
             var current = Current();
-            duration.Text = (current?.Options.Duration.TotalMilliseconds ?? 200).ToString("R", CultureInfo.InvariantCulture);
+            duration.Text = drafts.GetValueOrDefault(index,
+                ((current?.Options.Duration.Ticks ?? 2000000) / 10000m).ToString(CultureInfo.InvariantCulture));
             details.Text = current?.Function is DesignScalarFunction.Resource link
                 ? $"Linked · {_session.Realization.Model.Resources.Entries[link.Id].Name}"
                 : current is null ? "No transition for this property." : $"Function · {FunctionPreset(current.Function).Kind}";
         }
-        selector.SelectionChanged += (_, _) => Show();
+        selector.SelectionChanged += (_, _) =>
+        {
+            if (index >= 0) { drafts[index] = duration.Text; }
+            Show();
+        };
         selector.SelectedIndex = 0;
         Action choose = () => RunResourceEditor(async () =>
         {
             var existing = Current();
-            if (!double.TryParse(duration.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double ms) ||
-                !double.IsFinite(ms) || ms < .0001 || ms >= TimeSpan.MaxValue.TotalMilliseconds)
+            drafts[index] = duration.Text;
+            if (!TryDuration(duration.Text, out var interval))
             {
                 status.Text = "Enter a positive duration in milliseconds.";
                 return;
@@ -190,14 +198,14 @@ internal sealed partial class DesignerWindow
                 ? ToDefinition(easing) : FunctionDefinition.Default(FunctionKind.Linear);
             if (await ChooseFunction(dialog, definition, true, normalized: true) is not { } selected) { return; }
             var next = new DesignTransition(id, properties[selector.SelectedIndex].Id,
-                new(TimeSpan.FromMilliseconds(ms), existing?.Options.Triggers ?? TransitionTriggers.Hover)) { Function = selected.Scalar };
+                new(interval, existing?.Options.Triggers ?? TransitionTriggers.Hover)) { Function = selected.Scalar };
             if (existing is not null) { transitions = transitions.Replace(existing, next); }
             else { transitions = transitions.Add(next); }
             Show();
         });
         Action remove = () =>
         {
-            if (Current() is { } transition) { transitions = transitions.Remove(transition); Show(); }
+            if (Current() is { } transition) { transitions = transitions.Remove(transition); drafts.Remove(index); Show(); }
         };
         BindLocal(dialog, "resource.functionEdit", choose);
         BindLocal(dialog, "animation.removeTransition", remove);
@@ -209,6 +217,21 @@ internal sealed partial class DesignerWindow
         panel.Children.Add(CommandButton("animation.removeTransition", "Remove transition", remove));
         panel.Children.Add(DialogButtons(dialog, "Apply", () =>
         {
+            drafts[index] = duration.Text;
+            foreach (var (propertyIndex, text) in drafts)
+            {
+                var item = transitions.FirstOrDefault(t => t.TargetId == id && t.PropertyId == properties[propertyIndex].Id);
+                if (item is null) { continue; }
+                if (!TryDuration(text, out var interval))
+                {
+                    status.Text = $"Enter a positive duration for {properties[propertyIndex].DisplayName}.";
+                    return;
+                }
+                if (item.Options.Duration != interval)
+                {
+                    transitions = transitions.Replace(item, item with { Options = item.Options with { Duration = interval } });
+                }
+            }
             if (transitions == original.Transitions || Apply(new DesignEdit.SetFormFeatures(original with { Transitions = transitions }))) { dialog.Close(); }
         }));
         await dialog.ShowDialog(this);
@@ -296,8 +319,12 @@ internal sealed partial class DesignerWindow
                 Report("A project function already has this name.");
                 return;
             }
-            InstallProjectResource(resource with { Id = Guid.NewGuid(), Name = name });
-            Refresh();
+            try
+            {
+                InstallProjectResource(resource with { Id = Guid.NewGuid(), Name = name });
+                Refresh();
+            }
+            catch (Exception error) when (Recoverable(error)) { Report(error.Message); }
         };
         list.SelectionChanged += (_, _) =>
         {
@@ -332,14 +359,60 @@ internal sealed partial class DesignerWindow
         await dialog.ShowDialog(this);
     }
 
-    private void InstallProjectResource(DesignResource resource)
+    internal static bool TryDuration(string? text, out TimeSpan interval)
+    {
+        interval = default;
+        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal ms) ||
+            ms < .0001m || ms > long.MaxValue / 10000m || ms * 10000m % 1 != 0) { return false; }
+        interval = TimeSpan.FromTicks((long)(ms * 10000m));
+        return true;
+    }
+
+    private string? _lastLibraryPath;
+    private readonly EditHistory _projectHistory = new();
+
+    private void ReplayForm(DesignerSession session, bool undo)
+    {
+        bool changed = undo ? session.TryUndo(out var error) : session.TryRedo(out error);
+        if (!changed) { throw new InvalidOperationException(error ?? "Form history is unavailable."); }
+        SwitchForm(session.Document.Id);
+    }
+
+    private void ReplayProject(bool undo)
+    {
+        if (!Designing || _cancelResourceDraft is not null) { return; }
+        _surface.CancelGesture();
+        try
+        {
+            if (undo) { _projectHistory.Undo(); }
+            else { _projectHistory.Redo(); }
+        }
+        catch (Exception error) when (Recoverable(error)) { Report(error.Message); }
+    }
+
+    internal static DesignDocument ResourceDocument(DesignDocument source) => source with
+    {
+        Id = Guid.NewGuid(),
+        Window = new(Guid.NewGuid(), "ResourceLibrary", new(320, 240), null, BuiltInDesignControls.EmptyValues),
+        Features = new()
+    };
+
+    internal void InstallProjectResource(DesignResource resource)
     {
         if (_project is not { } project) { return; }
-        var existing = project.Library ?? new DesignDocument(Guid.NewGuid(),
-            new(Guid.NewGuid(), "Resources", new(320, 240), null, ImmutableDictionary<string, DesignValue>.Empty),
-            ImmutableDictionary<string, DesignValue>.Empty);
+        var previous = project.Library;
+        var existing = previous ?? ResourceDocument(NewDocument("ResourceLibrary"));
         var candidate = existing with { ResourceLibrary = existing.ResourceLibrary.SetItem(resource.Id, resource) };
-        FormatRules.ValidateModel(candidate, _registry);
+        var oldPath = project.Manifest.SharedLibraryPath;
+        var path = oldPath ?? $"Resources/{candidate.Id:N}.pdform";
+        PublishLibrary(candidate, path, () => _projectHistory.Record(new("Edit project resource",
+            () => PublishLibrary(previous, oldPath), () => PublishLibrary(candidate, path))));
+    }
+
+    private void PublishLibrary(DesignDocument? candidate, string? path, Action? record = null)
+    {
+        var project = _project!;
+        if (candidate is not null) { FormatRules.ValidateModel(candidate, _registry); }
         foreach (var doc in project.Documents.Where(item => !_projectTabs.ContainsKey(item.Key)))
         {
             FormatRules.ValidateModel(doc.Value, _registry, candidate);
@@ -357,11 +430,23 @@ internal sealed partial class DesignerWindow
             foreach (var (_, draft) in prepared) { draft.Dispose(); }
             throw;
         }
+        if (path is not null && project.Manifest.SharedLibraryPath is null &&
+            project.LibraryHash is not null && path != _lastLibraryPath)
+        {
+            project.LibraryHash = null;
+        }
+        if (path is not null) { _lastLibraryPath = path; }
         project.Library = candidate;
-        project.LibraryDirty = true;
-        project.Manifest = project.Manifest with { SharedLibraryPath = project.Manifest.SharedLibraryPath ?? $"Resources/{candidate.Id:N}.pdform" };
+        project.LibraryDirty = candidate is not null;
+        project.Manifest = project.Manifest with { SharedLibraryPath = path };
         _projectDirty = true;
         foreach (var (session, draft) in prepared) { session.InstallSharedLibrary(candidate, draft); }
+        record?.Invoke();
+        foreach (var (session, _) in prepared)
+        {
+            try { session.PublishSharedLibrary(); }
+            catch (Exception error) { Report($"Library installed. Observer failed: {error.Message}"); }
+        }
     }
 
     private async Task ExportResourceDefinitions()
@@ -370,12 +455,7 @@ internal sealed partial class DesignerWindow
         string? path = await PickSave("Export resource library", ResourceForms, "Resources", "pdform");
         if (path is null) { return; }
         var source = DesignApplicationFeatures.WithLibrary(_session.Document, _project?.Library);
-        var library = source with
-        {
-            Id = Guid.NewGuid(),
-            Window = new(Guid.NewGuid(), "Resources", new(320, 240), null, ImmutableDictionary<string, DesignValue>.Empty),
-            Features = new()
-        };
+        var library = ResourceDocument(source);
         var codec = new DesignDocumentCodec(_registry, _assets);
         using var bytes = new MemoryStream();
         codec.Write(bytes, library);
@@ -389,7 +469,11 @@ internal sealed partial class DesignerWindow
         string? path = await PickFile("Import resource library", [ResourceForms]);
         if (path is null) { return; }
         using var input = File.OpenRead(path);
-        var library = new DesignDocumentCodec(_registry, _assets).Read(input);
+        ImportDefinitions(new DesignDocumentCodec(_registry, _assets).Read(input));
+    }
+
+    internal void ImportDefinitions(DesignDocument library)
+    {
         var document = _session.Document;
         if (library.ResourceLibrary.Keys.Any(id => _session.Realization.Model.Resources.Entries.ContainsKey(id)) ||
             library.ResourceLibrary.Values.Any(item => document.Resources.ContainsKey(item.Name) ||
@@ -414,6 +498,6 @@ internal sealed partial class DesignerWindow
     private async void RunResourceEditor(Func<Task> edit)
     {
         try { await edit(); }
-        catch (Exception error) when (Recoverable(error) || error is DesignRejection or ArithmeticException) { Report(error.Message); }
+        catch (Exception error) when (Recoverable(error) || error is ArithmeticException) { Report(error.Message); }
     }
 }

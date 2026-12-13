@@ -70,7 +70,7 @@ internal enum PlotPointSnap { Off, Grid, Interval }
 
 internal sealed record PlotNavigationOptions(bool AxisModifiers = false, double WheelStep = 1.2,
     bool InvertWheel = false, double FramePadding = .05, PlotPointSnap PointSnap = PlotPointSnap.Off,
-    double SnapX = 1, double SnapY = 1, double LargeNudge = 10);
+    double SnapX = 1, double SnapY = 1, double LargeNudge = 10, WorkspaceGrid? Workspace = null);
 
 /// <summary>
 /// Shared plot framing, navigation and point dragging for the graph, timeline and shared-region editors.
@@ -154,7 +154,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         if (ReferencePresentation is not null || GridAppearance is not null)
         {
             frame.PresentAxes(owner, context, grid, labels, horizontal, vertical, Label, appearance,
-                ReferencePresentation ?? new(), GridAppearance);
+                ReferencePresentation ?? new(), GridAppearance, Navigation.Workspace);
         }
         else if (Presentation is { } presentation)
         {
@@ -248,13 +248,16 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         _ = owner.TryFocus();
         if (!pan && !choose(local)) { return; }
         Vector2D grab = default;
+        Point2D original = frame.ToGraph(local);
         if (!pan && anchor?.Invoke(frame.ToGraph(local)) is { } held)
         {
+            original = held;
             Point2D at = frame.ToLocal(held);
             if (double.IsFinite(at.X) && double.IsFinite(at.Y)) { grab = new(at.X - local.X, at.Y - local.Y); }
         }
         var edit = pan ? null : WorkspaceEditing.Begin(editDescription, read(), read, write, sink());
-        _gesture = new(e.Pointer, frame, local, grab, edit,
+        _gesture = new(e.Pointer, frame, local, grab, edit, original,
+            !pan && Navigation.Workspace is { Snap: true, Landmarks: { } targets } ? new SnapTargets(targets()) : null,
             pan ? PointerUpdateKind.MiddleButtonReleased : PointerUpdateKind.LeftButtonReleased);
         e.Pointer.Capture(owner);
         e.Handled = true;
@@ -295,7 +298,15 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
                 return;
             }
             Point2D point = gesture.Frame.ToGraph(new(local.X + gesture.Grab.X, local.Y + gesture.Grab.Y));
-            if (!modifiers.HasFlag(KeyModifiers.Shift)) { point = SnapPoint(point); }
+            if (Navigation.Workspace is { } workspace)
+            {
+                double scale = WorkspaceGrid.DeviceScale(owner);
+                var frame = gesture.Frame;
+                point = workspace.Adjust(point, gesture.Original, GridAppearance?.Origin ?? default,
+                    scale * frame.Bounds.Width / frame.View.Horizontal.Width,
+                    scale * frame.Bounds.Height / frame.View.Vertical.Width, modifiers.HasFlag(KeyModifiers.Shift), gesture.Targets);
+            }
+            else if (!modifiers.HasFlag(KeyModifiers.Shift)) { point = SnapPoint(point); }
             if (reportEdit is null) { edit.Update(move(edit.Original, point)); }
             else
             {
@@ -409,7 +420,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
     }
 
     private sealed record Gesture(IPointer Pointer, PlotFrame Frame, Point2D Start, Vector2D Grab,
-        EditTransaction<T>? Edit, PointerUpdateKind ReleaseKind);
+        EditTransaction<T>? Edit, Point2D Original, SnapTargets? Targets, PointerUpdateKind ReleaseKind);
 }
 
 internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, object? Token, Rect2D Content)
@@ -457,17 +468,33 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
 
     internal void PresentAxes(PdControl owner, DrawingContext context, bool showGrid, bool showLabels,
         string horizontal, string vertical, Func<string, TextLayout?> layout, PlotAxisAppearance? appearance,
-        PlotPresentationOptions options, GridAppearance? gridAppearance)
+        PlotPresentationOptions options, GridAppearance? gridAppearance, WorkspaceGrid? workspace = null)
     {
         if (!IsUsable) { return; }
         Rect2D plot = Bounds;
         Rect2D content = Content;
-        DrawingBrush? labels = appearance?.LabelBrush ?? owner.PdForeground;
+        DrawingBrush? labels = workspace?.AxisLabels ?? appearance?.LabelBrush ?? owner.PdForeground;
+        DrawingBrush? tickInk = workspace?.TickMarks ?? labels;
         DrawingBrush? major = appearance?.GridBrush ?? new SolidBrush(options.MajorGridColor ?? new(119, 135, 159, 107));
         DrawingBrush minor = new SolidBrush(options.MinorGridColor ?? new(122, 142, 166, 52));
         var majorStroke = appearance?.GridStroke ?? new StrokeStyle(.75);
         var minorStroke = new StrokeStyle(.5);
-        if (showGrid && gridAppearance is { } grid && TryTransform(out var transform))
+        if (workspace is not null && gridAppearance is { } authored)
+        {
+            var resolved = workspace.Resolve(authored, this);
+            gridAppearance = resolved;
+            if (showGrid && resolved.IsValid && TryTransform(out var projection))
+            {
+                double ox = plot.X + (resolved.Origin.X - View.Horizontal.Minimum) * projection.M11;
+                double oy = plot.Y + (resolved.Origin.Y - View.Vertical.Maximum) * projection.M22;
+                if (double.IsFinite(ox) && double.IsFinite(oy))
+                {
+                    var display = WorkspaceGrid.Project(resolved, new(ox, oy), projection.M11, -projection.M22);
+                    if (display.IsValid) { context.DrawGrid(plot, display); }
+                }
+            }
+        }
+        else if (showGrid && gridAppearance is { } grid && TryTransform(out var transform))
         {
             context.PushClip(plot);
             context.PushTransform(transform);
@@ -489,10 +516,25 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
         void Axis(ParameterInterval axis, NumericPresentation format, bool isHorizontal)
         {
             double extent = isHorizontal ? plot.Width : plot.Height;
-            var initial = PlotTicks.Create(axis, extent);
-            var longest = initial.Major.Select(value => layout(format.Format(value))?.Measurement.InkBounds ?? default)
-                .Select(ink => isHorizontal ? ink.Width : ink.Height).DefaultIfEmpty(0).Max();
-            var ticks = PlotTicks.Create(axis, extent, Math.Max(isHorizontal ? 76 : 23, longest + 9));
+            (ImmutableArray<double> Major, ImmutableArray<double> Minor) ticks;
+            if (workspace is not null && gridAppearance is { } lattice)
+            {
+                double interval = isHorizontal ? lattice.HorizontalSpacing * lattice.HorizontalMajorInterval :
+                    lattice.VerticalSpacing * lattice.VerticalMajorInterval;
+                double origin = isHorizontal ? lattice.Origin.X : lattice.Origin.Y;
+                ticks = (PlotTicks.Aligned(axis, origin, interval, extent), []);
+                if (workspace.Zero && axis.Minimum <= 0 && axis.Maximum >= 0 && owner.PdIndicatorBrush is { } accent)
+                {
+                    Rule(Position(0), accent, new(1.3));
+                }
+            }
+            else
+            {
+                var initial = PlotTicks.Create(axis, extent);
+                var longest = initial.Major.Select(value => layout(format.Format(value))?.Measurement.InkBounds ?? default)
+                    .Select(ink => isHorizontal ? ink.Width : ink.Height).DefaultIfEmpty(0).Max();
+                ticks = PlotTicks.Create(axis, extent, Math.Max(isHorizontal ? 76 : 23, longest + 9));
+            }
             if (showGrid && gridAppearance is null && options.ShowMinorGrid)
             {
                 foreach (double value in ticks.Minor) { Rule(Position(value), minor, minorStroke); }
@@ -503,6 +545,11 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
             {
                 double position = Position(value);
                 if (showGrid && gridAppearance is null) { Rule(position, major, majorStroke); }
+                if (workspace?.Ticks == true && tickInk is not null)
+                {
+                    context.DrawLine(isHorizontal ? new(new(position, plot.Bottom), new(position, plot.Bottom - 5)) :
+                        new(new(plot.X, position), new(plot.X + 5, position)), tickInk, new(1));
+                }
                 if (!showLabels || labels is null) { continue; }
                 string text = format.Format(value);
                 if (!seen.Add(text) || layout(text) is not { } shaped) { continue; }
@@ -685,6 +732,21 @@ internal readonly record struct PlotFrame(Rect2D Bounds, PlotViewport View, obje
 
 internal static class PlotTicks
 {
+    internal static ImmutableArray<double> Aligned(ParameterInterval axis, double origin, double step, double extent)
+    {
+        if (!(step > 0) || !double.IsFinite(step)) { return []; }
+        step *= Math.Max(1, Math.Ceiling(axis.Width / step / Math.Clamp(extent / 12, 2, 128)));
+        double first = Math.Ceiling((axis.Minimum - origin) / step);
+        var result = ImmutableArray.CreateBuilder<double>();
+        for (int i = 0; i <= 128; i++)
+        {
+            double tick = Math.FusedMultiplyAdd(first + i, step, origin);
+            if (!double.IsFinite(tick) || tick > axis.Maximum) { break; }
+            if (tick >= axis.Minimum && (result.Count == 0 || tick > result[^1])) { result.Add(tick); }
+        }
+        return result.ToImmutable();
+    }
+
     internal static double Spacing(ParameterInterval axis, double pixels, double minimumLabelSpacing)
     {
         double divisions = Math.Clamp(Math.Floor(pixels / minimumLabelSpacing), 2, 12);

@@ -48,10 +48,11 @@ internal sealed partial class DesignerWindow
         Register("file.addForm", "Add project form…", "File", () => Run(AddProjectForm), scopes: shell, protect: true, can: () => _project is not null);
         Register("file.nextForm", "Next project form", "File", () => CycleForm(1), scopes: design, protect: true, can: () => _forms.ItemCount > 1);
         Register("file.previousForm", "Previous project form", "File", () => CycleForm(-1), scopes: design, protect: true, can: () => _forms.ItemCount > 1);
+        Register("help.about", "About PDV Studio", "Help", () => Run(ShowAbout), scopes: shell, inText: true, inPreview: true);
         Register("file.exit", "Exit", "File", Close, scopes: shell);
-        Register("edit.undo", "Undo", "Edit", Undo, [new(global, Key.Z, ctrl)], design, protect: true, can: () => _session.CanUndo);
+        Register("edit.undo", "Undo", "Edit", Undo, [new(global, Key.Z, ctrl)], design, protect: true, can: () => _project is null ? _session.CanUndo : _projectHistory.CanUndo);
         Register("edit.redo", "Redo", "Edit", Redo, [new(global, Key.Y, ctrl), new(global, Key.Z, ctrl | shift)],
-            design, protect: true, can: () => _session.CanRedo);
+            design, protect: true, can: () => _project is null ? _session.CanRedo : _projectHistory.CanRedo);
         Register("edit.cut", "Cut controls", "Edit", () => Run(() => CopyElements(cut: true)), [new(global, Key.X, ctrl)],
             design, protect: true, can: HasElementSelection);
         Register("edit.copy", "Copy controls", "Edit", () => Run(() => CopyElements(cut: false)), [new(global, Key.C, ctrl)],
@@ -122,8 +123,8 @@ internal sealed partial class DesignerWindow
         Register("view.zoomOut", "Zoom artboard out", "Artboard", () => ZoomArtboard(.8), [new(global, Key.OemMinus, ctrl)], scopeViews());
         Register("view.zoomActual", "Zoom artboard to 100%", "Artboard", () => _surface.CenterView(1),
             [new(global, Key.D1, ctrl)], scopeViews());
-        Register("view.grid", "Toggle grid", "Artboard", () => _surface.Options = _surface.Options with { ShowGrid = !_surface.Options.ShowGrid }, scopes: design);
-        Register("view.snap", "Toggle snapping", "Artboard", () => _surface.Options = _surface.Options with { SnapToGrid = !_surface.Options.SnapToGrid }, scopes: design);
+        Register("view.grid", "Toggle grid", "Artboard", () => ToggleGrid(GridSpace.Artboard, false), scopes: design);
+        Register("view.snap", "Toggle snapping", "Artboard", () => ToggleGrid(GridSpace.Artboard, true), scopes: design);
         Register("view.rulers", "Toggle rulers", "Artboard", () => _surface.ShowRulers = !_surface.ShowRulers, scopes: design);
         Register("view.guides", "Toggle layout guides", "Artboard", () => _surface.ShowLayoutGuides = !_surface.ShowLayoutGuides, scopes: design);
         foreach (string target in new[] { "left", "right", "bottom" })
@@ -132,7 +133,7 @@ internal sealed partial class DesignerWindow
         }
         foreach (var (id, label) in new[]
         {
-            ("toolbox", "Toolbox"), ("hierarchy", "Hierarchy"), ("inspector", "Properties and events"),
+            ("toolbox", "Toolbox"), ("hierarchy", "Hierarchy"), ("inspector", "Inspector"),
             ("resources", "Resources"), ("source", "Generated C#"), ("output", "Output")
         })
         {
@@ -146,6 +147,13 @@ internal sealed partial class DesignerWindow
         Register("appearance.toggle", "Light / dark", "Appearance", ToggleTheme, scopes: shell);
         Register("appearance.openTheme", "Open Designer theme…", "Appearance", () => Run(OpenDesignerTheme), scopes: shell);
         Register("appearance.editTheme", "Edit Designer theme…", "Appearance", () => Run(EditDesignerTheme), scopes: shell);
+        foreach (var space in Enum.GetValues<GridSpace>())
+        {
+            Register("preferences.grid." + space, GridTitle(space) + "…", "Preferences",
+                () => Run(() => GridDialog(space)), scopes: shell);
+        }
+        Register("preferences.all", "All preferences…", "Preferences", () => Run(() => Preferences("General")), scopes: shell);
+        Register("preferences.appearance", "Appearance…", "Preferences", () => Run(() => Preferences("Appearance")), scopes: shell);
         Register("preferences.interface", "Interface…", "Preferences", () => Run(ShowInterfacePreferences),
             [new(global, Key.OemComma, ctrl)], shell, inText: true, inPreview: true);
         Register("preferences.shortcuts", "Keyboard shortcuts…", "Preferences", () => Run(() => ShowShortcutPreferences()),

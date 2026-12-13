@@ -1,19 +1,18 @@
 using System.Text;
 using System.Text.Json;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using PD.Rendering;
-using PD.Themes;
+using PD.Controls;
 using DrawingBrush = PD.Rendering.DrawingBrush;
 
 namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
-    private static readonly FilePickerFileType ThemeFiles = new("PD Designer themes") { Patterns = ["*.pdtheme"] };
+    private static readonly FilePickerFileType ThemeFiles = new("PDV Studio themes") { Patterns = ["*.pdtheme"] };
     private ShellTheme? _customAppearance;
 
     private void RestoreAppearance()
@@ -32,47 +31,38 @@ internal sealed partial class DesignerWindow
     private void ApplyAppearance()
     {
         var notices = new List<string>();
-        bool dark = _customAppearance is { } theme ? theme.Base != "Light" : _dark;
-        DesignerTheme.Apply(_interface, dark);
+        bool dark = GridDark;
+        ResolvePalette(notices);
         RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
-        foreach (var (key, fluent) in new (string, string)[]
-        {
-            ("Window", "SystemControlBackgroundAltHighBrush"),
-            ("Panel", "SystemControlBackgroundBaseLowBrush"),
-            ("Text", "SystemControlForegroundBaseHighBrush"),
-            ("MutedText", "SystemControlForegroundBaseMediumBrush"),
-            ("Divider", "SystemControlForegroundBaseLowBrush")
-        })
-        {
-            if (_customAppearance?.Get(key, notices) is DrawingBrush brush)
-            {
-                _interface.Resources[fluent] = AvaloniaRealization.Brush(brush);
-            }
-        }
-        if (_customAppearance?.Get("Accent", notices) is PD.Rendering.SolidBrush accent)
-        {
-            _interface.Resources["SystemAccentColor"] = AvaloniaRealization.ToColor(accent.Color);
-        }
-        var family = new FontFamily((_customAppearance?.Get("Heading", notices) as ShellFont)?.Family ??
-            "avares://PD.Designer.App/Assets/Fonts#Overpass Mono");
-        foreach (Control root in _shellFontRoots)
-        {
-            TextElement.SetFontFamily(root, family);
-        }
+        Background = _palette["Window"];
+        foreach (var root in _shellFontRoots) { StyleShell(root); }
+        foreach (var host in _paneHosts.Values) { host.Background = _palette["Panel"]; }
+        foreach (var (dialog, layout, _) in _shellDialogs) { StyleDialog(dialog, layout); }
+        _code.Background = _palette["CodeBackground"];
+        _dockedResourceEditor.Background = _palette["Panel"];
+        if (_activeEditor is VectorView vector) { vector.Background = _palette["VectorBackground"]; }
+        else if (_activeEditor is PdControl plot) { StylePlot(plot); }
 
         if (_surface is not null)
         {
-            if (_customAppearance?.Get("Workspace", notices) is DrawingBrush workspace) { _surface.SetWorkspaceBrush(workspace); }
-            else { _surface.SetWorkspacePaint(dark ? new ColorRgba32(42, 53, 69) : new ColorRgba32(218, 221, 225)); }
+            ApplyArtboard(GridValue(GridSpace.Artboard));
+            _surface.SetWorkspaceBrush(_paints["Workspace"]);
             var defaults = new DesignerAdornments();
             _surface.SetAdornments(defaults with
             {
-                SelectionOutline = Paint("SelectionOutline", defaults.SelectionOutline),
+                SelectionOutline = _paints["SelectionOutline"],
                 Marquee = Paint("Marquee", defaults.Marquee),
-                HandleFill = Paint("HandleFill", defaults.HandleFill),
+                HandleFill = _paints["HandleFill"],
                 HandleOutline = Paint("HandleOutline", defaults.HandleOutline),
-                AlignmentGuide = Paint("AlignmentGuide", defaults.AlignmentGuide)
-            }, _customAppearance?.Get("Artboard", notices) as DrawingBrush);
+                DropRegion = Paint("DropRegion", new PD.Rendering.SolidBrush(new(34, 120, 207))),
+                InsertionPreview = Paint("InsertionPreview", new PD.Rendering.SolidBrush(new(10, 155, 115))),
+                RulerBackground = _paints["RulerBackground"],
+                RulerTick = Paint("RulerTick", dark ? new PD.Rendering.SolidBrush(new(169, 192, 219)) : defaults.RulerTick),
+                RulerText = Paint("RulerText", dark ? new PD.Rendering.SolidBrush(new(227, 238, 255)) : defaults.RulerText),
+                HintBackground = Paint("HintBackground", Preset == ShellTheme.MutedDark ? _paints["Panel"] : defaults.HintBackground),
+                HintText = Paint("HintText", Preset == ShellTheme.MutedDark ? _paints["MutedText"] : defaults.HintText),
+                AlignmentGuide = _paints["AlignmentGuide"]
+            }, _paints["Artboard"]);
         }
         if (notices.Count != 0) { _output.Text = string.Join(Environment.NewLine, notices); }
 
@@ -82,7 +72,7 @@ internal sealed partial class DesignerWindow
 
     private async Task OpenDesignerTheme()
     {
-        string? path = await PickFile("Open a PD Designer theme", [ThemeFiles]);
+        string? path = await PickFile("Open a PDV Studio theme", [ThemeFiles]);
         if (path is null) { return; }
         _customAppearance = ShellTheme.Read(path);
         ApplyAppearance();

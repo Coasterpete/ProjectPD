@@ -7,7 +7,7 @@ namespace PD.Designer.App;
 
 /// <summary>
 /// Turns a single form into Avalonia C#. Generated files are published through their ownership manifest, so regeneration
-/// replaces only files that PD Designer wrote. The developer-owned scaffold (project file, Program.cs, App.cs and the
+/// replaces only files that PDV Studio wrote. The developer-owned scaffold (project file, Program.cs, App.cs and the
 /// handwritten partial class) is written once, into an empty folder, and never changed afterwards.
 /// </summary>
 internal sealed class ProjectExporter(DesignControlRegistry registry, DocumentFiles documents)

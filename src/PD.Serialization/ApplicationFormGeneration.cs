@@ -198,25 +198,53 @@ public sealed partial class CSharpFormGenerator
         private void EmitShortcuts(SourceWriter output, DesignFormFeatures features)
         {
             if (features.Shortcuts.IsEmpty) { return; }
-            output.Line("// Keyboard shortcuts.");
+            output.Line("// Track pressed keys until release, including releases consumed by a control.");
+            output.Line("var __pdPressedKeys = new global::System.Collections.Generic.HashSet<int>();");
+            output.Line("Deactivated += (_, _) => __pdPressedKeys.Clear();");
+            output.Line("AddHandler(global::Avalonia.Input.InputElement.KeyUpEvent, (_, __keyUp) => __pdPressedKeys.Remove(__keyUp.PhysicalKey == default ? (int)__keyUp.Key : -(int)__keyUp.PhysicalKey), global::Avalonia.Interactivity.RoutingStrategies.Tunnel, true);");
+            output.Line("AddHandler(global::Avalonia.Input.InputElement.KeyDownEvent, (_, __keyDown) =>");
+            output.Line("{");
+            output.Line("    bool __repeated = !__pdPressedKeys.Add(__keyDown.PhysicalKey == default ? (int)__keyDown.Key : -(int)__keyDown.PhysicalKey);");
+            output.Line("    bool __editing = false;");
+            output.Line("    for (var __scope = __keyDown.Source as global::Avalonia.Visual; __scope != null; __scope = global::Avalonia.VisualTree.VisualExtensions.GetVisualParent(__scope))");
+            output.Line("    {");
+            output.Line("        __editing |= __scope is global::Avalonia.Controls.TextBox;");
             foreach (var shortcut in features.Shortcuts.OrderBy(item => item.ScopeId).ThenBy(item => item.CommandId, StringComparer.Ordinal)
                 .ThenBy(item => item.Gesture.KeyKind).ThenBy(item => item.Gesture.Modifiers).ThenBy(item => item.Gesture.Key))
             {
-                if (Gesture(shortcut.Gesture) is not { } gesture)
+                if (ShortcutMatch(shortcut.Gesture) is not { } match)
                 {
                     output.Line($"// Not generated: the {shortcut.Gesture.Modifiers}+{shortcut.Gesture.Key} shortcut has no Avalonia key gesture.");
                     Note($"The {shortcut.Gesture.Modifiers}+{shortcut.Gesture.Key} shortcut for '{shortcut.CommandId}' has no Avalonia key gesture and is not generated.");
                     continue;
                 }
-                if (shortcut.Gesture.KeyKind == ShortcutKeyKind.Physical)
-                {
-                    Note($"The physical-key shortcut for '{shortcut.CommandId}' is generated as a logical key gesture.");
-                }
-                string scope = shortcut.ScopeId is Guid id ? _byId[id].Variable + "." : "";
-                var settings = new List<string> { $"Gesture = {gesture}", $"Command = {_commandNames[shortcut.CommandId]}" };
-                if (shortcut.Parameter is { } parameter) { settings.Add($"CommandParameter = {Parameter(parameter)}"); }
-                output.Line($"{scope}KeyBindings.Add(new {T("Avalonia.Input.KeyBinding")} {{ {string.Join(", ", settings)} }});");
+                string scope = shortcut.ScopeId is Guid id ? _byId[id].Variable : "this";
+                string policy = (shortcut.AllowRepeat ? "" : " && !__repeated") + (shortcut.AllowInTextEditor ? "" : " && !__editing");
+                output.Line($"        if (ReferenceEquals(__scope, {scope}){policy} && {match})");
+                output.Line("        {");
+                output.Line($"            var __command = this.{_commandNames[shortcut.CommandId]};");
+                output.Line($"            object? __parameter = {(shortcut.Parameter is { } parameter ? Parameter(parameter) : "null")};");
+                output.Line("            if (__command?.CanExecute(__parameter) == true)");
+                output.Line("            {");
+                output.Line("                __keyDown.Handled = true;");
+                output.Line("                __command.Execute(__parameter);");
+                output.Line("                return;");
+                output.Line("            }");
+                output.Line("        }");
             }
+            output.Line("    }");
+            output.Line("}, global::Avalonia.Interactivity.RoutingStrategies.Tunnel);");
+        }
+
+        private string? ShortcutMatch(ShortcutGesture gesture)
+        {
+            if (gesture.KeyKind == ShortcutKeyKind.Logical)
+            {
+                return Gesture(gesture) is { } match ? $"{match}.Matches(__keyDown)" : null;
+            }
+            return AvaloniaRealization.PhysicalGesture(gesture) is { } physical
+                ? $"__keyDown.PhysicalKey == global::Avalonia.Input.PhysicalKey.{physical.Key} && __keyDown.KeyModifiers == {Value(physical.Modifiers)}"
+                : null;
         }
 
         private string? Gesture(ShortcutGesture gesture)
@@ -436,7 +464,7 @@ public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
         string window = readable ? "Avalonia.Controls.Window" : "global::Avalonia.Controls.Window";
         var source = new System.Text.StringBuilder();
         source.AppendLine(CSharpFormGenerator.GeneratedNotice)
-            .AppendLine("// Generated by PD Designer from the project. Regeneration replaces this file.")
+            .AppendLine("// Generated by PDV Studio from the project. Regeneration replaces this file.")
             .AppendLine("#nullable enable")
             .AppendLine()
             .AppendLine($"namespace {ns};")
@@ -484,7 +512,7 @@ public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
 
         bool requiresProjectPD = outputs.Values.Any(output => output.RequiresProjectPD);
         var props = new CSharpFormGenerator.SourceWriter();
-        props.Line("<!-- Generated by PD Designer. Regeneration replaces this file. -->");
+        props.Line("<!-- Generated by PDV Studio. Regeneration replaces this file. -->");
         props.Line("<Project>");
         if (requiresProjectPD) { CSharpFormGenerator.ProjectPDReference(props); }
         props.Line("  <ItemGroup>");

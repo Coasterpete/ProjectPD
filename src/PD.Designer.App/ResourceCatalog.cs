@@ -17,7 +17,7 @@ internal static class ResourceCatalog
     internal static readonly ImmutableArray<string> Categories = ["Paint", "Typography", "Artwork", "Styling", "Plots", "Functions"];
     internal static readonly ImmutableArray<string> Filters = [AllFilter, .. Categories, UnusedFilter, SelectionFilter, LegacyFilter];
 
-    /// <summary>Kinds that PD Designer can create from defaults. Images and fonts are imported from files.</summary>
+    /// <summary>Kinds that PDV Studio can create from defaults. Images and fonts are imported from files.</summary>
     internal static readonly ImmutableArray<DesignResourceKind> Creatable =
     [
         DesignResourceKind.Color, DesignResourceKind.Brush, DesignResourceKind.Typography, DesignResourceKind.VectorArtwork,

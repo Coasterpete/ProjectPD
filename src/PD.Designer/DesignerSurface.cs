@@ -309,6 +309,7 @@ public sealed partial class DesignerSurface : AvaloniaControl, ICustomHitTest
             _camera.Children.Remove(previous);
         }
         _layer = layer;
+        _artboard.InvalidateRender();
         // Authored controls receive input only in Preview mode.
         layer.IsHitTestVisible = _preview is not null && ReferenceEquals(layer, _preview.Root);
         _camera.Children.Insert(1, layer);
@@ -334,10 +335,14 @@ public sealed partial class DesignerSurface : AvaloniaControl, ICustomHitTest
         _camera.Height = size.Height;
     }
 
+    internal event Action? ZoomChanged;
+
     private void ApplyView(DesignerView value)
     {
         if (value == _view) { return; }
+        bool changed = value.Zoom != _view.Zoom;
         _view = value;
+        if (changed) { ZoomChanged?.Invoke(); }
         ApplyCamera();
         _artboard.InvalidateRender();
         _hints.InvalidateRender();
@@ -497,7 +502,7 @@ public sealed partial class DesignerSurface : AvaloniaControl, ICustomHitTest
     {
         protected override void OnRenderContent(PdContext context, Rect2D bounds)
         {
-            context.FillRectangle(bounds, owner._artboardPaint ?? new SolidBrush(owner._options.Background));
+            context.FillRectangle(bounds, owner._preview is null && owner._artboardPaint is { } paint ? paint : new SolidBrush(owner._options.Background));
             if (owner._options.ShowGrid && owner._preview is null) { context.DrawGrid(bounds, owner._artboardGrid); }
         }
     }
