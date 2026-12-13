@@ -1,6 +1,6 @@
 # M8 stabilization and Windows qualification
 
-**December 13, 2026 · Incomplete · Owner review required.** Branch `avalonia-migration`, baseline `aff4d3d`. The December 13 production-readiness audit supplies the finding IDs below. The latest automated runs passed after an intermittent x86 failure. Native interaction, comprehensive historical equivalence and owner sign-off remain open. M9 has not started.
+**December 13, 2026 · Incomplete · Owner review required.** Branch `avalonia-migration`, baseline `aff4d3d`. The December 13 production-readiness audit supplies the finding IDs below. The latest automated runs passed after an intermittent x86 failure. Native interaction, comprehensive historical equivalence and owner sign-off remain open. The owner subsequently reported a successful compile and launch on a second Windows x64 computer at 144 DPI and authorized [M9](M9Qualification.md). This single-display observation leaves the M8 acceptance gates and unresolved findings open.
 
 ## GitHub checkpoint · December 13, 2026
 
