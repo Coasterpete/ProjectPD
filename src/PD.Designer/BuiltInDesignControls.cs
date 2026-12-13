@@ -24,6 +24,8 @@ internal static class BuiltInDesignControls
 {
     internal const string Left = "layout.canvas.left";
     internal const string Top = "layout.canvas.top";
+    internal const string Right = "layout.canvas.right";
+    internal const string Bottom = "layout.canvas.bottom";
     internal const string Row = "layout.grid.row";
     internal const string Column = "layout.grid.column";
     internal const string RowSpan = "layout.grid.row-span";
@@ -49,6 +51,8 @@ internal static class BuiltInDesignControls
     [
         P<double>(Left, "Canvas left", 0, new DesignPropertyTarget.Attached(typeof(A.Canvas), "Left"), Finite, true),
         P<double>(Top, "Canvas top", 0, new DesignPropertyTarget.Attached(typeof(A.Canvas), "Top"), Finite, true),
+        P<double>(Right, "Anchor from right", 0, new DesignPropertyTarget.Attached(typeof(A.Canvas), "Right"), Finite),
+        P<double>(Bottom, "Anchor from bottom", 0, new DesignPropertyTarget.Attached(typeof(A.Canvas), "Bottom"), Finite),
         P<int>(Row, "Grid row", 0, new DesignPropertyTarget.Attached(typeof(A.Grid), "Row")),
         P<int>(Column, "Grid column", 0, new DesignPropertyTarget.Attached(typeof(A.Grid), "Column")),
         P<int>(RowSpan, "Row span", 1, new DesignPropertyTarget.Attached(typeof(A.Grid), "RowSpan")),
@@ -228,7 +232,7 @@ internal static class BuiltInDesignControls
 
     internal static bool Applies(string id, DesignLayoutKind layout) => id switch
     {
-        Left or Top => layout == DesignLayoutKind.Canvas,
+        Left or Top or Right or Bottom => layout == DesignLayoutKind.Canvas,
         Row or Column or RowSpan or ColumnSpan => layout == DesignLayoutKind.Grid,
         Dock => layout == DesignLayoutKind.Dock,
         _ => true

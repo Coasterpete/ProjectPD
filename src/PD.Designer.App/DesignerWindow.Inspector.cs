@@ -70,7 +70,9 @@ internal sealed partial class DesignerWindow
         "background" or "foreground" or "template" or "corner-radius" or "shadow-depth" or "grid-appearance" or
             "plot-appearance" or "show-grid" or "visibility" or "opacity" or "source" or "focus-brush" or "focus-thickness" => "Appearance",
         "designer/client-size" or "padding" or "margin" or "local-transform" or "clip-to-bounds" or "z-index" or
-            "rows" or "columns" or "scale" or "translation" or "rotation" or "orientation" => "Layout",
+            "rows" or "columns" or "scale" or "translation" or "rotation" or "orientation" or "definition" or
+            "minimum-client-size" or "maximum-client-size" or "splitter-thickness" => "Layout",
+        _ when id.StartsWith("layout.") => "Layout",
         _ when id.StartsWith("resource/") => "Resources",
         _ when id.StartsWith("border-") => "Appearance",
         _ when id.StartsWith("slot/") || id.EndsWith("width") || id.EndsWith("height") || id.EndsWith("alignment") => "Layout",
@@ -211,6 +213,17 @@ internal sealed partial class DesignerWindow
         }
         if (window)
         {
+            var placement = new ComboBox { ItemsSource = Enum.GetValues<WindowStartupPlacement>(), SelectedItem = _session.Document.Features.StartupPlacement };
+            placement.SelectionChanged += (_, _) =>
+            {
+                if (!_refreshing && placement.SelectedItem is WindowStartupPlacement next && next != _session.Document.Features.StartupPlacement)
+                { Apply(new DesignEdit.SetFormFeatures(_session.Document.Features with { StartupPlacement = next })); }
+            };
+            if (_project?.Manifest.Forms.First(f => f.FormId == _session.Document.Id).ViewKind is null or DesignViewKind.Window)
+            {
+                GroupRows("Behavior").Children.Add(new WrapPanel { Tag = "Startup position", ItemSpacing = 5,
+                    Children = { Heading("Startup position"), placement } });
+            }
             GroupRows("Events").Children.Add(CommandButton("application.declarations"));
         }
         else if (_session.Realization.Model.Get(id).Element is { TypeId: "pd.graph-editor" or "pd.timeline-editor" or "pd.vector-view" } element)

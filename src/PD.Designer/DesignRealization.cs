@@ -20,6 +20,17 @@ internal sealed class IncrementalRealizationFailure(Exception inner) : Exception
 internal sealed class DesignRealization : IDisposable
 {
     private bool _ownsVisuals = true;
+    internal List<DesignRealization> Instances { get; } = [];
+    internal bool Blocked(Guid id)
+    {
+        while (Model.Nodes.TryGetValue(id, out var node))
+        {
+            if (node.Element.Metadata.GetValueOrDefault("studio.lock") == "true" ||
+                node.Element.Metadata.GetValueOrDefault("studio.hide") == "true") { return true; }
+            id = node.ParentId;
+        }
+        return false;
+    }
 
     private DesignRealization(DesignerPreviewServices services, DesignModel model, WindowSize client)
     {
@@ -53,7 +64,7 @@ internal sealed class DesignRealization : IDisposable
 
     internal static DesignRealization Build(DesignDocument document, DesignControlRegistry registry,
         DesignerPreviewServices services, ConditionalWeakTable<AvaloniaControl, object> created,
-        DesignDocument? sharedLibrary = null)
+        DesignDocument? sharedLibrary = null, bool editing = true)
     {
         var candidate = new DesignRealization(services, DesignModel.Read(document, registry, sharedLibrary: sharedLibrary),
             document.Window.ClientSize);
@@ -62,6 +73,14 @@ internal sealed class DesignRealization : IDisposable
             if (document.Window.Content is { } content)
             {
                 candidate.Frame.Child = candidate.BuildElement(content, registry, created, document.Features);
+                if (editing)
+                {
+                    foreach (var node in candidate.Model.Nodes.Values)
+                    {
+                        if (node.Element.Metadata.GetValueOrDefault("studio.hide") == "true")
+                        { candidate.Visuals[node.Element.Id].Opacity = 0; }
+                    }
+                }
             }
             return candidate;
         }
@@ -293,6 +312,7 @@ internal sealed class DesignRealization : IDisposable
             if (ReferenceEquals(old, future)) { return true; }
             if (old is null || future is null || old.Id != future.Id || old.TypeId != future.TypeId ||
                 old.PlotResourceId != future.PlotResourceId || old.Children.Length != future.Children.Length) { return false; }
+            if (old.Metadata != future.Metadata) { return false; }
             if (!ReferenceEquals(old.Properties, future.Properties) && !SameValues(old.Properties, future.Properties))
             {
                 if (changed.Count >= 64) { return false; }
@@ -385,6 +405,7 @@ internal sealed class DesignRealization : IDisposable
 
     private AvaloniaControl? Hit(Visual visual, Point2D document)
     {
+        if (visual is AvaloniaControl element && Ids.TryGetValue(element, out Guid id) && Blocked(id)) { return null; }
         if (!visual.IsVisible || !TryConvertPoint(null, visual, document, out var local)) { return null; }
         bool inside = local.X >= 0 && local.Y >= 0 && local.X < visual.Bounds.Width && local.Y < visual.Bounds.Height;
         if (visual.ClipToBounds && !inside) { return null; }
@@ -440,6 +461,8 @@ internal sealed class DesignRealization : IDisposable
         if (!_ownsVisuals) { return; }
         _ownsVisuals = false;
         Frame.Child = null;
+        foreach (var instance in Instances.ToArray()) { instance.Dispose(); }
+        Instances.Clear();
         DisposeVisuals(Visuals.Values.Reverse());
     }
 

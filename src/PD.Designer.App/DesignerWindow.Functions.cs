@@ -49,7 +49,7 @@ internal sealed partial class DesignerWindow
 
     private void PreviewPlot<T>(PdControl editor, DesignResource resource, T next)
     {
-        var entries = _session.Realization.Model.Resources.Entries.ToImmutableDictionary();
+        var entries = EditingResources(resource.Id).Entries.ToImmutableDictionary();
         var document = _session.Document with { ResourceLibrary = entries.SetItem(resource.Id, resource with { Value = new DesignLiteral<T>(next) }) };
         var draft = new DesignResources(document, _registry);
         _ = draft.Get(resource.Id);
@@ -311,17 +311,17 @@ internal sealed partial class DesignerWindow
         Action transferOut = () => { dialog.Close(); RunResourceEditor(ExportResourceDefinitions); };
         Action copyToProject = () =>
         {
-            if (_project is not { } project || Selected()?.Resource is not { Kind: DesignResourceKind.Function } resource ||
+            if (_project is not { } project || Selected()?.Resource is not { } resource ||
                 !_session.Document.ResourceLibrary.ContainsKey(resource.Id)) { return; }
             string name = resource.Name + " (project)";
             if (project.Library?.ResourceLibrary.Values.Any(entry => entry.Name == name) == true)
             {
-                Report("A project function already has this name.");
+                Report("A project resource already has this name.");
                 return;
             }
             try
             {
-                InstallProjectResource(resource with { Id = Guid.NewGuid(), Name = name });
+                CopyProjectResource(resource, name);
                 Refresh();
             }
             catch (Exception error) when (Recoverable(error)) { Report(error.Message); }
@@ -342,7 +342,7 @@ internal sealed partial class DesignerWindow
             ("resource.import", "Import asset…", import), ("resource.importLibrary", "Import library…", transferIn),
             ("resource.exportLibrary", "Export library…", transferOut),
             ("resource.useShared", "Use project resource", (Action)UseShared),
-            ("resource.copyToProject", "Copy function to project library", copyToProject)
+            ("resource.copyToProject", "Copy to project library", copyToProject)
         })
         {
             if (_project is null && id is "resource.useShared" or "resource.copyToProject") { continue; }
@@ -397,12 +397,58 @@ internal sealed partial class DesignerWindow
         Features = new()
     };
 
+    internal void CopyProjectResource(DesignResource resource, string name)
+    {
+        var source = _session.Document;
+        var library = _project!.Library ?? ResourceDocument(NewDocument("ResourceLibrary"));
+        var links = new Dictionary<Guid, HashSet<Guid>>();
+        DesignResourceEdits.Rewrite(source, v => v, (target, use) =>
+        {
+            if (use.OwnerKind == DesignResourceOwnerKind.Resource)
+            {
+                if (!links.TryGetValue(use.OwnerId, out var ids)) { links.Add(use.OwnerId, ids = []); }
+                ids.Add(target);
+            }
+            return target;
+        });
+        var map = new Dictionary<Guid, Guid>();
+        void Include(Guid id)
+        {
+            if (!source.ResourceLibrary.ContainsKey(id) || !map.TryAdd(id, Guid.NewGuid())) { return; }
+            if (links.TryGetValue(id, out var dependencies)) { foreach (var dependency in dependencies) { Include(dependency); } }
+        }
+        Include(resource.Id);
+        var rewritten = DesignResourceEdits.Rewrite(source, v => v, (id, _) => map.GetValueOrDefault(id, id));
+        var candidate = library;
+        foreach (var (old, replacement) in map)
+        {
+            var item = rewritten.ResourceLibrary[old];
+            var entry = item with { Id = replacement, Name = old == resource.Id ? name : item.Name + " (project)" };
+            candidate = candidate with { ResourceLibrary = candidate.ResourceLibrary.Add(replacement, entry) };
+            foreach (string hash in DesignResourceSemantics.AssetHashes(item))
+            {
+                if (!source.AssetLicenses.TryGetValue(hash, out var license)) { continue; }
+                if (candidate.AssetLicenses.TryGetValue(hash, out var existing) && existing != license)
+                { throw new InvalidOperationException("The project has a different license for this asset."); }
+                candidate = candidate with { AssetLicenses = candidate.AssetLicenses.SetItem(hash, license) };
+            }
+        }
+        RecordLibrary(candidate);
+    }
+
     internal void InstallProjectResource(DesignResource resource)
     {
         if (_project is not { } project) { return; }
         var previous = project.Library;
         var existing = previous ?? ResourceDocument(NewDocument("ResourceLibrary"));
         var candidate = existing with { ResourceLibrary = existing.ResourceLibrary.SetItem(resource.Id, resource) };
+        RecordLibrary(candidate);
+    }
+
+    private void RecordLibrary(DesignDocument candidate)
+    {
+        var project = _project!;
+        var previous = project.Library;
         var oldPath = project.Manifest.SharedLibraryPath;
         var path = oldPath ?? $"Resources/{candidate.Id:N}.pdform";
         PublishLibrary(candidate, path, () => _projectHistory.Record(new("Edit project resource",

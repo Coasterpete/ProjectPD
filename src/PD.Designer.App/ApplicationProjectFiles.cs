@@ -69,6 +69,7 @@ internal sealed class ApplicationProjectFiles(DesignDocumentCodec forms, CSharpA
             hashes.Add(document.Id, Convert.ToHexString(SHA256.HashData(stream)));
         }
         ValidateNames(manifest, documents);
+        DesignProjectCodec.ValidateLinks(manifest, documents);
         return new(path, manifest, hash, library, documents, hashes) { LibraryHash = libraryHash };
     }
 
@@ -79,6 +80,7 @@ internal sealed class ApplicationProjectFiles(DesignDocumentCodec forms, CSharpA
         string journalPath = Resolve(root, JournalPath(manifest));
         if (File.Exists(journalPath)) { throw new IOException("Reopen the project to recover its interrupted Save All."); }
         ValidateNames(project.Manifest, project.Documents);
+        DesignProjectCodec.ValidateLinks(project.Manifest, project.Documents);
         var writes = new List<(string Path, string? Expected, byte[] Bytes)>();
         using (var stream = new MemoryStream())
         {

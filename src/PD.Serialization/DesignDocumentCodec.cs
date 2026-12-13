@@ -317,6 +317,7 @@ internal static class FormatRules
         Uses5(document.Features) || document.Window.Content is { } root && VisitValues(root, 1, Uses5, phaseD: true);
 
     internal static bool RequiresVersion7(DesignDocument document) =>
+        document.Window.EventHandlers.ContainsKey("opened") ||
         document.Resources.Values.Any(Uses7) || document.Window.Properties.Values.Any(Uses7) ||
         document.ResourceLibrary.Values.Any(resource => Uses7(resource.Value)) || Uses7(document.Features) ||
         document.Window.Content is { } root && VisitValues(root, 1, Uses7, phaseF: true);
@@ -338,7 +339,8 @@ internal static class FormatRules
     private static bool VisitValues(DesignElement element, int depth, Func<object?, bool> uses, bool phaseD = false, bool phaseF = false)
     {
         if (depth > MaximumElementDepth) { throw Limit("$.window.content", "element depth"); }
-        return (phaseF && element.TypeId == "pd.function-picker") ||
+        return (phaseF && (element.TypeId == "pd.function-picker" || element.Properties.ContainsKey(BuiltInDesignControls.Right) ||
+            element.Properties.ContainsKey(BuiltInDesignControls.Bottom))) ||
             (phaseD && (element.TypeId == "pd.grid-layer" || element.Properties.Keys.Any(key =>
                 key is "grid-appearance" or "plot-appearance" or "presentation" or "corner-radius" or "shadow-depth" ||
                 key == "item-spacing" && element.TypeId == "pd.tool-bar"))) || element.Properties.Values.Any(uses) ||

@@ -32,11 +32,12 @@ internal sealed partial class DesignerWindow
         if (_session.SelectedIds.LastOrDefault() is var id && model.Nodes.TryGetValue(id, out var node) &&
             node.Edge is { } edge && model.Nodes.TryGetValue(node.ParentId, out var parent))
         {
-            _session.TrySelect([.. parent.Element.Children.Where(child => child.SlotId == edge.SlotId).Select(child => child.Element.Id)]);
+            _session.TrySelect([.. parent.Element.Children.Where(child => child.SlotId == edge.SlotId &&
+                !_session.Realization.Blocked(child.Element.Id)).Select(child => child.Element.Id)]);
         }
         else if (_session.Document.Window.Content is { } root)
         {
-            _session.TrySelect(root.Children.IsEmpty ? [root.Id] : [.. root.Children.Select(child => child.Element.Id)]);
+            _session.TrySelect(root.Children.IsEmpty ? [root.Id] : [.. root.Children.Select(child => child.Element.Id).Where(id => !_session.Realization.Blocked(id))]);
         }
     }
 

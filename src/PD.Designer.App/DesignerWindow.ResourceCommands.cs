@@ -22,7 +22,7 @@ internal sealed partial class DesignerWindow
         Register("resource.managerEdit", "Edit selected resource", "Resources", scopes: [ShortcutScope.Dialog]);
         Register("resource.newPlot", "Create and assign resource…", "Resources", scopes: [ShortcutScope.Inspector]);
         Register("resource.useShared", "Use project resource in this form", "Resources", scopes: [ShortcutScope.Dialog]);
-        Register("resource.copyToProject", "Copy function to project library", "Resources", scopes: [ShortcutScope.Dialog]);
+        Register("resource.copyToProject", "Copy to project library", "Resources", scopes: [ShortcutScope.Dialog]);
         Register("resource.importLibrary", "Import resource library…", "Resources", () => Run(ImportResourceDefinitions), scopes: resource, protect: true);
         Register("resource.exportLibrary", "Export resource library…", "Resources", () => Run(ExportResourceDefinitions), scopes: resource, protect: true);
         Register("resource.functionLibrary", "Function Library…", "Resources", () => Run(NewFunctionResource), scopes: resource, protect: true);

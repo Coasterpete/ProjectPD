@@ -329,7 +329,7 @@ public sealed partial class DesignerSurface
         {
             Guid id = child.Element.Id;
             var visual = design.Visuals[id];
-            if (design.Model.Get(id).Slot.Layout != DesignLayoutKind.Canvas || !design.IsShown(visual)) { continue; }
+            if (design.Blocked(id) || design.Model.Get(id).Slot.Layout != DesignLayoutKind.Canvas || !design.IsShown(visual)) { continue; }
             var bounds = design.GetClippedBounds(visual, DesignRealization.LocalBounds(visual));
             if (bounds.Width > 0 && bounds.Height > 0 && area.Width > 0 && area.Height > 0 &&
                 area.X < bounds.Right && area.Right > bounds.X && area.Y < bounds.Bottom && area.Bottom > bounds.Y && seen.Add(id))
@@ -442,22 +442,22 @@ public sealed partial class DesignerSurface
     private void AddCanvasOffset(ImmutableArray<DesignEdit>.Builder edits, Guid id, Vector2D delta)
     {
         var visual = _session.Realization.Visuals[id];
+        var properties = _session.Realization.Model.Get(id).Element.Properties;
         if (delta.X != 0)
         {
-            edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Left,
-                new DesignLiteral<double>(CanvasLeft(visual) + delta.X)));
+            bool right = properties.ContainsKey(BuiltInDesignControls.Right);
+            string key = right ? BuiltInDesignControls.Right : BuiltInDesignControls.Left;
+            edits.Add(new DesignEdit.SetProperty(id, key, new DesignLiteral<double>(AuthoredDouble(visual, key) + (right ? -delta.X : delta.X))));
         }
         if (delta.Y != 0)
         {
-            edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Top,
-                new DesignLiteral<double>(CanvasTop(visual) + delta.Y)));
+            bool bottom = properties.ContainsKey(BuiltInDesignControls.Bottom);
+            string key = bottom ? BuiltInDesignControls.Bottom : BuiltInDesignControls.Top;
+            edits.Add(new DesignEdit.SetProperty(id, key, new DesignLiteral<double>(AuthoredDouble(visual, key) + (bottom ? -delta.Y : delta.Y))));
         }
     }
 
     /// <summary>The authored canvas offset, read from the document so that an absent value counts as zero.</summary>
-    private double CanvasLeft(AvaloniaControl visual) => AuthoredDouble(visual, BuiltInDesignControls.Left);
-    private double CanvasTop(AvaloniaControl visual) => AuthoredDouble(visual, BuiltInDesignControls.Top);
-
     private double AuthoredDouble(AvaloniaControl visual, string id)
     {
         var design = _session.Realization;
@@ -556,7 +556,10 @@ public sealed partial class DesignerSurface
             if (design.Model.Nodes.TryGetValue(id, out var node) && node.Slot.Layout == DesignLayoutKind.Canvas)
             {
                 AvaloniaControl visual = design.Visuals[id];
-                positions.Add(id, new(CanvasLeft(visual) + offset, CanvasTop(visual) + offset));
+                positions.Add(id, new(node.Element.Properties.ContainsKey(BuiltInDesignControls.Right)
+                    ? AuthoredDouble(visual, BuiltInDesignControls.Right) - offset : AuthoredDouble(visual, BuiltInDesignControls.Left) + offset,
+                    node.Element.Properties.ContainsKey(BuiltInDesignControls.Bottom)
+                    ? AuthoredDouble(visual, BuiltInDesignControls.Bottom) - offset : AuthoredDouble(visual, BuiltInDesignControls.Top) + offset));
             }
         }
         return new(selection) { CanvasPositions = positions.ToImmutable() };
@@ -621,21 +624,14 @@ public sealed partial class DesignerSurface
         {
             edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Height, new DesignLiteral<double?>(height)));
         }
-        if (canvas is not null && (left != 0 || top != 0) &&
+        if (canvas is not null &&
             design.TryConvertPoint(visual, canvas, default, out var origin) &&
             design.TryConvertPoint(visual, canvas, new(left, top), out var anchor))
         {
             Vector2D shift = anchor - origin;
-            if (shift.X != 0)
-            {
-                edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Left,
-                    new DesignLiteral<double>(CanvasLeft(visual) + shift.X)));
-            }
-            if (shift.Y != 0)
-            {
-                edits.Add(new DesignEdit.SetProperty(id, BuiltInDesignControls.Top,
-                    new DesignLiteral<double>(CanvasTop(visual) + shift.Y)));
-            }
+            AddCanvasOffset(edits, id, new(
+                shift.X + (node.Element.Properties.ContainsKey(BuiltInDesignControls.Right) ? width - old.Width : 0),
+                shift.Y + (node.Element.Properties.ContainsKey(BuiltInDesignControls.Bottom) ? height - old.Height : 0)));
         }
         if (edits.Count == 0 || !DesignPlacement.TryQuad(design, visual, null, new(left, top, width, height), out var quad))
         {

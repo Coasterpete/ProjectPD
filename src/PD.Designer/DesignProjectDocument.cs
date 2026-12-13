@@ -6,12 +6,39 @@ namespace PD.Designer;
 public enum DesignWindowKind { Independent, Owned, Modal }
 public enum DesignRuntimeTarget { Windows }
 public enum DesignSourceStyle { FullyQualified, Readable }
+public enum DesignViewKind { Window, Page, Component }
+public enum DesignInstanceLifetime { Transient, Persistent }
+public enum DesignShutdownPolicy { LastWindowClosed, MainWindowClosed, Explicit }
+public enum DesignNavigationAction { Navigate, Back, Forward, OpenWindow, CloseWindow, ApplicationCommand, Shutdown }
+public enum DesignNavigationTransition { None, Fade, Slide }
 public sealed record DesignProjectForm(Guid FormId, string DisplayName, string RelativePath,
-    DesignWindowKind WindowKind = DesignWindowKind.Independent, Guid? OwnerFormId = null);
+    DesignWindowKind WindowKind = DesignWindowKind.Independent, Guid? OwnerFormId = null)
+{
+    public DesignViewKind ViewKind { get; init; }
+    public DesignInstanceLifetime Lifetime { get; init; }
+}
+public sealed record DesignNavigation(Guid SourceFormId, Guid TriggerId, DesignNavigationAction Action,
+    Guid? DestinationId = null, Guid? HostId = null, DesignNavigationTransition Transition = DesignNavigationTransition.None,
+    double DurationMilliseconds = 200, bool ShareDataContext = false, string? Command = null);
+public sealed record DesignComponentOverride(Guid TargetId, string? Text = null, bool? IsChecked = null);
+public sealed record DesignComponentInstance(Guid FormId, Guid HostId, Guid DefinitionId)
+{
+    public ImmutableArray<DesignComponentOverride> Overrides { get; init; } = [];
+}
 public sealed record DesignProjectGeneration(string OutputDirectory, DesignSourceStyle SourceStyle,
     DesignRuntimeTarget RuntimeTarget, string? ExistingProjectPath = null);
 public sealed record DesignProjectDocument(Guid Id, string Name, string Namespace, Guid StartupFormId,
-    ImmutableArray<DesignProjectForm> Forms, string? SharedLibraryPath, DesignProjectGeneration Generation);
+    ImmutableArray<DesignProjectForm> Forms, string? SharedLibraryPath, DesignProjectGeneration Generation)
+{
+    public DesignShutdownPolicy ShutdownPolicy { get; init; }
+    public string? StartupHandler { get; init; }
+    public string? ExitHandler { get; init; }
+    public ImmutableArray<DesignNavigation> Navigation { get; init; } = [];
+    public ImmutableArray<DesignComponentInstance> Components { get; init; } = [];
+    public bool RequiresVersion2 => StartupHandler != null || ExitHandler != null ||
+        ShutdownPolicy != DesignShutdownPolicy.LastWindowClosed || !Navigation.IsEmpty ||
+        !Components.IsEmpty || Forms.Any(f => f.ViewKind != DesignViewKind.Window || f.Lifetime != DesignInstanceLifetime.Transient);
+}
 
 public sealed record DesignBindingSourceDescriptor(string Id, string ValueTag, bool CanWrite);
 public sealed record DesignConverterDescriptor(string Id, string SourceValueTag, string TargetValueTag, bool CanConvertBack);

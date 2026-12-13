@@ -90,7 +90,14 @@ public sealed partial class CSharpFormGenerator
             output.Line($"Styles.Add({styles});");
             if (theme.Variant is { } variant)
             {
-                output.Line($"RequestedThemeVariant = {T(typeof(Avalonia.Styling.ThemeVariant))}.{(variant == Avalonia.Styling.ThemeVariant.Dark ? "Dark" : "Light")};");
+                string value = $"{T(typeof(Avalonia.Styling.ThemeVariant))}.{(variant == Avalonia.Styling.ThemeVariant.Dark ? "Dark" : "Light")}";
+                if (IsView)
+                {
+                    output.Line("var __content = Content as global::Avalonia.Controls.Control;");
+                    output.Line("Content = null;");
+                    output.Line($"Content = new global::Avalonia.Controls.ThemeVariantScope {{ Child = __content, RequestedThemeVariant = {value} }};");
+                }
+                else { output.Line($"RequestedThemeVariant = {value};"); }
             }
         }
 

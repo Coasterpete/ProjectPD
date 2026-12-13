@@ -69,7 +69,7 @@ public sealed partial class CSharpFormGenerator
         private void EmitApplicationConnections(SourceWriter output)
         {
             var features = document.Features;
-            EmitTitleBars(output);
+            if (!IsView) { EmitTitleBars(output); }
             if (features.IsEmpty) { return; }
             EmitBindings(output, features);
             EmitCommands(output, features);
@@ -200,7 +200,7 @@ public sealed partial class CSharpFormGenerator
             if (features.Shortcuts.IsEmpty) { return; }
             output.Line("// Track pressed keys until release, including releases consumed by a control.");
             output.Line("var __pdPressedKeys = new global::System.Collections.Generic.HashSet<int>();");
-            output.Line("Deactivated += (_, _) => __pdPressedKeys.Clear();");
+            output.Line((IsView ? "Unloaded" : "Deactivated") + " += (_, _) => __pdPressedKeys.Clear();");
             output.Line("AddHandler(global::Avalonia.Input.InputElement.KeyUpEvent, (_, __keyUp) => __pdPressedKeys.Remove(__keyUp.PhysicalKey == default ? (int)__keyUp.Key : -(int)__keyUp.PhysicalKey), global::Avalonia.Interactivity.RoutingStrategies.Tunnel, true);");
             output.Line("AddHandler(global::Avalonia.Input.InputElement.KeyDownEvent, (_, __keyDown) =>");
             output.Line("{");
@@ -416,15 +416,15 @@ public sealed record CSharpProjectOutput(ImmutableArray<CSharpOutputFile> Files,
 /// Generates every form of a multi-window project, the <c>ProjectForms</c> class that creates them with their declared
 /// owners, and <c>Generated/ProjectAssets.props</c>, which the handwritten project file imports.
 /// </summary>
-public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
+public sealed partial class CSharpApplicationGenerator(DesignControlRegistry registry)
 {
     private readonly CSharpFormGenerator _generator = new(registry);
 
     public CSharpProjectOutput Generate(DesignProjectDocument project, IReadOnlyDictionary<Guid, DesignDocument> forms,
         DesignDocument? sharedLibrary = null)
     {
-        DesignProjectCodec.Validate(project);
         ArgumentNullException.ThrowIfNull(forms);
+        DesignProjectCodec.ValidateLinks(project, forms);
         if (forms.Count != project.Forms.Length || (project.SharedLibraryPath is null) != (sharedLibrary is null))
         {
             throw FormatRules.Fail("PD2201", "$", "Provide exactly the project forms and its declared shared library.");
@@ -455,7 +455,7 @@ public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
             var output = _generator.GenerateForm(document, new(project.Namespace, $"Form_{document.Id:N}")
             {
                 SourceStyle = (CSharpFormSourceStyle)project.Generation.SourceStyle
-            }, sharedLibrary, standalone: false);
+            }, sharedLibrary, standalone: false, project, forms);
             outputs.Add(entry.FormId, output);
             classNames.Add(entry.FormId, output.ClassName);
             files.AddRange(output.Files);
@@ -475,8 +475,7 @@ public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
             .AppendLine("/// </summary>")
             .AppendLine("public static partial class ProjectForms")
             .AppendLine("{");
-        source.AppendLine($"    /// <summary>Creates the startup form, {classNames[project.StartupFormId]}.</summary>")
-            .AppendLine($"    public static {window} CreateStartup() => new {classNames[project.StartupFormId]}();");
+        EmitStartup(source, project, window, classNames[project.StartupFormId]);
         foreach (DesignProjectForm entry in project.Forms)
         {
             string type = classNames[entry.FormId];
@@ -503,11 +502,17 @@ public sealed class CSharpApplicationGenerator(DesignControlRegistry registry)
             }
             else
             {
-                source.AppendLine($"    /// <summary>Creates a new {bare} window.</summary>")
+                source.AppendLine($"    /// <summary>Creates a new {bare} instance.</summary>")
                     .AppendLine($"    public static {type} Create{bare}() => new();");
             }
         }
         source.AppendLine("}");
+        if (!project.Navigation.IsEmpty)
+        {
+            using var reader = new StreamReader(typeof(PageHistory).Assembly.GetManifestResourceStream("PageHistory.cs")!);
+            reader.ReadLine();
+            source.Append(reader.ReadToEnd());
+        }
         files.Add(CSharpFormGenerator.TextFile("ProjectForms.g.cs", source.ToString()));
 
         bool requiresProjectPD = outputs.Values.Any(output => output.RequiresProjectPD);

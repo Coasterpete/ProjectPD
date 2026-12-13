@@ -60,6 +60,9 @@ internal sealed class DesignModel(DesignResources resources)
                 throw new DesignRejection("Element collections must be initialized.");
             }
             model.AddName(element.Name);
+            if (element.Properties.ContainsKey(BuiltInDesignControls.Left) && element.Properties.ContainsKey(BuiltInDesignControls.Right) ||
+                element.Properties.ContainsKey(BuiltInDesignControls.Top) && element.Properties.ContainsKey(BuiltInDesignControls.Bottom))
+            { throw new DesignRejection("Choose one Canvas anchor per axis."); }
             var descriptor = registry.Get(element.TypeId);
             if (element.TypeId == "pd.menu-item" && slot.Id != "items" ||
                 element.TypeId == "pd.context-menu" && slot.Id != "context-menu")

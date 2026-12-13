@@ -39,6 +39,8 @@ internal sealed partial class DesignerWindow
         ShortcutScope[] shell = [global, artboard, hierarchy, ShortcutScope.Inspector, ShortcutScope.Resources,
             ShortcutScope.GeneratedSource, ShortcutScope.TextEditing, preview];
 
+        Register("project.structure", "Application structure…", "File", () => Run(Structure), scopes: design, protect: true, can: () => _project != null);
+        Register("view.sizes", "Preview at size and scale…", "Workspace", () => Run(SizePreview), scopes: design, protect: true);
         Register("file.new", "New form", "File", () => Run(NewForm), [new(global, Key.N, ctrl)], shell, protect: true);
         Register("file.open", "Open…", "File", () => Run(OpenFile), [new(global, Key.O, ctrl)], shell, protect: true);
         Register("file.save", "Save", "File", () => Run(() => Save()), [new(global, Key.S, ctrl)], shell, inText: true, inPreview: true);

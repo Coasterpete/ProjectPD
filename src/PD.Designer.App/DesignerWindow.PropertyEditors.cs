@@ -16,6 +16,8 @@ internal sealed partial class DesignerWindow
             ImmutableArray<GridTrack> tracks => $"{tracks.Length} tracks",
             Thickness t => $"{t.Left:R}, {t.Top:R}, {t.Right:R}, {t.Bottom:R}",
             WindowSize size => $"{size.Width:R} × {size.Height:R}",
+            SplitDefinition split => $"{split.Orientation} split",
+            _ when type == typeof(WindowSize) => "Set size",
             TextFormat f => $"{f.Font.Family} · {f.Font.Size:R}",
             GridAppearance grid => grid.Pattern.ToString(),
             SolidBrush solid => ShellTheme.ColorText(solid.Color),
@@ -118,8 +120,27 @@ internal sealed partial class DesignerWindow
             var bottom = Number("Bottom", t.Bottom);
             read = () => new Thickness(left(), top(), right(), bottom());
         }
-        else if (original is WindowSize size)
+        else if (original is SplitDefinition split)
         {
+            var orientation = Choice("Orientation", split.Orientation);
+            var collapsed = Choice("Collapsed pane", split.CollapsedPane);
+            Func<GridTrack> Pane(string label, GridTrack track)
+            {
+                var unit = Choice(label + " sizing", track.Unit);
+                var amount = Number(label + " value", track.Value);
+                var min = Number(label + " minimum", track.Min);
+                var max = Field(label + " maximum (optional)", track.Max?.ToString("R", CultureInfo.InvariantCulture) ?? "");
+                return () => new GridTrack(unit(), unit() == GridUnit.Auto ? 0 : amount(), min(),
+                    string.IsNullOrWhiteSpace(max.Text) ? null : TryNumber(max.Text, out double limit) ? limit :
+                    throw new FormatException("Enter a finite maximum or leave it blank."));
+            }
+            var first = Pane("First", split.FirstTrack);
+            var second = Pane("Second", split.SecondTrack);
+            read = () => new SplitDefinition(orientation(), first(), second(), collapsed());
+        }
+        else if (type == typeof(WindowSize))
+        {
+            var size = original as WindowSize? ?? _session.Document.Window.ClientSize;
             var width = Number("Width", size.Width);
             var height = Number("Height", size.Height);
             read = () => new WindowSize(width(), height());
