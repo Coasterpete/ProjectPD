@@ -33,6 +33,9 @@ public sealed class VectorView : PdControl
         AffectsMeasure<VectorView>(SourceProperty);
     }
 
+    internal Func<Rect2D, Rect2D>? EditorDestination { get; set; }
+    internal GridAppearance? EditorGrid { get; set; }
+
     public VectorAsset? Source { get => GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
     public VectorFit Fit { get => GetValue(FitProperty); set => SetValue(FitProperty, value); }
 
@@ -41,7 +44,21 @@ public sealed class VectorView : PdControl
 
     protected override void OnRenderContent(DrawingContext context, Rect2D bounds)
     {
-        if (Source is { } asset && bounds.Width > 0 && bounds.Height > 0) { context.DrawVectorAsset(asset, bounds, Fit); }
+        if (Source is { } asset && bounds.Width > 0 && bounds.Height > 0) {
+            var destination = EditorDestination?.Invoke(bounds) ?? bounds;
+            if (EditorGrid is { } grid)
+            {
+                double scale = destination.Width / asset.Viewport.Width;
+                double x = destination.X + (grid.Origin.X - asset.Viewport.X) * scale;
+                double y = destination.Y + (grid.Origin.Y - asset.Viewport.Y) * scale;
+                if (double.IsFinite(x) && double.IsFinite(y))
+                {
+                    var display = WorkspaceGrid.Project(grid, new(x, y), scale, scale);
+                    if (display.IsValid) { context.DrawGrid(destination, display); }
+                }
+            }
+            context.DrawVectorAsset(asset, destination, Fit);
+        }
     }
 }
 

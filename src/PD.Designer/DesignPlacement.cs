@@ -15,7 +15,7 @@ internal sealed record DesignDrop(DesignChildSite Site, ImmutableDictionary<stri
 internal sealed record DesignerInteractionOptions(double? VerticalSpacing = null, Point2D Origin = default,
     bool MatchVisibleGrid = false, bool ContainerEdges = true, bool SiblingEdges = true, bool Centers = true,
     bool EqualSpacing = false, double SmallNudge = 1, double LargeNudge = 10, bool NudgeByGrid = false,
-    bool WheelScrolls = false, double WheelStep = 1.18);
+    bool WheelScrolls = false, double WheelStep = 1.18, double? AttractionPixels = null, DragDirection Direction = DragDirection.Free);
 
 internal static class DesignPlacement
 {
@@ -368,15 +368,19 @@ internal static class DesignPlacement
     {
         if (bypass) { return (default, []); }
         var lattice = Lattice(design, parent, options, interaction, gridAppearance, content);
-        double gridX = options.SnapToGrid ? SnapAxis(bounds.X, lattice.Origin.X, lattice.Step.X) - bounds.X : 0;
-        double gridY = options.SnapToGrid ? SnapAxis(bounds.Y, lattice.Origin.Y, lattice.Step.Y) - bounds.Y : 0;
-        if (!options.SnapToAlignment || !design.TryGetTransform(parent, null, out var transform))
-        {
-            return (new(gridX, gridY), []);
-        }
-
+        bool mapped = design.TryGetTransform(parent, null, out var transform);
         double pixelsX = double.Hypot(transform.M11, transform.M21) * zoom * scale;
         double pixelsY = double.Hypot(transform.M12, transform.M22) * zoom * scale;
+        double GridDelta(double value, double origin, double step, double pixels)
+        {
+            if (!options.SnapToGrid) { return 0; }
+            return (interaction?.AttractionPixels is double radius
+                ? WorkspaceGrid.Attract(value, origin, step, pixels, radius)
+                : SnapAxis(value, origin, step)) - value;
+        }
+        double gridX = GridDelta(bounds.X, lattice.Origin.X, lattice.Step.X, pixelsX);
+        double gridY = GridDelta(bounds.Y, lattice.Origin.Y, lattice.Step.Y, pixelsY);
+        if (!options.SnapToAlignment || !mapped) { return (new(gridX, gridY), []); }
         var guideX = (Distance: double.PositiveInfinity, Delta: 0d, Target: 0d);
         var guideY = guideX;
         if (interaction?.ContainerEdges != false) { Compare(content); }
@@ -461,10 +465,15 @@ internal static class DesignPlacement
     internal static (Point2D Origin, Vector2D Step) Lattice(DesignRealization design, AvaloniaControl parent,
         DesignerSurfaceOptions options, DesignerInteractionOptions? interaction, GridAppearance? grid, Rect2D content)
     {
-        if (interaction?.MatchVisibleGrid == true && grid is { IsValid: true } &&
+        if ((interaction?.MatchVisibleGrid == true || interaction?.AttractionPixels != null) && grid is { IsValid: true } &&
             design.TryGetTransform(parent, null, out var placement) &&
             placement is { M11: 1, M22: 1, M12: 0, M21: 0 } translation)
         {
+            if (interaction?.AttractionPixels != null)
+            {
+                return (new(grid.Origin.X - translation.OffsetX, grid.Origin.Y - translation.OffsetY),
+                    new(options.GridSpacing, interaction.VerticalSpacing ?? options.GridSpacing));
+            }
             return (new(grid.Origin.X + grid.Offset.X - translation.OffsetX, grid.Origin.Y + grid.Offset.Y - translation.OffsetY),
                 new(grid.HorizontalSpacing / grid.HorizontalSubdivisions, grid.VerticalSpacing / grid.VerticalSubdivisions));
         }

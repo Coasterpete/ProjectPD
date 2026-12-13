@@ -9,6 +9,11 @@ namespace PD.Controls;
 /// <summary>A sampled inspection view. Use the MathFunction diagnostics for mathematical guarantees.</summary>
 internal sealed class FunctionPreview : Control
 {
+    internal static readonly StyledProperty<IBrush?> PlotBackgroundProperty =
+        AvaloniaProperty.Register<FunctionPreview, IBrush?>("PlotBackground");
+
+    static FunctionPreview() => AffectsRender<FunctionPreview>(PlotBackgroundProperty);
+
     private MathFunction? _function;
     private double[] _boundaries = [];
     private double _lower, _upper = 1;
@@ -97,6 +102,7 @@ internal sealed class FunctionPreview : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        if (GetValue(PlotBackgroundProperty) is { } paint) { context.FillRectangle(paint, new Rect(Bounds.Size)); }
         if (_function is not { } function || Bounds.Width < 12 || Bounds.Height < 12) { return; }
         double margin = _thumbnail ? 3 : 8;
         double width = Bounds.Width - 2 * margin, height = Bounds.Height - 2 * margin;
