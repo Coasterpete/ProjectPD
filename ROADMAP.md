@@ -163,7 +163,7 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Edit brushes visually everywhere they are used, with swatches, live preview, one Undo step per gesture, and explicit shared-brush editing. [Brush editing](docs/M7PhaseA.md#brush-editing)
 - Add fixed-width plot strokes that stay uniform under independent axis zoom, stored in `.pdform` v6 only when used. [Fixed-width strokes](docs/M7PhaseA.md#fixed-width-plot-strokes) · [Form version 6](docs/PdformV6.md)
 
-## M8 Avalonia migration
+## M8 — Avalonia stabilization and Windows qualification
 
 - Adopt the approved open-source Avalonia Windows and software rendering stack, retaining the certified ProjectPD drawing bridge and mathematical model.
 - Port visual authoring and code-only generation, protect existing applications and documents, and verify generated applications and the Designer on Windows. [Migration architecture](docs/AvaloniaArchitecture.md) · [Designer tutorial](docs/M5DesignerTutorial.md)
@@ -171,20 +171,18 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Integrate the verified shared mathematics function package with the visual Function Library, reusable picker, plot and transition resources, diagnostics, and independent C# exports. Restore resource search, exchange, and docked editing in the same refinement.
 - Complete owner desktop acceptance before advancing.
 
-## Deferred M7 Phase B SDK packaging, distribution, and application integration
+[M8 qualification record](docs/M8Qualification.md) · **Incomplete pending acceptance.** PD Studio is the proposed future user-facing name. PD Designer remains the current product name. ProjectPD remains the repository and SDK identity.
 
-- Package and qualify the SDK in independent applications after owner review. Provide per-architecture distributions with separate symbol packages.
+## M9 — Professional visual application authoring
 
-## Deferred GPU qualification
+- Scope and prioritize professional authoring work with the owner after M8 acceptance.
 
-- Qualify an Avalonia accelerated rendering backend when approved. Maintain CPU rendering as a supported backend.
+## M10 — SDK and Windows distribution
 
-## M9 Linux platform integration
+- Qualify independent applications, packaging and per-architecture distributions with separate symbols.
 
-- Qualify the Linux Avalonia backend when a suitable development and verification environment is available.
+## M11 — Cross-platform qualification
 
-## M10 macOS platform integration
+- Qualify Linux and macOS after separate authorization and access to suitable native environments.
 
-- Qualify the macOS Avalonia backend when a suitable development and verification environment is available.
-
-Each future phase or milestone begins after owner approval.
+Accelerated rendering remains deferred pending evidence and owner approval. Each milestone begins after owner approval.

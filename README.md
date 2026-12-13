@@ -2,9 +2,11 @@
 
 ProjectPD is a Windows-first C# framework for mathematical interfaces and visual authoring. PD Designer uses the open-source MIT Avalonia UI stack and ProjectPD's binary64 graph, timeline, shared-region, and vector controls. Applications are written in readable C#. AXAML is optional and the Designer requires no account, subscription, or activation.
 
+[M8 stabilization and Windows qualification](docs/M8Qualification.md) remains open for owner acceptance.
+
 ## Use PD Designer
 
-Open a form or start with the empty Canvas, then drag controls from **Toolbox** onto the artboard. Use **Hierarchy**, **Properties and events**, and **Resources** to author the interface. **Preview** runs an independent realization of the design with interactive controls. The **Generated C#** pane updates with the design. Create an application with **Code > Create runnable application**, then use **Build Windows x64** and **Run last build** as separate actions.
+Open a form or start with the empty Canvas, then drag controls from **Toolbox** onto the artboard. Use **Hierarchy**, **Properties and events**, and **Resources** to author the interface. **Preview** runs an independent realization of the design with interactive controls. The **Generated C#** pane updates when visible. Opening it or copying source generates current code. Create an application with **Code > Create runnable application**, then use **Build Windows x64** and **Run last build** as separate actions.
 
 Use **Preferences > Keyboard shortcuts** to assign, reassign, or exchange Designer keymaps. **Preferences > Interface** lets you adjust interface scale, font size, density, toolbar targets, handle selection radii, and splitter hit width. Both sets of preferences apply during the current session and persist per user.
 

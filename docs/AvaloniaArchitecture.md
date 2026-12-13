@@ -32,6 +32,12 @@ A generated file starts with the ProjectPD ownership notice. The publisher check
 
 Designer keymaps and interaction preferences are stored in the per-user Designer profile using separate settings envelopes. Authored application shortcuts continue to use form declarations and are emitted through the existing Avalonia C# generation path.
 
+## M8 editing and publication
+
+DesignerWindow coordinates a bounded project edit history. A successful session edit records a corresponding project action. Shared edits validate closed documents and stage open realizations before installation. All sessions receive the replacement before change notification. Inactive surfaces check the revision when reattached. Shared history replays the same validation and publication path. Standalone sessions retain their existing history.
+
+The shell compares hierarchy structure, reuses compatible Inspector rows against the current inspection and generates hidden source on demand. The full rebuild remains available on document replacement. Generated forms route shortcuts from the focused visual up to the window, test text-editor and repeat permissions, and forget held keys on release or deactivation. Physical mappings are shared with compatibility diagnostics. See the [qualification record](M8Qualification.md).
+
 ## Compatibility limits
 
 Avalonia applies its closest equivalents for inherited design values. The compatibility report flags preserved vector appearance variants, hidden-layout semantics, some typography and shortcut behavior, tab header treatments, and native custom chrome behavior. Workspace layouts and detailed authoring declarations can be edited through their validated definitions. The legacy source and original tests are available at the preservation tag for comparison.

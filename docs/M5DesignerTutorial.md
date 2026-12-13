@@ -10,6 +10,14 @@ This tutorial applies to the Avalonia build of PD Designer. The original native 
 4. Use **Edit** to duplicate or delete controls and **Arrange** to align, distribute, resize, or reorder them. Drag on empty artboard space for a marquee selection. Ctrl-click adds or removes an item. Undo and Redo apply to document edits.
 5. Select **Preview** to use the controls interactively. **Return to Design** restores the editing surface. See **Output** for diagnostics.
 
+## Edit values and shared resources
+
+Use a decimal point and optional exponent in the Inspector and brush geometry fields. Group separators are rejected. Interface preferences use the current culture and runtime numerical controls use their configured culture. For an existing transition, enter milliseconds and choose **Apply** without reopening the function picker. The minimum interval is one tick (0.0001 ms).
+
+In a project, select a local function in Resource Manager and choose **Copy function to project library**. Choose **Use project resource** in each dependent form, then assign the shared function. **Undo** and **Redo** follow project edits in chronological order across open forms. Save All persists the library. Undoing its creation removes the manifest link and leaves any already saved library file intact.
+
+In a docked editor, **Apply** commits the draft and **Cancel** discards it. A modified draft blocks shutdown and form switching until resolved. Editing the underlying definition asks before discarding changes. Keep the editor open to continue working.
+
 ## Customize Designer controls and shortcuts
 
 Open **Preferences > Keyboard shortcuts**. Search by command name, category, ID, or shortcut. Select a command and scope, focus the capture field, and press the desired keys. Use **Assign shortcut** to add it or **Reassign from other command** when the same scope already uses it. Select an existing assignment to remove it. You can restore one command or the entire keymap and import or export a keymap JSON file. Menus display the primary shortcut and tooltips list additional assignments.

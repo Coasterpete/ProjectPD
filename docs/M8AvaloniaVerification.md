@@ -1,5 +1,7 @@
 # M8 Avalonia verification
 
+These are earlier migration results. See the [consolidated M8 qualification record](M8Qualification.md) for the current verdict.
+
 The Windows x64 Release acceptance build is in `artifacts/M8-Avalonia/publish/win-x64/PD.Designer.App.exe`. It uses the Windows x64 .NET 10 runtime. The native executable at `src/PD.Designer.App/bin/Release/net10.0/win-x64/PD.Designer.App.exe` retained its SHA-256 throughout this work. The annotated `pd-native-final` tag and local `main` both point to `011df6b`. The migration branch had no post-tag commits when the handoff began. The implementation was checkpointed locally at `0585eb9`.
 
 ## Mathematical function refinement

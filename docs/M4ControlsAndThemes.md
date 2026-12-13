@@ -1,5 +1,7 @@
 # M4 Phase B controls, styling, and themes
 
+> Historical native design. See the [preserved checkout](https://github.com/Coasterpete/ProjectPD/tree/pd-native-final) and [current Avalonia architecture](AvaloniaArchitecture.md).
+
 Phase B adds desktop controls, typed styling and themes, and the standalone control gallery. The API excerpts show the additions to the Phase A baseline at commit `c2f54eb`. [M3 retained visuals](M3RetainedVisuals.md) · [M4 Phase A input](M4InputInfrastructure.md)
 
 ## Dependency directions
@@ -505,7 +507,7 @@ An internal Phase A input hook examines the presented top hit before an ordinary
 
 ## Gallery and verification
 
-The standalone `PD.Samples.Controls` gallery switches the same controls between a light outline palette and a graphite accent palette. The gallery shows command activation, binary toggles and grouped radios, single-line and multiline text, numeric input, horizontal and vertical movement, scrollbars, list and combo selection, and keyboard focus. It includes raster color swatches, an editable SVG path, a custom button outline, and an application-defined control that draws an authored weighted spline. The sample supplies its assets and typography. Theme and artwork decisions for a permanent ProjectPD identity stay with the owner. [Gallery guide](../samples/PD.Samples.Controls/README.md)
+The standalone `PD.Samples.Controls` gallery switches the same controls between a light outline palette and a graphite accent palette. The gallery shows command activation, binary toggles and grouped radios, single-line and multiline text, numeric input, horizontal and vertical movement, scrollbars, list and combo selection, and keyboard focus. It includes raster color swatches, an editable SVG path, a custom button outline, and an application-defined control that draws an authored weighted spline. The sample supplies its assets and typography. Theme and artwork decisions for a permanent ProjectPD identity stay with the owner. [Gallery guide](https://github.com/Coasterpete/ProjectPD/blob/pd-native-final/samples/PD.Samples.Controls/README.md)
 
 The following composition uses the proposed APIs with the existing retained host. The gallery would supply its own `ControlTextServices`, brushes, and activation handler.
 
