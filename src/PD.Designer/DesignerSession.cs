@@ -17,6 +17,16 @@ public sealed class DesignerSession : IDisposable
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private readonly EditHistory _history;
+    internal Action? EditRecorded { get; set; }
+
+    private sealed class SessionSink(DesignerSession session) : IEditSink
+    {
+        public void Record(EditAction action)
+        {
+            session._history.Record(action);
+            session.EditRecorded?.Invoke();
+        }
+    }
     private readonly ConditionalWeakTable<AvaloniaControl, object> _created = new();
     private DesignState _state;
     private DesignRealization _realization;
@@ -143,7 +153,7 @@ public sealed class DesignerSession : IDisposable
                     return true;
                 }
                 using var transaction = new EditTransaction<DesignState>(
-                    Description(edit), _state, Install, _history);
+                    Description(edit), _state, Install, new SessionSink(this));
                 try { transaction.Update(new(draft.Document, draft.Selection)); }
                 catch (Exception observerFailure) when (ReferenceEquals(_state.Document, draft.Document))
                 {
@@ -235,7 +245,7 @@ public sealed class DesignerSession : IDisposable
                 draft.PruneRemovedAssetLicenses();
                 if (!DesignDraft.SameDocument(_state.Document, draft.Document))
                 {
-                    gesture.Transaction ??= new(gesture.Description, _state, Install, _history);
+                    gesture.Transaction ??= new(gesture.Description, _state, Install, new SessionSink(this));
                     DesignState next = new(draft.Document, draft.Selection);
                     try { changed = gesture.Transaction.Update(next); }
                     catch (Exception observerFailure) when (ReferenceEquals(_state.Document, draft.Document))
@@ -404,7 +414,13 @@ public sealed class DesignerSession : IDisposable
         catch (Exception error) { RememberPublicationError(error); }
     }
 
-    internal void PublishSharedLibrary() => Publish();
+    internal void PublishSharedLibrary()
+    {
+        VerifyEditable();
+        _busy = true;
+        try { Publish(); }
+        finally { _busy = false; }
+    }
 
     private DesignRealization Build(DesignDocument document)
     {

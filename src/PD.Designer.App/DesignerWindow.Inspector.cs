@@ -13,25 +13,57 @@ namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
-    private void RefreshInspector()
+    private sealed class InspectorBinding(IDesignInspection current)
     {
-        _inspector.Children.Clear();
+        internal IDesignInspection Current { get; set; } = current;
+    }
+
+    private InspectorBinding? _binding;
+    private IReadOnlyList<DesignPropertyRow> _previousRows = [];
+    private object? _previousEvents;
+
+    private void RefreshInspector(bool reuse)
+    {
         Guid id = _session.SelectedIds.Length == 1 ? _session.SelectedIds[0] : Guid.Empty;
         if (id == Guid.Empty)
         {
+            _inspector.Children.Clear();
+            _binding = null;
             _inspector.Children.Add(new TextBlock { Text = "Select one control to inspect its properties." });
             return;
         }
 
         bool window = id == _session.Document.Window.Id;
         var inspection = _session.Inspect(id);
-        var rows = new StackPanel { Spacing = 6 };
-        foreach (var row in inspection.GetProperties())
+        var properties = inspection.GetProperties();
+        var values = window ? _session.Document.Window.EventHandlers : _session.Realization.Model.Get(id).Element.EventHandlers;
+        bool canReuse = reuse && _binding is not null && ReferenceEquals(values, _previousEvents) &&
+            _previousRows.Count == properties.Count && _inspector.Children[0] is StackPanel &&
+            (window || _session.Realization.Model.Get(id).Element.TypeId is not ("pd.graph-editor" or "pd.timeline-editor"));
+        _previousEvents = values;
+        var previous = _previousRows;
+        _previousRows = properties;
+        if (!canReuse)
         {
+            _inspector.Children.Clear();
+            _binding = new(inspection);
+        }
+        var binding = _binding!;
+        binding.Current = inspection;
+        var rows = canReuse ? (StackPanel)_inspector.Children[0] : new StackPanel { Spacing = 6 };
+        for (int i = 0; i < properties.Count; i++)
+        {
+            var row = properties[i];
+            if (canReuse && SameRow(row, previous[i]))
+            {
+                if (!row.Id.StartsWith("resource/", StringComparison.Ordinal)) { continue; }
+                string target = row.Id["resource/".Length..];
+                if (SameRow(properties.First(r => r.Id == target), previous.First(r => r.Id == target))) { continue; }
+            }
             var label = new TextBlock { Text = row.DisplayName, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.35*,Auto") };
             if (row.Note is not null) { ToolTip.SetTip(label, row.Note); }
-            Control editor = MakePropertyEditor(inspection, row);
+            Control editor = MakePropertyEditor(binding, row);
             editor.IsEnabled = !row.IsReadOnly;
             if (editor is CheckBox)
             {
@@ -47,17 +79,18 @@ internal sealed partial class DesignerWindow
             {
                 void Reset()
                 {
-                    if (!inspection.TryClearLocalValue(row.Id, out string? error) && error is not null) { Report(error); }
+                    if (!binding.Current.TryClearLocalValue(row.Id, out string? error) && error is not null) { Report(error); }
                 }
                 BindLocal(grid, "inspector.reset", Reset);
                 var clear = CommandButton("inspector.reset", "Reset", Reset);
                 Add(grid, clear, 2, 0);
             }
-            rows.Children.Add(grid);
+            if (canReuse) { rows.Children[i] = grid; }
+            else { rows.Children.Add(grid); }
         }
+        if (canReuse) { return; }
         _inspector.Children.Add(rows);
         var events = window ? _registry.WindowEvents : _registry.Get(_session.Realization.Model.Get(id).Element.TypeId).Events;
-        var values = window ? _session.Document.Window.EventHandlers : _session.Realization.Model.Get(id).Element.EventHandlers;
         if (!events.IsEmpty)
         {
             _inspector.Children.Add(Heading("Events"));
@@ -90,12 +123,18 @@ internal sealed partial class DesignerWindow
         }
     }
 
-    private Control MakePropertyEditor(IDesignInspection inspection, DesignPropertyRow row)
+    private static bool SameRow(DesignPropertyRow a, DesignPropertyRow b) =>
+        a == b && (a.Value is not double x || b.Value is not double y ||
+            BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y));
+
+    private Control MakePropertyEditor(InspectorBinding binding, DesignPropertyRow row)
     {
         var type = Nullable.GetUnderlyingType(row.ValueType) ?? row.ValueType;
-        void Commit(object? value)
+        bool Commit(object? value)
         {
-            if (!inspection.TrySetLocalValue(row.Id, value, out string? error) && error is not null) { Report(error); }
+            if (binding.Current.TrySetLocalValue(row.Id, value, out string? error)) { return true; }
+            if (error is not null) { Report(error); }
+            return false;
         }
         if (type == typeof(bool) && row.ValueType == type)
         {
@@ -114,7 +153,7 @@ internal sealed partial class DesignerWindow
         if (type == typeof(string))
         {
             if (row.Id.StartsWith("resource/", StringComparison.Ordinal) &&
-                inspection.GetProperties().FirstOrDefault(value => value.Id == row.Id["resource/".Length..]) is { } target)
+                binding.Current.GetProperties().FirstOrDefault(value => value.Id == row.Id["resource/".Length..]) is { } target)
             {
                 var resources = _session.Realization.Model.Resources;
                 string[] choices = [.. resources.Entries.Values.Where(entry =>
@@ -132,7 +171,7 @@ internal sealed partial class DesignerWindow
                     {
                         if (combo.SelectedIndex > 0) { Commit(choices[combo.SelectedIndex - 1]); }
                         else if (combo.SelectedIndex == 0 && row.IsLocal &&
-                            !inspection.TrySetLocalValue(target.Id, target.Value, out var error) && error is not null) { Report(error); }
+                            !binding.Current.TrySetLocalValue(target.Id, target.Value, out var error) && error is not null) { Report(error); }
                     };
                     return combo;
                 }
@@ -164,14 +203,14 @@ internal sealed partial class DesignerWindow
             };
             return DraftText(text, draft =>
             {
-                if (draft.Length == 0 && Nullable.GetUnderlyingType(row.ValueType) is not null) { Commit(null); }
-                else if (type == typeof(double) && double.TryParse(draft, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)) { Commit(number); }
-                else if (type == typeof(int) && int.TryParse(draft, CultureInfo.InvariantCulture, out int integer)) { Commit(integer); }
-                else if (type == typeof(ColorRgba32) && TryColor(draft, out var color)) { Commit(color); }
-                else { Report($"Enter a valid {row.DisplayName} value."); }
+                if (draft.Length == 0 && Nullable.GetUnderlyingType(row.ValueType) is not null) { return Commit(null); }
+                else if (type == typeof(double) && TryNumber(draft, out double number)) { return Commit(number); }
+                else if (type == typeof(int) && int.TryParse(draft, CultureInfo.InvariantCulture, out int integer)) { return Commit(integer); }
+                else if (type == typeof(ColorRgba32) && TryColor(draft, out var color)) { return Commit(color); }
+                else { Report($"Enter a valid {row.DisplayName} value."); return false; }
             });
         }
-        void Edit() => Run(() => EditJson(row.DisplayName, row.ValueType, row.Value, Commit));
+        void Edit() => Run(() => EditJson(row.DisplayName, row.ValueType, row.Value, value => Commit(value)));
         var button = CommandButton("inspector.edit", row.Value is null ? "Set…" : "Edit…", Edit);
         BindLocal(button, "inspector.edit", Edit);
         return button;
@@ -181,14 +220,17 @@ internal sealed partial class DesignerWindow
         EditJson("Application declarations", typeof(DesignFormFeatures), _session.Document.Features,
             value => Apply(new DesignEdit.SetFormFeatures((DesignFormFeatures)value!)));
 
-    private TextBox DraftText(string original, Action<string> commit)
+    internal static bool TryNumber(string? text, out double number) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
+
+    private TextBox DraftText(string original, Func<string, bool> commit)
     {
         var box = new TextBox { Text = original, MinWidth = 55 };
         void Publish()
         {
-            if (!Designing) { return; }
+            if (!Designing || _refreshing) { return; }
             string current = box.Text ?? "";
-            if (!string.Equals(original, current, StringComparison.Ordinal)) { commit(current); }
+            if (!string.Equals(original, current, StringComparison.Ordinal) && commit(current)) { original = current; }
         }
         box.LostFocus += (_, _) => Publish();
         box.KeyDown += (_, e) =>

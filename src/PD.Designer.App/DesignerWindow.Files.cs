@@ -96,7 +96,7 @@ internal sealed partial class DesignerWindow
         SwitchForm(document.Id);
     }
 
-    private void ResetProject(ApplicationProjectFiles.Project? project)
+    internal void ResetProject(ApplicationProjectFiles.Project? project)
     {
         foreach (var tab in _projectTabs.Values)
         {
@@ -104,6 +104,8 @@ internal sealed partial class DesignerWindow
             tab.Surface.TrySetMode(DesignerMode.Design, out _);
             tab.Session.Dispose();
         }
+        _lastLibraryPath = project?.Manifest.SharedLibraryPath;
+        _projectHistory.Clear();
         _projectTabs.Clear();
         _savedTabs.Clear();
         _projectDirty = false;
@@ -128,8 +130,16 @@ internal sealed partial class DesignerWindow
         _refreshing = false;
     }
 
-    private void SwitchForm(Guid id)
+    internal void SwitchForm(Guid id)
     {
+        if (_cancelResourceDraft is not null)
+        {
+            _refreshing = true;
+            _forms.SelectedItem = _project?.Manifest.Forms.First(form => form.FormId == _session.Document.Id);
+            _refreshing = false;
+            Report("Apply or cancel the resource draft before switching forms.");
+            return;
+        }
         if (_project is not { } project) { return; }
         if (!_projectTabs.TryGetValue(id, out var tab))
         {
@@ -308,6 +318,11 @@ internal sealed partial class DesignerWindow
         if (_cancelResourceDraft is { } cancelDraft)
         {
             e.Cancel = true;
+            if (_draftModified?.Invoke() == true)
+            {
+                Report("Apply or cancel the modified resource draft before closing.");
+                return;
+            }
             cancelDraft();
             Avalonia.Threading.Dispatcher.UIThread.Post(Close, Avalonia.Threading.DispatcherPriority.Background);
             return;

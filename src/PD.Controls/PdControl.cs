@@ -163,6 +163,29 @@ public static class PdBrushes
         {
             case null: return null;
             case ISolidColorBrush solid: return new SolidBrush(Color(solid.Color, solid.Opacity));
+            case IGradientBrush gradient when gradient.GradientStops.Count >= 2 &&
+                gradient.SpreadMethod == GradientSpreadMethod.Pad && gradient.Transform is null:
+                var stops = gradient.GradientStops;
+                if (stops.All(stop => stop.Offset is >= 0 and <= 1) &&
+                    stops.Zip(stops.Skip(1)).All(pair => pair.First.Offset < pair.Second.Offset))
+                {
+                    PD.Rendering.GradientStop[] colors = [.. stops.Select(stop =>
+                        new PD.Rendering.GradientStop(stop.Offset, Color(stop.Color, gradient.Opacity)))];
+                    if (gradient is ILinearGradientBrush { StartPoint.Unit: RelativeUnit.Absolute,
+                        EndPoint.Unit: RelativeUnit.Absolute } line && line.StartPoint != line.EndPoint)
+                    {
+                        return new PD.Rendering.LinearGradientBrush(new(line.StartPoint.Point.X, line.StartPoint.Point.Y),
+                            new(line.EndPoint.Point.X, line.EndPoint.Point.Y), colors);
+                    }
+                    if (gradient is IRadialGradientBrush { Center.Unit: RelativeUnit.Absolute,
+                        RadiusX.Unit: RelativeUnit.Absolute, RadiusX.Scalar: > 0 } radial &&
+                        radial.Center == radial.GradientOrigin && radial.RadiusX == radial.RadiusY)
+                    {
+                        return new PD.Rendering.RadialGradientBrush(new(radial.Center.Point.X, radial.Center.Point.Y),
+                            radial.RadiusX.Scalar, colors);
+                    }
+                }
+                return new SolidBrush(Color(stops[0].Color, gradient.Opacity));
             case IGradientBrush gradient when gradient.GradientStops.Count > 0:
                 // ProjectPD gradients are authored in absolute coordinates. A relative Avalonia gradient is represented by its first stop.
                 return new SolidBrush(Color(gradient.GradientStops[0].Color, gradient.Opacity));

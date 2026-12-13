@@ -273,14 +273,16 @@ internal sealed partial class DesignerWindow
 
     private sealed class ResourceDraftHistory<T>(T initial) where T : class
     {
-        private readonly Stack<T> _undo = new();
-        private readonly Stack<T> _redo = new();
+        private readonly List<T> _undo = [];
+        private readonly List<T> _redo = [];
+        internal T Initial { get; } = initial;
         internal T Current { get; private set; } = initial;
 
         internal void Record(T value)
         {
             if (EqualityComparer<T>.Default.Equals(Current, value)) { return; }
-            _undo.Push(Current);
+            if (_undo.Count == 100) { _undo.RemoveAt(0); }
+            _undo.Add(Current);
             _redo.Clear();
             Current = value;
         }
@@ -289,12 +291,13 @@ internal sealed partial class DesignerWindow
         {
             commands.Add("resource.undoDraft", () => Restore(_undo, _redo));
             commands.Add("resource.redoDraft", () => Restore(_redo, _undo));
-            void Restore(Stack<T> source, Stack<T> destination)
+            void Restore(List<T> source, List<T> destination)
             {
-                if (cancelGesture() || !source.TryPeek(out var next)) { return; }
+                if (cancelGesture() || source.Count == 0) { return; }
+                var next = source[^1];
                 show(next);
-                source.Pop();
-                destination.Push(Current);
+                source.RemoveAt(source.Count - 1);
+                destination.Add(Current);
                 Current = next;
             }
         }
@@ -367,7 +370,7 @@ internal sealed partial class DesignerWindow
         var commands = PlotCommands("graph", editor.Frame, editor.ZoomPlot, editor.NudgePoint, editor.DeleteInterpolationPoint, editor.CancelGesture, editor.SharedPlot);
         history.Bind(commands, Show, editor.CancelGesture);
         await ShowResourceEditor(resource, editor, editor, commands,
-            () => model == graph || SetResource(resource, model), tools);
+            () => model == graph || SetResource(resource, model), () => model != history.Initial, tools);
 
         void Show(DesignGraph next)
         {
@@ -449,7 +452,7 @@ internal sealed partial class DesignerWindow
         var commands = PlotCommands("timeline", editor.Frame, editor.ZoomPlot, editor.NudgeSelection, editor.DeleteKeyframe, editor.CancelGesture, editor.SharedPlot);
         history.Bind(commands, Show, editor.CancelGesture);
         await ShowResourceEditor(resource, editor, editor, commands,
-            () => model == timeline || SetResource(resource, model), tools);
+            () => model == timeline || SetResource(resource, model), () => model != history.Initial, tools);
 
         void Show(DesignTimeline next)
         {
@@ -480,9 +483,10 @@ internal sealed partial class DesignerWindow
     }
 
     private Action? _cancelResourceDraft;
+    private Func<bool>? _draftModified;
 
     private async Task ShowResourceEditor(DesignResource resource, Control content, Control editor,
-        Dictionary<string, Action> commands, Func<bool> commit, Control? tools = null)
+        Dictionary<string, Action> commands, Func<bool> commit, Func<bool> modified, Control? tools = null)
     {
         var panel = new StackPanel { Spacing = 8, Margin = new Avalonia.Thickness(12) };
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -501,6 +505,7 @@ internal sealed partial class DesignerWindow
         buttons.Children.Add(CommandButton("editor.palette", "Command palette…", palette));
         async void EditDefinition()
         {
+            if (modified() && !await Confirm("Resource draft", "Discard changes before editing the definition?", "Discard")) { return; }
             CloseEditor();
             try { await EditResourceDefinition(resource); }
             catch (Exception error) when (Recoverable(error)) { Report(error.Message); }
@@ -518,6 +523,7 @@ internal sealed partial class DesignerWindow
         _dockedResourceEditor.Content = Scroll(panel);
         _dockedResourceEditor.IsVisible = true;
         _cancelResourceDraft = CloseEditor;
+        _draftModified = modified;
         Closed += FinishOnClose;
         Avalonia.Threading.Dispatcher.UIThread.Post(() => editor.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
         await completed.Task;
@@ -528,6 +534,7 @@ internal sealed partial class DesignerWindow
             Closed -= FinishOnClose;
             _dockedResourceEditor.IsVisible = false;
             _cancelResourceDraft = null;
+            _draftModified = null;
             _dockedResourceEditor.Content = null;
             _artboardScale.IsVisible = true;
             _surface.Focus();
@@ -634,7 +641,7 @@ internal sealed partial class DesignerWindow
             captured.Capture(null);
             return true;
         });
-        await ShowResourceEditor(resource, view, editor, commands, () => drawing == artwork || SetResource(resource, drawing), options);
+        await ShowResourceEditor(resource, view, editor, commands, () => drawing == artwork || SetResource(resource, drawing), () => drawing != artwork, options);
 
         void UpdateDrawing(DesignVectorGroup root)
         {

@@ -82,6 +82,14 @@ internal sealed partial class DesignerWindow : Window
         Content = _interface;
         ApplyInteractionPreferences();
         RestoreWorkspace();
+        _code.AttachedToVisualTree += (_, _) => EnsureSource();
+        foreach (var host in _paneHosts.Values)
+        {
+            host.SelectionChanged += (_, _) =>
+            {
+                if (host.SelectedItem is TabItem tab && ReferenceEquals(tab.Content, _code)) { EnsureSource(); }
+            };
+        }
 
         _hierarchy.SelectionChanged += (_, _) =>
         {
@@ -268,7 +276,7 @@ internal sealed partial class DesignerWindow : Window
         new(Guid.NewGuid(), name, new(740, 550), BuiltInDesignControls.Empty("pd.canvas") with { Id = Guid.NewGuid() },
             BuiltInDesignControls.EmptyValues), BuiltInDesignControls.EmptyValues);
 
-    private void Install(DesignDocument document, string? path = null, string? fingerprint = null)
+    internal void Install(DesignDocument document, string? path = null, string? fingerprint = null)
     {
         var services = DesignerPreviewServices.Default with { Variant = Avalonia.Styling.ThemeVariant.Light };
         var candidate = _project?.Library is { } library
@@ -287,7 +295,12 @@ internal sealed partial class DesignerWindow : Window
                 args.Handled = Invoke("resource.editAssigned", () => Run(() => EditResource(resource)));
             }
         };
-        if (_project is not null) { _projectTabs.Add(document.Id, (candidate, surface)); }
+        if (_project is not null)
+        {
+            _projectTabs.Add(document.Id, (candidate, surface));
+            candidate.EditRecorded = () => _projectHistory.Record(new("Edit form",
+                () => ReplayForm(candidate, true), () => ReplayForm(candidate, false)));
+        }
         Use(candidate, surface, path, fingerprint);
     }
 
@@ -317,7 +330,7 @@ internal sealed partial class DesignerWindow : Window
         _preview.Content = "Preview";
         _inspector.IsEnabled = _resources.IsEnabled = true;
         _session.Changed += SessionChanged;
-        _session.TrySelect([session.Document.Window.Id]);
+        if (session.SelectedIds.IsEmpty) { _session.TrySelect([session.Document.Window.Id]); }
         Refresh();
     }
 
@@ -332,28 +345,60 @@ internal sealed partial class DesignerWindow : Window
         }, DispatcherPriority.Background);
     }
 
-    private void Refresh()
+    internal Action<string, long>? RefreshSample { get; set; }
+
+    internal void Refresh()
     {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Sample(string name)
+        {
+            if (RefreshSample is null) { return; }
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            RefreshSample(name, now - start);
+            start = now;
+        }
         _refreshing = true;
         try
         {
+            var document = _session.Document;
+            var previous = _shownRevision < 0 ? null : _shownDocument;
+            bool selectionChanged = !_shownSelection.SequenceEqual(_session.SelectedIds);
             bool changed = _shownRevision != _session.DocumentRevision;
             if (changed)
             {
                 _shownRevision = _session.DocumentRevision;
-                _hierarchy.ItemsSource = new[] { Node(_session.Document.Window.Id, _session.Document.Window.Name, _session.Document.Window.Content) };
-                RefreshSource();
-                RefreshResources();
+                _shownDocument = document;
+                if (previous is null || previous.Window.Name != document.Window.Name ||
+                    !SameHierarchy(previous.Window.Content, document.Window.Content))
+                {
+                    _hierarchy.ItemsSource = new[] { Node(document.Window.Id, document.Window.Name, document.Window.Content) };
+                }
+                Sample("tree");
+                _sourcePending = true;
+                if (_code.IsAttachedToVisualTree() && _code.IsEffectivelyVisible) { EnsureSource(); }
+                Sample("source");
+                if (previous is null || !document.ResourceLibrary.IsEmpty || !document.Resources.IsEmpty ||
+                    !previous.ResourceLibrary.IsEmpty || !previous.Resources.IsEmpty || _project is not null)
+                {
+                    RefreshResources();
+                }
+                Sample("resources");
             }
+            else if (selectionChanged && Equals(_resourceFilter.SelectedItem, ResourceCatalog.SelectionFilter)) { RefreshResources(); }
             SelectTree();
-            if (changed || !_shownSelection.SequenceEqual(_session.SelectedIds))
+            Sample("selection");
+            if (changed || selectionChanged)
             {
                 _shownSelection = _session.SelectedIds;
-                RefreshInspector();
+                RefreshInspector(!selectionChanged && previous is not null && previous.Resources == document.Resources &&
+                    previous.ResourceLibrary == document.ResourceLibrary && previous.Features == document.Features &&
+                    _shownLibrary == _project?.Library);
+                _shownLibrary = _project?.Library;
+                Sample("inspector");
             }
             Title = $"{_session.Document.Window.Name}{(IsDirty ? " *" : "")} — PD Designer";
         }
-        finally { _refreshing = false; }
+        finally { _refreshing = false; Sample("title"); }
     }
 
     private TreeViewItem Node(Guid id, string name, DesignElement? child)
@@ -388,8 +433,30 @@ internal sealed partial class DesignerWindow : Window
         }
     }
 
+    private DesignDocument? _shownDocument;
+    private DesignDocument? _shownLibrary;
+    private bool _sourcePending;
+
+    private static bool SameHierarchy(DesignElement? a, DesignElement? b)
+    {
+        if (ReferenceEquals(a, b)) { return true; }
+        if (a is null || b is null || a.Id != b.Id || a.TypeId != b.TypeId || a.Name != b.Name ||
+            a.Children.Length != b.Children.Length) { return false; }
+        for (int i = 0; i < a.Children.Length; i++)
+        {
+            if (!SameHierarchy(a.Children[i].Element, b.Children[i].Element)) { return false; }
+        }
+        return true;
+    }
+
+    private void EnsureSource()
+    {
+        if (_sourcePending) { RefreshSource(); }
+    }
+
     private void RefreshSource()
     {
+        _sourcePending = false;
         try
         {
             var form = _exporter.Inspect(_session.Document, _namespace, _sourceStyle, _project?.Library, hosted: _project is not null);
@@ -407,13 +474,15 @@ internal sealed partial class DesignerWindow : Window
         return applied;
     }
 
-    private void Undo()
+    internal void Undo()
     {
+        if (_project is not null) { ReplayProject(true); return; }
         if (Designing && !_session.TryUndo(out string? error) && error is not null) { Report(error); }
     }
 
-    private void Redo()
+    internal void Redo()
     {
+        if (_project is not null) { ReplayProject(false); return; }
         if (Designing && !_session.TryRedo(out string? error) && error is not null) { Report(error); }
     }
 
@@ -451,7 +520,7 @@ internal sealed partial class DesignerWindow : Window
     }
 
     private void Report(string message) => _status.Text = message;
-    private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException;
+    private static bool Recoverable(Exception error) => error is DesignRejection or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or FormatException;
 
     private async void Run(Func<Task> operation)
     {

@@ -295,7 +295,7 @@ internal sealed class DesignResources(DesignDocument document, DesignControlRegi
         }
     }
 
-    private object? Compile(object? value) => value switch
+    internal object? Compile(object? value) => value switch
     {
         FunctionDefinition function => ValidateFunction(function),
         ColorRgba32 or SolidBrush or LinearGradientBrush or RadialGradientBrush or FontFace or FontDescription or

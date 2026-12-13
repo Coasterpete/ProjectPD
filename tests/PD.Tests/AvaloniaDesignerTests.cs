@@ -137,6 +137,10 @@ public sealed class AvaloniaDesignerTests
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(end, RawInputModifiers.LeftMouseButton);
             window.MouseUp(end, MouseButton.Left);
+            window.Close();
+            Assert.IsTrue(window.IsVisible);
+            Assert.IsFalse(edit.IsCompleted);
+            Assert.IsTrue(window.GetVisualDescendants().Contains(view));
             Apply(window);
             await edit;
             var updated = ((DesignLiteral<DesignVectorArtwork>)window.Session.Document.ResourceLibrary[artId].Value).Value;

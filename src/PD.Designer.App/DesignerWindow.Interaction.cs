@@ -132,6 +132,7 @@ internal sealed partial class DesignerWindow
             if (id == "bottom") { _work.RowDefinitions[2].Height = original; }
             else { _work.ColumnDefinitions[column].Width = original; }
             host.IsVisible = true;
+            if (host.SelectedItem is TabItem tab && ReferenceEquals(tab.Content, _code)) { EnsureSource(); }
         }
         else
         {
@@ -330,7 +331,7 @@ internal sealed partial class DesignerWindow
             var values = new double[fields.Length];
             for (int i = 0; i < fields.Length; i++)
             {
-                if (!double.TryParse(editors[i].Text, out values[i]) || !fields[i].IsValid(values[i]))
+                if (!double.TryParse(editors[i].Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out values[i]) || !fields[i].IsValid(values[i]))
                 {
                     feedback.Text = fields[i].Description;
                     editors[i].Focus();

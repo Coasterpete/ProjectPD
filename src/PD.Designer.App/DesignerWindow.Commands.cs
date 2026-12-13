@@ -49,9 +49,9 @@ internal sealed partial class DesignerWindow
         Register("file.nextForm", "Next project form", "File", () => CycleForm(1), scopes: design, protect: true, can: () => _forms.ItemCount > 1);
         Register("file.previousForm", "Previous project form", "File", () => CycleForm(-1), scopes: design, protect: true, can: () => _forms.ItemCount > 1);
         Register("file.exit", "Exit", "File", Close, scopes: shell);
-        Register("edit.undo", "Undo", "Edit", Undo, [new(global, Key.Z, ctrl)], design, protect: true, can: () => _session.CanUndo);
+        Register("edit.undo", "Undo", "Edit", Undo, [new(global, Key.Z, ctrl)], design, protect: true, can: () => _project is null ? _session.CanUndo : _projectHistory.CanUndo);
         Register("edit.redo", "Redo", "Edit", Redo, [new(global, Key.Y, ctrl), new(global, Key.Z, ctrl | shift)],
-            design, protect: true, can: () => _session.CanRedo);
+            design, protect: true, can: () => _project is null ? _session.CanRedo : _projectHistory.CanRedo);
         Register("edit.cut", "Cut controls", "Edit", () => Run(() => CopyElements(cut: true)), [new(global, Key.X, ctrl)],
             design, protect: true, can: HasElementSelection);
         Register("edit.copy", "Copy controls", "Edit", () => Run(() => CopyElements(cut: false)), [new(global, Key.C, ctrl)],

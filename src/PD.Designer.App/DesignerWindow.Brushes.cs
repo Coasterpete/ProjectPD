@@ -36,6 +36,7 @@ internal sealed partial class DesignerWindow
         var endX = Number(end.X); var endY = Number(end.Y); var radiusBox = Number(radius);
         foreach (var stop in stops) { Insert(stop); }
 
+        var initial = resource with { Value = Build() };
         var add = new Button { Content = "Add stop" };
         DialogCommand(dialog, "resource.gradientAddStop", "Add stop", () =>
         {
@@ -54,7 +55,8 @@ internal sealed partial class DesignerWindow
             try
             {
                 DesignValue next = Build();
-                if (!Equals(next, resource.Value)) { Apply(new DesignEdit.SetResourceEntry(resource with { Value = next })); }
+                if (!DesignResourceSemantics.Equal(initial, resource with { Value = next }) &&
+                    !Apply(new DesignEdit.SetResourceEntry(resource with { Value = next }))) { return; }
                 dialog.Close();
             }
             catch (Exception error) when (Recoverable(error)) { feedback.Text = error.Message; }
@@ -139,19 +141,8 @@ internal sealed partial class DesignerWindow
             try
             {
                 var draft = Build().LiteralValue;
-                var gradient = new GradientStops();
-                var gradientStops = draft is DesignLinearBrush linear ? linear.Stops : draft is DesignRadialBrush radial ? radial.Stops : [];
-                foreach (var stop in gradientStops)
-                {
-                    gradient.Add(new Avalonia.Media.GradientStop(PdBrushes.ToAvalonia(
-                        _session.Realization.Model.Resources.Resolve<ColorRgba32>(stop.Color)).Color, stop.Offset));
-                }
-                swatch.Background = draft switch
-                {
-                    DesignSolidBrush solid => PdBrushes.ToAvalonia(_session.Realization.Model.Resources.Resolve<ColorRgba32>(solid.Color)),
-                    DesignRadialBrush => new Avalonia.Media.RadialGradientBrush { GradientStops = gradient },
-                    _ => new Avalonia.Media.LinearGradientBrush { GradientStops = gradient }
-                };
+                var brush = (PD.Rendering.DrawingBrush?)_session.Realization.Model.Resources.Compile(draft);
+                swatch.Background = AvaloniaRealization.Brush(brush);
                 feedback.Text = "";
             }
             catch (Exception error) when (Recoverable(error)) { feedback.Text = error.Message; }
@@ -161,7 +152,7 @@ internal sealed partial class DesignerWindow
             [.. stops.Select(stop => new DesignGradientStop(stop.Offset, new DesignLiteral<ColorRgba32>(stop.Color)))];
         static TextBox Number(double number) => new() { Text = number.ToString("R", CultureInfo.InvariantCulture), MinWidth = 88 };
         static double Parse(TextBox box) =>
-            double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
+            TryNumber(box.Text, out double value)
                 ? value : throw new FormatException("Enter a finite number.");
         static Control Fields(string label, params TextBox[] editors)
         {
