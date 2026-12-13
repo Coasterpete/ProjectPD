@@ -10,7 +10,7 @@ namespace PD.Designer.App;
 /// Publishes generated C# and asset files. An ownership manifest in <c>_pd/</c> records the hash of every file that PD
 /// Designer wrote; a file is replaced only while it still has the recorded bytes, and files without an ownership entry
 /// are never overwritten. Version 2 manifests record Avalonia output. Version 1 manifests belong to exports for the
-/// legacy ProjectPD runtime, which PD Designer leaves unchanged.
+/// legacy ProjectPD runtime, which PDV Studio leaves unchanged.
 /// </summary>
 internal static class GeneratedPublication
 {
@@ -203,7 +203,7 @@ internal static class GeneratedPublication
         int version = obj["Version"].GetInt32();
         if (version == LegacyManifestVersion && obj.Guid("Document") == id)
         {
-            throw new LegacyExportException("This folder contains C# exported for the legacy ProjectPD runtime. PD Designer leaves " +
+            throw new LegacyExportException("This folder contains C# exported for the legacy ProjectPD runtime. PDV Studio leaves " +
                 "it unchanged. Export to a new, empty folder to create the Avalonia application, then move your handwritten " +
                 "code into it.");
         }

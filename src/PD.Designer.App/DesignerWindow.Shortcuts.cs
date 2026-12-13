@@ -53,12 +53,12 @@ internal sealed class ShortcutCaptureBox : TextBox
 
 internal sealed partial class DesignerWindow
 {
-    private static readonly FilePickerFileType KeymapFiles = new("PD Designer keymaps") { Patterns = ["*.json"] };
+    private static readonly FilePickerFileType KeymapFiles = new("PDV Studio keymaps") { Patterns = ["*.json"] };
 
-    private async Task ShowShortcutPreferences(Window? owner = null)
+    private Task ShowShortcutPreferences() => Preferences("Keyboard shortcuts");
+
+    private void ShortcutPage(Window dialog, StackPanel panel)
     {
-        var dialog = Dialog("Designer Preferences — Keyboard shortcuts", out var panel);
-        dialog.Width = 740;
         var search = new TextBox { PlaceholderText = "Search by name, category, command ID or shortcut" };
         var commands = new ListBox { Height = 200 };
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -110,7 +110,7 @@ internal sealed partial class DesignerWindow
             try
             {
                 var file = await dialog.StorageProvider.SaveFilePickerAsync(new() { Title = "Export Designer keymap",
-                    FileTypeChoices = [KeymapFiles], SuggestedFileName = "PD Designer keymap", DefaultExtension = "json", ShowOverwritePrompt = true });
+                    FileTypeChoices = [KeymapFiles], SuggestedFileName = "PDV Studio keymap", DefaultExtension = "json", ShowOverwritePrompt = true });
                 if (file?.TryGetLocalPath() is { } path) { _keymap.Export(path); feedback.Text = "Keymap exported."; }
             }
             catch (Exception error) when (SettingsStore.IsReadFailure(error)) { feedback.Text = error.Message; }
@@ -136,8 +136,7 @@ internal sealed partial class DesignerWindow
         scope.SelectionChanged += (_, _) => capture.ClearCapture();
         capture.Changed += UpdateConflict;
         Filter();
-        dialog.Opened += (_, _) => search.Focus();
-        await dialog.ShowDialog(owner ?? this);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => search.Focus());
 
         ShellCommand? SelectedCommand() => (commands.SelectedItem as CommandChoice)?.Value;
         void Filter(string? current = null)

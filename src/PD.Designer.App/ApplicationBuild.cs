@@ -66,7 +66,7 @@ internal static class ApplicationBuild
         if (process.ExitCode != 0)
         {
             return new(process.ExitCode, outputText + $"\nProject: {project}\n" +
-                (projectRoot is null ? "PD Designer could not locate a ProjectPD checkout." : $"Discovered ProjectPDRoot: {projectRoot}"), null, null);
+                (projectRoot is null ? "PDV Studio could not locate a ProjectPD checkout." : $"Discovered ProjectPDRoot: {projectRoot}"), null, null);
         }
 
         if (!Directory.Exists(output)) { return new(-1, outputText + "\nThe build supplied no isolated output directory.", null, null); }

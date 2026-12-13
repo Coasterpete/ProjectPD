@@ -15,7 +15,8 @@ public sealed class M8RefreshTests
         string? report = Environment.GetEnvironmentVariable("PD_REFRESH_REPORT");
         if (report is null)
         {
-            var shell = new DesignerWindow();
+            using var profile = new ScratchFolder();
+            var shell = new DesignerWindow(settingsDirectory: profile.Path);
             var session = shell.Session;
             var root = session.Document.Window.Content!;
             var components = new List<string>();

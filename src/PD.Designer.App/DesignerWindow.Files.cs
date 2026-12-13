@@ -10,8 +10,8 @@ namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
-    private static readonly FilePickerFileType Forms = new("PD Designer forms") { Patterns = ["*.pdform"] };
-    private static readonly FilePickerFileType Projects = new("PD Designer projects") { Patterns = ["*.pdproject"] };
+    private static readonly FilePickerFileType Forms = new("PDV Studio forms") { Patterns = ["*.pdform"] };
+    private static readonly FilePickerFileType Projects = new("PDV Studio projects") { Patterns = ["*.pdproject"] };
     private static readonly FilePickerFileType CSharpProjects = new("C# projects") { Patterns = ["*.csproj"] };
     private readonly Dictionary<Guid, DesignDocument> _savedTabs = [];
     private bool _projectDirty;
@@ -211,7 +211,7 @@ internal sealed partial class DesignerWindow
         stream.ReadExactly(bytes);
         if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) != expected)
         {
-            throw new IOException($"'{path}' changed outside PD Designer.");
+            throw new IOException($"'{path}' changed outside PDV Studio.");
         }
         string backup = path + $".legacy-{Guid.NewGuid():N}.bak";
         FilePublication.WriteNew(backup, bytes);
@@ -247,7 +247,9 @@ internal sealed partial class DesignerWindow
             var files = _buildProjectPath is not null && project.Manifest.Generation.ExistingProjectPath is null
                 ? _projects.ExportApplication(project, Path.GetDirectoryName(_buildProjectPath)!)
                 : _projects.Export(project);
-            Report($"Exported {files.Forms.Count} forms.");
+            string target = _buildProjectPath is not null && project.Manifest.Generation.ExistingProjectPath is null
+                ? Path.GetDirectoryName(_buildProjectPath)! : Path.GetFullPath(project.Manifest.Generation.OutputDirectory, Path.GetDirectoryName(project.Path)!);
+            Report($"Exported {files.Forms.Count} forms to {target}.");
             return;
         }
 
@@ -281,6 +283,8 @@ internal sealed partial class DesignerWindow
         if (_buildProjectPath is not { } path) { return; }
         _buildResult = null;
         string identity = ApplicationBuild.ProjectIdentity(path);
+        ShowPane("output");
+        _output.Text = $"Building {path}…";
         Report($"Building {Path.GetFileName(path)} for Windows x64.");
         var result = await ApplicationBuild.Build(path, "Release", "x64", CancellationToken.None);
         _output.Text = result.Output;
@@ -400,7 +404,7 @@ internal sealed partial class DesignerWindow
         Avalonia.Controls.Documents.TextElement.SetFontSize(layout, _interaction.FontSize);
         var style = InstallInteractionStyles(layout);
         UpdateInteractionResources(style);
-        var dialog = new Window { Title = title, Width = 440, SizeToContent = SizeToContent.Height, CanResize = true,
+        var dialog = new Window { Icon = Icon, Title = title, Width = 540, SizeToContent = SizeToContent.Height, CanResize = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, RequestedThemeVariant = RequestedThemeVariant,
             Content = new ScrollViewer { Content = layout } };
         dialog.Opened += (_, _) =>
@@ -415,6 +419,7 @@ internal sealed partial class DesignerWindow
         };
         var entry = (dialog, layout, style);
         _shellDialogs.Add(entry);
+        StyleDialog(dialog, layout);
         dialog.Closed += (_, _) => _shellDialogs.Remove(entry);
         RegisterKeyRouting(dialog);
         return dialog;

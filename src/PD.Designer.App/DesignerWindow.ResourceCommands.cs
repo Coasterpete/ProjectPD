@@ -20,7 +20,7 @@ internal sealed partial class DesignerWindow
         Register("resource.import", "Import resource…", "Resources", () => Run(ImportResource), scopes: resource, protect: true);
         Register("resource.manager", "Resource Manager…", "Resources", () => Run(OpenResourceManager), scopes: resource, protect: true);
         Register("resource.managerEdit", "Edit selected resource", "Resources", scopes: [ShortcutScope.Dialog]);
-        Register("resource.newPlot", "Create and assign plot resource…", "Resources", scopes: [ShortcutScope.Inspector]);
+        Register("resource.newPlot", "Create and assign resource…", "Resources", scopes: [ShortcutScope.Inspector]);
         Register("resource.useShared", "Use project resource in this form", "Resources", scopes: [ShortcutScope.Dialog]);
         Register("resource.copyToProject", "Copy function to project library", "Resources", scopes: [ShortcutScope.Dialog]);
         Register("resource.importLibrary", "Import resource library…", "Resources", () => Run(ImportResourceDefinitions), scopes: resource, protect: true);
@@ -37,7 +37,7 @@ internal sealed partial class DesignerWindow
         Register("resource.license", "Asset license…", "Resources", scopes: [ShortcutScope.Resources], protect: true);
         Register("resource.duplicate", "Duplicate resource", "Resources", scopes: [ShortcutScope.Resources], protect: true);
         Register("resource.delete", "Delete resource", "Resources", scopes: [ShortcutScope.Resources], protect: true);
-        Register("resource.editAssigned", "Open assigned plot editor…", "Resources", () => Run(EditAssignedPlot),
+        Register("resource.editAssigned", "Open assigned resource editor…", "Resources", () => Run(EditAssignedPlot),
             scopes: [ShortcutScope.Global, ShortcutScope.Artboard, ShortcutScope.Hierarchy, ShortcutScope.Inspector], protect: true);
         Register("resource.definition", "Edit resource definition…", "Resources", scopes: [ShortcutScope.Dialog], protect: true);
         Register("resource.applyDraft", "Apply resource draft", "Resources", scopes: [ShortcutScope.Graph, ShortcutScope.Timeline, ShortcutScope.Vector]);
@@ -80,6 +80,16 @@ internal sealed partial class DesignerWindow
                     defaults: [new(scope, key, KeyModifiers.Shift)], scopes: [scope], protect: true, repeat: true);
             }
         }
+        foreach (var scope in new[] { ShortcutScope.Graph, ShortcutScope.Timeline, ShortcutScope.Vector })
+        {
+            string prefix = scope.ToString().ToLowerInvariant();
+            Register(prefix + ".grid", "Toggle grid", scope.ToString(), scopes: [scope]);
+            Register(prefix + ".snap", "Toggle snapping", scope.ToString(), scopes: [scope]);
+            Register(prefix + ".settings", "Grid settings…", scope.ToString(), scopes: [scope]);
+            Register(prefix + ".coordinates", "Edit coordinates…", scope.ToString(), scopes: [scope]);
+        }
+        Register("vector.frameAll", "Frame all", "Vector", defaults: [new(ShortcutScope.Vector, Key.Home)], scopes: [ShortcutScope.Vector]);
+        Register("vector.frameSelection", "Frame selection", "Vector", defaults: [new(ShortcutScope.Vector, Key.F)], scopes: [ShortcutScope.Vector]);
         foreach (VectorTool tool in Enum.GetValues<VectorTool>())
         {
             Register("vector.tool." + tool, $"Vector tool — {tool}", "Vector", scopes: [ShortcutScope.Vector]);
@@ -103,7 +113,7 @@ internal sealed partial class DesignerWindow
     private async Task EditAssignedPlot()
     {
         if (_session.SelectedIds.Length == 1 &&
-            _session.Realization.Model.Nodes.TryGetValue(_session.SelectedIds[0], out var node) && node.Element.PlotResourceId is Guid id)
+            _session.Realization.Model.Nodes.TryGetValue(_session.SelectedIds[0], out var node) && AssignedResource(node.Element) is Guid id)
         {
             await EditResource(id);
         }

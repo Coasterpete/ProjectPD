@@ -141,7 +141,7 @@ internal sealed class SettingsStore
         if (_pending.Count == 0 && _seed.Count == 0 && _removed.Count == 0 || _readOnly) { return; }
         using var gate = Lock();
         var disk = Read(_path);
-        if (disk is { Version: > 1 }) { Block("The file belongs to a newer version of PD Designer."); return; }
+        if (disk is { Version: > 1 }) { Block("The file belongs to a newer version of PDV Studio."); return; }
         var basis = disk is { } file ? file.Hash == _observedHash ? _data : file.Entries :
             _observedHash is null ? _data : new JsonObject();
         if (disk is null && _seed.Count > 0) { basis = Merge(basis, _seed); }
@@ -170,7 +170,7 @@ internal sealed class SettingsStore
         _observedHash = file.Hash;
         _loadedVersion = file.Version;
         HasData = true;
-        if (file.Version > 1) { Block("The file belongs to a newer version of PD Designer."); }
+        if (file.Version > 1) { Block("The file belongs to a newer version of PDV Studio."); }
     }
 
     private void Block(string reason)

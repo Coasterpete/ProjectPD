@@ -11,9 +11,10 @@ namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
-    private async Task EditBrush(DesignResource resource, object? authored)
+    private async Task EditBrush(DesignResource resource, object? authored, Func<object?, bool>? local = null)
     {
-        var resolved = (PD.Rendering.DrawingBrush)_session.Realization.Model.Resources.Get(resource.Id);
+        var resolved = local is null ? (PD.Rendering.DrawingBrush)_session.Realization.Model.Resources.Get(resource.Id)
+            : authored as PD.Rendering.DrawingBrush ?? new PD.Rendering.SolidBrush(new(48, 118, 205));
         var (originalMode, origin, end, radius, stops) = resolved switch
         {
             PD.Rendering.SolidBrush solid => (0, new Point2D(0, 0), new Point2D(1, 0), 1d,
@@ -31,6 +32,7 @@ internal sealed partial class DesignerWindow
         var details = new StackPanel { Spacing = 4 };
         var geometry = new StackPanel { Spacing = 4 };
         var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var pickers = new Dictionary<TextBox, Control>();
         var rows = new List<(DesignGradientStop Original, TextBox Offset, TextBox Color)>();
         var x = Number(origin.X); var y = Number(origin.Y);
         var endX = Number(end.X); var endY = Number(end.Y); var radiusBox = Number(radius);
@@ -56,7 +58,10 @@ internal sealed partial class DesignerWindow
             {
                 DesignValue next = Build();
                 if (!DesignResourceSemantics.Equal(initial, resource with { Value = next }) &&
-                    !Apply(new DesignEdit.SetResourceEntry(resource with { Value = next }))) { return; }
+                    !(local is null ? Apply(new DesignEdit.SetResourceEntry(resource with { Value = next }))
+                        : local(_session.Realization.Model.Resources.Compile(next.LiteralValue)))) { feedback.Text = _status.Text; return; }
+                if (local is not null && authored is null && DesignResourceSemantics.Equal(initial, resource with { Value = next }) &&
+                    !local(resolved)) { feedback.Text = _status.Text; return; }
                 dialog.Close();
             }
             catch (Exception error) when (Recoverable(error)) { feedback.Text = error.Message; }
@@ -79,6 +84,7 @@ internal sealed partial class DesignerWindow
             var offset = Number(stop.Offset);
             var text = new TextBox { Text = $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}" };
             rows.Add((stop, offset, text));
+            pickers.Add(text, ColorField(text));
             text.TextChanged += (_, _) => Preview();
             offset.TextChanged += (_, _) => Preview();
         }
@@ -86,6 +92,7 @@ internal sealed partial class DesignerWindow
         void Refresh()
         {
             geometry.Children.Clear();
+            foreach (var previous in details.Children.OfType<WrapPanel>()) { previous.Children.Clear(); }
             details.Children.Clear();
             int mode = kind.SelectedIndex;
             add.IsVisible = mode > 0;
@@ -98,10 +105,12 @@ internal sealed partial class DesignerWindow
             {
                 var line = new WrapPanel { ItemSpacing = 5 };
                 if (mode > 0) { line.Children.Add(item.Offset); }
-                line.Children.Add(item.Color);
+                var picker = pickers[item.Color];
+                picker.Width = 178;
+                line.Children.Add(picker);
                 if (mode > 0)
                 {
-                    Action remove = () => { if (rows.Count > 2) { rows.Remove(item); Refresh(); } };
+                    Action remove = () => { if (rows.Count > 2) { rows.Remove(item); pickers.Remove(item.Color); Refresh(); } };
                     var control = CommandButton("resource.gradientRemoveStop", "Remove", remove);
                     BindLocal(control, "resource.gradientRemoveStop", remove);
                     line.Children.Add(control);

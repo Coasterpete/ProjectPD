@@ -18,6 +18,65 @@ internal sealed partial class DesignerWindow
         internal IDesignInspection Current { get; set; } = current;
     }
 
+    private readonly TextBox _propertySearch = new() { PlaceholderText = "Find properties or events", Margin = new Avalonia.Thickness(8, 6) };
+    private readonly Dictionary<string, (Expander Header, StackPanel Rows)> _groups = [];
+    private readonly List<(StackPanel Group, int Index)> _rowPositions = [];
+    private readonly HashSet<string> _collapsed = [];
+    private static readonly string[] Categories = ["Identity", "Layout", "Behavior", "Appearance", "Typography", "Resources", "Accessibility", "Events"];
+
+    private Control InspectorPanel()
+    {
+        var dock = new DockPanel();
+        DockPanel.SetDock(_propertySearch, Dock.Top);
+        dock.Children.Add(_propertySearch);
+        dock.Children.Add(Scroll(_inspector));
+        _propertySearch.TextChanged += (_, _) => FilterProperties();
+        return dock;
+    }
+
+    private void FilterProperties()
+    {
+        string query = _propertySearch.Text?.Trim() ?? "";
+        foreach (var (name, (header, rows)) in _groups)
+        {
+            foreach (var child in rows.Children)
+            {
+                child.IsVisible = name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    child.Tag is string text && text.Contains(query, StringComparison.OrdinalIgnoreCase);
+            }
+            header.IsVisible = rows.Children.Any(c => c.IsVisible);
+            header.IsExpanded = query.Length > 0 || !_collapsed.Contains(name);
+        }
+    }
+
+    private StackPanel GroupRows(string name)
+    {
+        if (_groups.TryGetValue(name, out var group)) { return group.Rows; }
+        var rows = new StackPanel { Spacing = 5 };
+        var header = new Expander { Header = name, Content = rows, IsExpanded = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Avalonia.Thickness(4) };
+        header.Collapsed += (_, _) => { if (string.IsNullOrWhiteSpace(_propertySearch.Text)) { _collapsed.Add(name); } };
+        header.Expanded += (_, _) => { if (string.IsNullOrWhiteSpace(_propertySearch.Text)) { _collapsed.Remove(name); } };
+        _groups.Add(name, (header, rows));
+        return rows;
+    }
+
+    internal static string Category(string id) => id switch
+    {
+        "designer/name" or "title" or "text" or "content" => "Identity",
+        "accessible-name" or "tab-index" or "is-tab-stop" or "focusable" => "Accessibility",
+        "text-format" or "font-size" or "font-family" => "Typography",
+        "background" or "foreground" or "template" or "corner-radius" or "shadow-depth" or "grid-appearance" or
+            "plot-appearance" or "show-grid" or "visibility" or "opacity" or "source" or "focus-brush" or "focus-thickness" => "Appearance",
+        "designer/client-size" or "padding" or "margin" or "local-transform" or "clip-to-bounds" or "z-index" or
+            "rows" or "columns" or "scale" or "translation" or "rotation" or "orientation" => "Layout",
+        _ when id.StartsWith("resource/") => "Resources",
+        _ when id.StartsWith("border-") => "Appearance",
+        _ when id.StartsWith("slot/") || id.EndsWith("width") || id.EndsWith("height") || id.EndsWith("alignment") => "Layout",
+        _ => "Behavior"
+    };
+
     private InspectorBinding? _binding;
     private IReadOnlyList<DesignPropertyRow> _previousRows = [];
     private object? _previousEvents;
@@ -28,6 +87,8 @@ internal sealed partial class DesignerWindow
         if (id == Guid.Empty)
         {
             _inspector.Children.Clear();
+            _groups.Clear();
+            _rowPositions.Clear();
             _binding = null;
             _inspector.Children.Add(new TextBlock { Text = "Select one control to inspect its properties." });
             return;
@@ -38,19 +99,24 @@ internal sealed partial class DesignerWindow
         var properties = inspection.GetProperties();
         var values = window ? _session.Document.Window.EventHandlers : _session.Realization.Model.Get(id).Element.EventHandlers;
         bool canReuse = reuse && _binding is not null && ReferenceEquals(values, _previousEvents) &&
-            _previousRows.Count == properties.Count && _inspector.Children[0] is StackPanel &&
-            (window || _session.Realization.Model.Get(id).Element.TypeId is not ("pd.graph-editor" or "pd.timeline-editor"));
+            _previousRows.Count == properties.Count && _rowPositions.Count == properties.Count &&
+            (window || _session.Realization.Model.Get(id).Element.TypeId is not ("pd.graph-editor" or "pd.timeline-editor" or "pd.vector-view"));
+        for (int i = 0; canReuse && i < properties.Count; i++)
+        {
+            canReuse = _previousRows[i].Id == properties[i].Id;
+        }
         _previousEvents = values;
         var previous = _previousRows;
         _previousRows = properties;
         if (!canReuse)
         {
             _inspector.Children.Clear();
+            _groups.Clear();
+            _rowPositions.Clear();
             _binding = new(inspection);
         }
         var binding = _binding!;
         binding.Current = inspection;
-        var rows = canReuse ? (StackPanel)_inspector.Children[0] : new StackPanel { Spacing = 6 };
         for (int i = 0; i < properties.Count; i++)
         {
             var row = properties[i];
@@ -60,19 +126,39 @@ internal sealed partial class DesignerWindow
                 string target = row.Id["resource/".Length..];
                 if (SameRow(properties.First(r => r.Id == target), previous.First(r => r.Id == target))) { continue; }
             }
+            // A text edit need not recreate the caption, reset command or editor.
+            // The binding above already points at the new inspection version.
+            if (canReuse && row.Value is string text && previous[i].Value is string &&
+                !row.Id.StartsWith("resource/", StringComparison.Ordinal) && row.IsLocal == previous[i].IsLocal &&
+                row.IsReadOnly == previous[i].IsReadOnly)
+            {
+                var position = _rowPositions[i];
+                if (position.Group.Children[position.Index] is Grid existing &&
+                    existing.Children[1] is TextBox { Tag: Action<string> synchronize })
+                {
+                    synchronize(text);
+                    continue;
+                }
+            }
             var label = new TextBlock { Text = row.DisplayName, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.35*,Auto") };
+            var grid = new Grid { Tag = row.DisplayName + " " + row.Id, ColumnDefinitions = new ColumnDefinitions("*,1.35*,Auto") };
+            string state = row.IsLocal ? row.Value is null ? "Explicit null" : "Assigned" :
+                row.Id is "width" or "height" ? "Auto" : row.Id is "foreground" or "text-format" ? "Inherited / theme" :
+                row.Value is null ? "Unset" : "Default";
+            var provenance = new TextBlock { Text = state, Classes = { "secondary" }, FontSize = Math.Max(10, _interaction.FontSize - 2) };
+            var caption = new StackPanel { Children = { label, provenance } };
             if (row.Note is not null) { ToolTip.SetTip(label, row.Note); }
             Control editor = MakePropertyEditor(binding, row);
             editor.IsEnabled = !row.IsReadOnly;
             if (editor is CheckBox)
             {
-                Grid.SetColumnSpan(editor, 2);
+                caption.Children.Remove(provenance);
+                Add(grid, provenance, 1, 0);
                 Add(grid, editor, 0, 0);
             }
             else
             {
-                Add(grid, label, 0, 0);
+                Add(grid, caption, 0, 0);
                 Add(grid, editor, 1, 0);
             }
             if (row.IsLocal && !row.IsReadOnly && row.Id != "designer/client-size")
@@ -85,15 +171,31 @@ internal sealed partial class DesignerWindow
                 var clear = CommandButton("inspector.reset", "Reset", Reset);
                 Add(grid, clear, 2, 0);
             }
-            if (canReuse) { rows.Children[i] = grid; }
-            else { rows.Children.Add(grid); }
+            if (editor is Button && (row.Value is not null || !row.ValueType.IsValueType))
+            {
+                editor.ContextMenu = new ContextMenu { Items = { LocalMenu("Advanced · Edit JSON…", () =>
+                    Run(() => EditJson(row.DisplayName, row.ValueType, row.Value, v =>
+                    {
+                        if (!binding.Current.TrySetLocalValue(row.Id, v, out var error)) { Report(error ?? "Invalid value."); }
+                    }))) } };
+            }
+            if (canReuse)
+            {
+                var (group, index) = _rowPositions[i];
+                group.Children[index] = grid;
+            }
+            else
+            {
+                var group = GroupRows(Category(row.Id));
+                _rowPositions.Add((group, group.Children.Count));
+                group.Children.Add(grid);
+            }
         }
-        if (canReuse) { return; }
-        _inspector.Children.Add(rows);
+        if (canReuse) { if (!string.IsNullOrWhiteSpace(_propertySearch.Text)) { FilterProperties(); } return; }
         var events = window ? _registry.WindowEvents : _registry.Get(_session.Realization.Model.Get(id).Element.TypeId).Events;
         if (!events.IsEmpty)
         {
-            _inspector.Children.Add(Heading("Events"));
+            var eventRows = GroupRows("Events");
             foreach (var evt in events)
             {
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1.35*") };
@@ -103,14 +205,15 @@ internal sealed partial class DesignerWindow
                 Add(row, caption, 0, 0);
                 Add(row, DraftText(values.GetValueOrDefault(evt.Id) ?? "", value =>
                     Apply(new DesignEdit.SetEventHandler(id, evt.Id, string.IsNullOrWhiteSpace(value) ? null : value.Trim()))), 1, 0);
-                _inspector.Children.Add(row);
+                row.Tag = evt.DisplayName + " " + evt.Id;
+                eventRows.Children.Add(row);
             }
         }
         if (window)
         {
-            _inspector.Children.Add(CommandButton("application.declarations"));
+            GroupRows("Events").Children.Add(CommandButton("application.declarations"));
         }
-        else if (_session.Realization.Model.Get(id).Element is { TypeId: "pd.graph-editor" or "pd.timeline-editor" } element)
+        else if (_session.Realization.Model.Get(id).Element is { TypeId: "pd.graph-editor" or "pd.timeline-editor" or "pd.vector-view" } element)
         {
             _inspector.Children.Add(PlotResourcePicker(element));
         }
@@ -119,8 +222,14 @@ internal sealed partial class DesignerWindow
             Action open = () => Run(() => EditTransitions(id));
             var command = CommandButton("animation.transitions", "Control transitions…", open);
             BindLocal(command, "animation.transitions", open);
-            _inspector.Children.Add(command);
+            command.Tag = "Control transitions";
+            GroupRows("Behavior").Children.Add(command);
         }
+        foreach (var category in Categories)
+        {
+            if (_groups.TryGetValue(category, out var group)) { _inspector.Children.Add(group.Header); }
+        }
+        FilterProperties();
     }
 
     private static bool SameRow(DesignPropertyRow a, DesignPropertyRow b) =>
@@ -144,16 +253,16 @@ internal sealed partial class DesignerWindow
             toggle.IsCheckedChanged += (_, _) => Commit(toggle.IsChecked == true);
             return toggle;
         }
-        if (type.IsEnum && row.ValueType == type && !type.IsDefined(typeof(FlagsAttribute), false))
+        if (type.IsEnum && !type.IsDefined(typeof(FlagsAttribute), false))
         {
-            var choice = new ComboBox { ItemsSource = Enum.GetValues(type), SelectedItem = row.Value };
+            var choice = new ComboBox { ItemsSource = Enum.GetValues(type), SelectedItem = row.Value, PlaceholderText = "Unset" };
             choice.SelectionChanged += (_, _) => { if (choice.SelectedItem is { } value) { Commit(value); } };
             return choice;
         }
         if (type == typeof(string))
         {
             if (row.Id.StartsWith("resource/", StringComparison.Ordinal) &&
-                binding.Current.GetProperties().FirstOrDefault(value => value.Id == row.Id["resource/".Length..]) is { } target)
+                _previousRows.FirstOrDefault(value => value.Id == row.Id["resource/".Length..]) is { } target)
             {
                 var resources = _session.Realization.Model.Resources;
                 string[] choices = [.. resources.Entries.Values.Where(entry =>
@@ -193,11 +302,11 @@ internal sealed partial class DesignerWindow
             BindLocal(chooser, "resource.functionEdit", edit);
             return chooser;
         }
-        if (type == typeof(double) || type == typeof(int) || type == typeof(ColorRgba32))
+        if (SpecialEditor(type, row, Commit) is { } special) { return special; }
+        if (type == typeof(double) || type == typeof(int))
         {
             string text = row.Value switch
             {
-                ColorRgba32 color => $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}{color.Alpha:X2}",
                 IFormattable value => value.ToString(type == typeof(double) ? "R" : null, CultureInfo.InvariantCulture),
                 _ => ""
             };
@@ -206,7 +315,6 @@ internal sealed partial class DesignerWindow
                 if (draft.Length == 0 && Nullable.GetUnderlyingType(row.ValueType) is not null) { return Commit(null); }
                 else if (type == typeof(double) && TryNumber(draft, out double number)) { return Commit(number); }
                 else if (type == typeof(int) && int.TryParse(draft, CultureInfo.InvariantCulture, out int integer)) { return Commit(integer); }
-                else if (type == typeof(ColorRgba32) && TryColor(draft, out var color)) { return Commit(color); }
                 else { Report($"Enter a valid {row.DisplayName} value."); return false; }
             });
         }
@@ -226,17 +334,25 @@ internal sealed partial class DesignerWindow
     private TextBox DraftText(string original, Func<string, bool> commit)
     {
         var box = new TextBox { Text = original, MinWidth = 55 };
+        box.Tag = (Action<string>)(accepted =>
+        {
+            original = accepted;
+            if (box.Text != accepted) { box.Text = accepted; }
+            DataValidationErrors.ClearErrors(box);
+        });
         void Publish()
         {
             if (!Designing || _refreshing) { return; }
             string current = box.Text ?? "";
-            if (!string.Equals(original, current, StringComparison.Ordinal) && commit(current)) { original = current; }
+            if (string.Equals(original, current, StringComparison.Ordinal)) { DataValidationErrors.ClearErrors(box); return; }
+            if (commit(current)) { original = current; DataValidationErrors.ClearErrors(box); }
+            else { DataValidationErrors.SetErrors(box, new[] { _status.Text ?? "Invalid value" }); }
         }
         box.LostFocus += (_, _) => Publish();
         box.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Enter) { Publish(); e.Handled = true; }
-            else if (e.Key == Avalonia.Input.Key.Escape) { box.Text = original; e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Escape) { box.Text = original; DataValidationErrors.ClearErrors(box); e.Handled = true; }
         };
         return box;
     }

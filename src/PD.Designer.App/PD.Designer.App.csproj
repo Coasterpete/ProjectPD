@@ -6,7 +6,10 @@
     <Nullable>enable</Nullable>
     <SelfContained>false</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>../../assets/branding/PDDesigner.ico</ApplicationIcon>
+    <Product>PDV Studio</Product>
+    <AssemblyTitle>PDV Studio</AssemblyTitle>
+    <BrandingDir>../../assets/branding</BrandingDir>
+    <ApplicationIcon>$(BrandingDir)/PDVStudio.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <!-- The native shell sources remain available for reference during owner acceptance. -->
@@ -17,6 +20,9 @@
     <PackageReference Include="Avalonia.HarfBuzz" Version="[$(PdAvaloniaVersion)]" />
     <ProjectReference Include="../PD.Serialization/PD.Serialization.csproj" />
     <ProjectReference Include="../PD.Themes/PD.Themes.csproj" />
+    <EmbeddedResource Include="$(BrandingDir)/PDVStudio.png" LogicalName="ProjectPD.Branding.Logo.png" />
+    <None Include="$(ApplicationIcon);$(BrandingDir)/PDVStudio.png" TargetPath="Branding/%(Filename)%(Extension)"
+          CopyToPublishDirectory="PreserveNewest" />
     <AvaloniaResource Include="Assets/Fonts/OverpassMono-*.ttf" />
     <None Update="Assets/Fonts/Overpass-OFL.txt" TargetPath="ThirdParty/Fonts/Overpass-OFL.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

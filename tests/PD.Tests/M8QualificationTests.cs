@@ -42,7 +42,8 @@ public sealed class M8QualificationTests
     [TestMethod]
     public Task InspectorFocusRejectsAmbiguousDraftAndCommitsOnce() => Ui(() =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         var button = Element("pd.button", "saveButton");
         const double exact = 186.00000000000003;
         button = button with { Properties = Values.Add(BuiltInDesignControls.Width, new DesignLiteral<double?>(exact)) };
@@ -83,7 +84,8 @@ public sealed class M8QualificationTests
     [TestMethod]
     public Task ApplyDurationWithoutReselectingEasing() => Ui(() =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         var button = Element("pd.button", "saveButton");
         var doc = Form("TransitionWindow", button);
         var transition = new DesignTransition(button.Id, "opacity", new(TimeSpan.FromTicks(1234567), TransitionTriggers.Hover));
@@ -115,7 +117,8 @@ public sealed class M8QualificationTests
     [TestMethod]
     public Task GradientSwatchUsesEditedAbsoluteEndpoints() => Ui(() =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         window.Show();
         try
         {
@@ -265,7 +268,8 @@ public sealed class M8QualificationTests
     [TestMethod]
     public Task StructuralTransactionsSnapAndViewRoundTrip() => Ui(() =>
     {
-        var window = new DesignerWindow();
+        using var profile = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: profile.Path);
         var session = window.Session;
         var root = session.Document.Window.Content!;
         var site = new DesignChildSite(root.Id, "children", 0);

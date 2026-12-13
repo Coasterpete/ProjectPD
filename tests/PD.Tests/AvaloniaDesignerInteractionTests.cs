@@ -23,6 +23,35 @@ namespace PD.Tests;
 public sealed class AvaloniaDesignerInteractionTests
 {
     [TestMethod]
+    public Task StudioWelcomeAndAboutShareLogoAndLeaveFormUnchanged() => AvaloniaDesignerTests.Ui(() =>
+    {
+        using var folder = new ScratchFolder();
+        var window = new DesignerWindow(settingsDirectory: folder.Path);
+        window.Show();
+        try
+        {
+            var original = window.Session.Document;
+            Assert.AreEqual("MainWindow — PDV Studio", window.Title);
+            Assert.IsNotNull(window.Icon);
+            var welcome = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Welcome to PDV Studio");
+            var panel = welcome.GetVisualAncestors().OfType<DockPanel>().First();
+            var logo = panel.Children.OfType<Image>().Single().Source;
+            Assert.IsNotNull(logo);
+            Click(window, Button(window, "Dismiss"));
+            Assert.IsFalse(panel.IsVisible);
+            Menu(window, "help.about").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var about = window.OwnedWindows.Single();
+            Assert.AreEqual("About PDV Studio", about.Title);
+            Assert.AreSame(window.Icon, about.Icon);
+            Assert.IsTrue(about.GetVisualDescendants().OfType<Image>().Any(image => image.Source == logo));
+            Click(about, Button(about, "Close"));
+            Assert.IsEmpty(window.OwnedWindows);
+            Assert.AreSame(original, window.Session.Document);
+        }
+        finally { window.Close(); }
+    });
+
+    [TestMethod]
     public void KeymapsValidateScopesAndPersistAtomicConflictResolutionAndImport()
     {
         using var folder = new ScratchFolder();
@@ -413,10 +442,10 @@ public sealed class AvaloniaDesignerInteractionTests
         while (window.Session.CanUndo && window.Session.TryUndo(out _)) { }
         window.Close();
     }
+}
 
-    private sealed class ScratchFolder : IDisposable
-    {
-        internal string Path { get; } = Directory.CreateTempSubdirectory("PD-Designer-").FullName;
-        public void Dispose() => Directory.Delete(Path, recursive: true);
-    }
+internal sealed class ScratchFolder : IDisposable
+{
+    internal string Path { get; } = Directory.CreateTempSubdirectory("PD-Designer-").FullName;
+    public void Dispose() => Directory.Delete(Path, recursive: true);
 }
