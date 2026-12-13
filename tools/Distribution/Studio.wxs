@@ -3,6 +3,12 @@
            UpgradeCode="4784781B-1886-4573-BBB0-0434E26F704C" Scope="perMachine" Language="1033">
     <MajorUpgrade DowngradeErrorMessage="A newer version of PDV Studio is installed."
                   Schedule="afterInstallInitialize" />
+    <Upgrade Id="4784781B-1886-4573-BBB0-0434E26F704C">
+      <UpgradeVersion Minimum="$(var.InstallerVersion)" IncludeMinimum="yes" Maximum="$(var.InstallerVersion)"
+                      IncludeMaximum="yes" Property="PDVSAMEVERSION" OnlyDetect="yes" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT PDVSAMEVERSION"
+            Message="This PDV Studio version is already installed. Remove it before changing architectures." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="Studio.ico" SourceFile="$(var.Payload)\Branding\PDVStudio.ico" />
     <Property Id="ARPPRODUCTICON" Value="Studio.ico" />

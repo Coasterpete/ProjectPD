@@ -16,6 +16,7 @@ internal sealed partial class DesignerWindow
         SyncProject(project);
         var documents = new Dictionary<Guid, DesignDocument>(project.Documents) { [document.Id] = document };
         DesignProjectCodec.ValidateLinks(manifest, documents);
+        var instances = manifest.Components.ToLookup(c => c.FormId);
         Populate(document.Id, design);
 
         Control Create(Guid id, DesignRealization parent, DesignComponentInstance? link = null, bool tab = false)
@@ -49,7 +50,7 @@ internal sealed partial class DesignerWindow
 
         void Populate(Guid id, DesignRealization tree)
         {
-            foreach (var link in manifest.Components.Where(c => c.FormId == id))
+            foreach (var link in instances[id])
             {
                 ((Border)tree.Visuals[link.HostId]).Child = Create(link.DefinitionId, tree, link);
             }
@@ -106,7 +107,11 @@ internal sealed partial class DesignerWindow
             var members = snapshot.Forms.ToDictionary(f => f.FormId);
             var candidate = snapshot with
             {
+                // Creation and import are additive, outside structure history. A snapshot
+                // predating a member has no authority over that member's outgoing links.
                 Forms = [.. old.Forms.Select(f => members.GetValueOrDefault(f.FormId, f))],
+                Components = snapshot.Components.AddRange(old.Components.Where(c => !members.ContainsKey(c.FormId))),
+                Navigation = snapshot.Navigation.AddRange(old.Navigation.Where(n => !members.ContainsKey(n.SourceFormId))),
                 Generation = old.Generation, Namespace = old.Namespace, SharedLibraryPath = old.SharedLibraryPath
             };
             DesignProjectCodec.ValidateLinks(candidate, project.Documents);

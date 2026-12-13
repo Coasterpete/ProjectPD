@@ -125,9 +125,12 @@ internal sealed partial class DesignerWindow
         project.Manifest = candidate;
         _projectDirty = true;
         RefreshForms();
-        SwitchForm(_session.Document.Id);
+        _refreshing = true;
+        try { _forms.SelectedItem = candidate.Forms.Single(f => f.FormId == _session.Document.Id); }
+        finally { _refreshing = false; }
+        MarkActive(_session.Document.Id);
         _sourcePending = true;
-        if (_code.IsEffectivelyVisible) { EnsureSource(); }
+        if (_code.IsEffectivelyVisible && _code.IsLoaded) { EnsureSource(); }
         Refresh();
         return file.Version;
     }

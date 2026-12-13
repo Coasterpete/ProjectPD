@@ -1,12 +1,12 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([string]$Output = 'artifacts/M10/release', [switch]$WindowsOnly, [switch]$SdkOnly)
+param([string]$Output = 'artifacts/M10/release', [switch]$WindowsOnly, [switch]$SdkOnly, [switch]$InstallerOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or ($WindowsOnly -and $SdkOnly)) { throw 'Choose one build mode on Windows.' }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 Set-Location $root
-$versions = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
+$versions = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('/Project/PropertyGroup[PdSdkVersion]')
 $product = $versions.PdStudioVersion
 $version = $versions.PdSdkVersion
 $out = [IO.Path]::GetFullPath($Output)
@@ -36,7 +36,7 @@ function Test-Math([string]$folder) {
     }
 }
 New-Folder $downloads
-if (!$WindowsOnly) {
+if (!$WindowsOnly -and !$InstallerOnly) {
     if (Test-Path $sdk) { throw 'SDK version already staged. Preserve it and assign a new version to changed packages.' }
     $feed = "$sdk/feed"
     New-Folder $feed
@@ -67,6 +67,7 @@ if (!$SdkOnly) {
         $rid = "win-$arch"
         $name = "PDV-Studio-$product-$rid"
         foreach ($edition in 'portable','developer') {
+            if ($InstallerOnly) { break }
             $standalone = $edition -eq 'portable'
             $dest = "$out/$rid/$edition"
             if (Test-Path $dest) { throw "Fresh output required for $dest" }
@@ -91,7 +92,10 @@ if (!$SdkOnly) {
             Write-Checksums $dest
             Write-Zip $dest "$name-$edition"
         }
-        dotnet build tools/Distribution/Studio.wixproj -c Release "-p:InstallerPlatform=$arch" "-p:Payload=$out/$rid/portable" -o "$work/msi-$rid"
+        Test-Math "$out/$rid/portable"
+        if (!(Test-Path "$out/$rid/portable/PDV.Studio.exe") -or !(Test-Path "$out/$rid/portable/coreclr.dll")) { throw 'Expected self-contained payload.' }
+        if (Test-Path "$downloads/$name.msi") { throw 'Preserve the existing installer and use a new release directory.' }
+        dotnet build tools/Distribution/Studio.wixproj -c Release "-p:IntermediateOutputPath=$work/wix-$rid/" -t:Rebuild "-p:InstallerPlatform=$arch" "-p:Payload=$out/$rid/portable" -o "$work/msi-$rid"
         Copy-Item "$work/msi-$rid/$name.msi" $downloads
         Copy-Item "$work/msi-$rid/$name.wixpdb" "$out/symbols/$rid/"
     }

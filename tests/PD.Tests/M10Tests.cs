@@ -87,6 +87,16 @@ public sealed class M10Tests
             project.Library = DesignerWindow.ResourceDocument(Form("Library")) with
                 { ResourceLibrary = project.Documents[id].ResourceLibrary.Add(color.Id, color) };
             project.Documents[id] = project.Documents[id] with { Features = new() { SharedResourceIds = [color.Id] } };
+            var host = Element("pd.border", "nested");
+            var trigger = Element("pd.button", "refresh");
+            var wrapper = Form("ContainerCard", host, trigger);
+            project.Documents.Add(wrapper.Id, wrapper);
+            project.Manifest = project.Manifest with
+            {
+                Forms = project.Manifest.Forms.Add(new(wrapper.Id, "ContainerCard", "ContainerCard.pdform") { ViewKind = DesignViewKind.Component }),
+                Components = project.Manifest.Components.Add(new(wrapper.Id, host.Id, id)),
+                Navigation = project.Manifest.Navigation.Add(new(wrapper.Id, trigger.Id, DesignNavigationAction.ApplicationCommand, Command: "RefreshCards"))
+            };
             var bytes = shell.CreateLibrary(project, "1.2.3");
             var next = Form("Second");
             var main = Form("Home");
@@ -97,12 +107,21 @@ public sealed class M10Tests
                 new() { [main.Id] = main, [next.Id] = next }, new() { [main.Id] = null, [next.Id] = null });
             shell.ResetProject(target);
             shell.SwitchForm(main.Id);
+            shell.SetStartup(next.Id);
             Assert.AreEqual("1.2.3", shell.AddLibrary(target, bytes));
+            shell.Undo();
+            Assert.AreEqual(main.Id, target.Manifest.StartupFormId);
+            Assert.AreEqual(id, target.Manifest.Components.Single().DefinitionId);
+            Assert.AreEqual("RefreshCards", target.Manifest.Navigation.Single().Command);
+            shell.Redo();
+            Assert.AreEqual(next.Id, target.Manifest.StartupFormId);
+            Assert.AreEqual(id, target.Manifest.Components.Single().DefinitionId);
+            shell.Undo();
             Assert.IsTrue(target.Documents.ContainsKey(id));
             Assert.IsTrue(target.Documents[id].ResourceLibrary.ContainsKey(color.Id));
             Assert.IsTrue(target.Documents[id].Features.SharedResourceIds.IsEmpty);
             Assert.ThrowsExactly<IOException>(() => shell.AddLibrary(target, bytes));
-            Assert.AreEqual(3, target.Documents.Count);
+            Assert.AreEqual(4, target.Documents.Count);
             Assert.IsFalse(DesignerWindow.CanStart(target.Manifest, id));
             shell.SetStartup(next.Id);
             Assert.AreEqual(next.Id, target.Manifest.StartupFormId);
@@ -144,6 +163,39 @@ public sealed class M10Tests
     });
 
     [TestMethod]
+    public Task RepeatedComponentActivation() => Ui(() =>
+    {
+        using var folder = new ScratchFolder();
+        var shell = new DesignerWindow(settingsDirectory: folder.Path);
+        try
+        {
+            var hosts = Enumerable.Range(0, 100).Select(i => Element("pd.border", "host" + i)).ToArray();
+            var main = Form("Dashboard", hosts);
+            var card = Form("Reading", Element("pd.text-block", "value"));
+            var manifest = new DesignProjectDocument(Guid.NewGuid(), "Readings", "Readings", main.Id,
+                [new(main.Id, "Dashboard", "Main.pdform"), new(card.Id, "Reading", "Reading.pdform") { ViewKind = DesignViewKind.Component }],
+                null, new("Generated", DesignSourceStyle.Readable, DesignRuntimeTarget.Windows))
+            {
+                Components = [.. hosts.Select(h => new DesignComponentInstance(main.Id, h.Id, card.Id))]
+            };
+            shell.ResetProject(new(Path.Combine(folder.Path, "test.pdproject"), manifest, null, null,
+                new() { [main.Id] = main, [card.Id] = card }, new() { [main.Id] = null, [card.Id] = null }));
+            var timer = Stopwatch.StartNew();
+            shell.SwitchForm(main.Id);
+            Console.WriteLine($"100 components initial {timer.Elapsed.TotalMilliseconds:F4} ms");
+            for (int i = -3; i < 10; i++)
+            {
+                if (i == 0) { timer.Restart(); }
+                shell.SwitchForm(card.Id);
+                shell.SwitchForm(main.Id);
+                Assert.HasCount(100, shell.Session.Realization.Instances);
+            }
+            Console.WriteLine($"10 round trips {timer.Elapsed.TotalMilliseconds:F4} ms");
+        }
+        finally { shell.Close(); }
+    });
+
+    [TestMethod]
     public Task IncrementalPlotWorkload() => Ui(() =>
     {
         var plot = new TelemetryPlot { Axes = new(Horizontal: new(99000, 100000), Vertical: new(-1, 1)) };
@@ -159,6 +211,17 @@ public sealed class M10Tests
         Assert.AreEqual(100000, plot.Count("samples"));
         Assert.AreEqual(points[56999], plot.Sample("samples", 56999));
         plot.Axes = new();
+        timer.Restart();
         Assert.IsTrue(plot.RecordContent(new(1000, 480)).Count > 0);
+        Console.WriteLine($"100k full recording {timer.Elapsed.TotalMilliseconds:F4} ms");
+        for (int i = 0; i < 35; i++)
+        {
+            if (i == 5) { timer.Restart(); }
+            int x = points.Length + i;
+            plot.Axes = new(Horizontal: new(x - 1000, x), Vertical: new(-1, 1));
+            plot.Append("samples", [new(x, Math.Sin(x * .01))]);
+            plot.RecordContent(new(1000, 480));
+        }
+        Console.WriteLine($"30 scrolling updates with recording {timer.Elapsed.TotalMilliseconds:F4} ms");
     });
 }
