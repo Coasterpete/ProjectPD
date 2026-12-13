@@ -1,10 +1,10 @@
-# PD Designer developer reference
+# PDV Studio developer reference
 
 Windows x64 · Code-only Avalonia · ProjectPD
 
 ## Design and export
 
-A form starts with a Canvas. Drag controls from Toolbox onto the artboard. Use Hierarchy to reach nested controls and Properties and events to set the selected object's values. A Button's caption can be its child TextBlock.
+A form starts with a Canvas. Drag controls from Toolbox onto the artboard. Use Hierarchy to reach nested controls and Inspector to set the selected object's values. A Button's caption can be its child TextBlock.
 
 - Enter commits a draft. Escape restores the draft. Undo and Redo operate on committed form edits.
 - Preview opens an interactive realization. Return to Design restores the editing session.
@@ -45,7 +45,7 @@ public partial class MainWindow
 }
 ```
 
-In this example, statusText is an authored TextBlock and OnSubmit is the Button's Activated handler. Avalonia passes the source object and event arguments. Use the handler signature shown in Properties and events or in the scaffold.
+In this example, statusText is an authored TextBlock and OnSubmit is the Button's Activated handler. Avalonia passes the source object and event arguments. Use the handler signature shown in Inspector or in the scaffold.
 
 A binding gets a value through the window's DataContext. A binding path such as Customer.Name names properties on that object. A command implements ICommand. Use its execute method for reusable actions such as Save, where a button and a shortcut can invoke the same behavior.
 

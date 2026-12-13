@@ -1,46 +1,94 @@
-# ProjectPD
+<p align="center">
+  <img src="assets/branding/PDV_STUDIO_LOGO1.png" width="132" alt="PDV Studio logo">
+</p>
 
-ProjectPD is a Windows-first C# framework for mathematical interfaces and visual authoring. PD Designer uses the open-source MIT Avalonia UI stack and ProjectPD's binary64 graph, timeline, shared-region, and vector controls. Applications are written in readable C#. AXAML is optional and the Designer requires no account, subscription, or activation.
+# PDV Studio
 
-[M8 stabilization and Windows qualification](docs/M8Qualification.md) remains open for owner acceptance.
+**PDV Studio** is a visual C# development environment for Windows desktop applications. Arrange controls, edit mathematical graphics and inspect the C# that builds your interface. **ProjectPD** is the underlying SDK, architecture and repository.
 
-## Use PD Designer
+[User guide](docs/DesignerUserGuide.md) · [Tutorial](docs/M5DesignerTutorial.md) · [Build and test](#build-and-test) · [Architecture](docs/AvaloniaArchitecture.md) · [Roadmap](ROADMAP.md)
 
-Open a form or start with the empty Canvas, then drag controls from **Toolbox** onto the artboard. Use **Hierarchy**, **Properties and events**, and **Resources** to author the interface. **Preview** runs an independent realization of the design with interactive controls. The **Generated C#** pane updates when visible. Opening it or copying source generates current code. Create an application with **Code > Create runnable application**, then use **Build Windows x64** and **Run last build** as separate actions.
+> **M8 is open for Windows qualification.** Source builds are available for x64 and x86. Native desktop acceptance and historical compatibility review remain pending. See the [qualification report](docs/M8Qualification.md).
 
-Use **Preferences > Keyboard shortcuts** to assign, reassign, or exchange Designer keymaps. **Preferences > Interface** lets you adjust interface scale, font size, density, toolbar targets, handle selection radii, and splitter hit width. Both sets of preferences apply during the current session and persist per user.
+## Use PDV Studio
 
-Open **Resources > Function Library** to browse, preview and save exact mathematical definitions. Assign them to graph series, timeline segments or regions, and supported control transitions. Toolbox includes **Function Picker** for authored applications. Resource Manager searches and exchanges resource libraries.
+Start with a blank Canvas or open a `.pdform`. Drag a TextBox from **Toolbox**, change its text in **Inspector**, then open **Generated C#** to see the corresponding property assignment. Switch to **Preview** to try the controls in a separate realization of the form.
 
-The Designer reads older `.pdform` versions and reports preserved values with limited Avalonia equivalents in **Output**. Save an older standalone form as a new file. Existing native exports and desktop binaries are preserved at the legacy baseline and in their original output folders. [Designer tutorial](docs/M5DesignerTutorial.md) · [Developer reference](docs/AvaloniaDeveloperReference.md) · [Migration architecture](docs/AvaloniaArchitecture.md)
+| Workspace | What you can do |
+| --- | --- |
+| Artboard and Hierarchy | Move, resize, align and duplicate selections. Use **Insert into…** or **Move to parent or slot…** to choose a compatible destination. Canvas supports free placement, StackPanel orders children and GridPanel uses cells. |
+| Inspector | Search properties and events, check where values come from and edit sizes, margins, grid tracks, fonts, colors and gradients graphically. |
+| Resources | Create and assign local resources, search or exchange libraries and share functions across forms. Apply or cancel editor drafts separately from the assignment. |
+| Application projects | Group forms in a `.pdproject`, switch between them and use Undo and Redo across form and shared library edits. |
+
+### Mathematical authoring
+
+- **Graph** lets you edit series and control points, inspect coordinates and assign functions.
+- **Timeline** lets you edit channels, keys and interpolation, including frame-based snapping.
+- **Vector** supports Bézier, rational, B-spline, NURBS and Catmull–Rom paths. Drag control points or inspect detailed definitions such as knots and rational weights.
+- **Function Library** lets you preview and edit parameterized functions for graphs, timelines and transitions. Add a **Function Picker** to expose selection in an application.
+
+ProjectPD keeps the authoritative geometry in **binary64** (`double`). Drawing a curve at a particular zoom preserves the original mathematical definition. Explore the [Curve Review sample](samples/PD.Samples.CurveReview/README.md) or follow the [editor guide](docs/DesignerUserGuide.md#docked-editors).
+
+### Make the workspace your own
+
+Open **Preferences > All preferences** to search settings. Choose **Dark**, **Light** or **Low Contrast Dark**, preview individual [Studio colors](docs/DesignerUserGuide.md#studio-colors), adjust interface scale and hit targets, or customize and exchange keyboard shortcuts. Studio appearance stays separate from the application's theme.
+
+The artboard, Graph, Timeline and Vector editors share [grid and snapping tools](docs/DesignerUserGuide.md#grids-and-precise-editing). Share a grid appearance or customize each workspace. Set independent snap intervals and attraction distance, hide the grid while keeping snapping active, or hold Shift to bypass snapping during supported gestures.
+
+## From a form to an application
+
+1. Save the design. Choose **Readable** or **Fully qualified** source and inspect **Generated C#**. Studio generates deterministic, plain C# without requiring AXAML.
+2. Use **Code > Create runnable application…** in an empty folder. Keep application logic in your handwritten partial classes and event handlers.
+3. After design changes, save and choose **Export generated C#…**. Check the destination. Regeneration protects handwritten files and detects modified generated output.
+4. Choose **Build Windows x64…**, check **Output**, then choose **Run last build**. Run uses the verified disk build. Save, export and rebuild to include further edits.
+
+The Studio host is available for x64 and x86. The in-app Build command targets x64. See [Code and applications](docs/DesignerUserGuide.md#code-and-applications) and the [developer reference](docs/AvaloniaDeveloperReference.md).
 
 ## Build and test
 
-Use the .NET 10 SDK or later on Windows. Restore QuantumDynamix.Mathematics `0.1.1-functions.1` from the approved local feed or a cache seeded from that feed. [Mathematics handoff](https://github.com/Coasterpete/QuantumDynamixLib/blob/34ffcdd2360697f156ecca13cbd78e5b9848fd74/docs/ProjectPDMathematicsHandoff.md)
+### Windows prerequisites
+
+Use PowerShell from the repository root on `avalonia-migration`. Install the .NET 10 SDK or a newer SDK that can target .NET 10. Install the **.NET 10 runtime matching each executable** you want to run, including the x86 runtime for 32-bit Studio on 64-bit Windows.
+
+Restore requires NuGet.org and **QuantumDynamix.Mathematics 0.1.1-functions.1** from the approved local NuGet feed or a cache previously populated from it. The checkout does not supply that package. Configure the feed as a NuGet source before building if the package is absent. See the [dependency graph](docs/AvaloniaArchitecture.md#dependency-graph).
+
+### Build and install locally
+
+Run either command for the desired architecture. Each creates a framework-dependent application folder.
+
+```powershell
+dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/M8Local/win-x64
+dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x86 --self-contained false -o artifacts/M8Local/win-x86
+```
+
+Open the matching folder and double-click **PD.Designer.App.exe**. To install locally elsewhere, copy the entire folder to a new location, including its DLLs, branding and third-party notices. You can create a shortcut named **PDV Studio** to the executable. Keep the checkout and SDK available for builds that reference ProjectPD controls.
+
+| Windows target | Studio executable |
+| --- | --- |
+| x64 | `artifacts\M8Local\win-x64\PD.Designer.App.exe` |
+| x86 | `artifacts\M8Local\win-x86\PD.Designer.App.exe` |
+
+### Developer checks
 
 ```powershell
 dotnet build ProjectPD.slnx -c Release
-dotnet test tests/PD.Tests/PD.Tests.csproj -c Release
-
-dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/M8-Avalonia/publish/win-x64
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M8Checkpoint/x64 --filter 'TestCategory!=GeneratedIntegration'
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M8Checkpoint/x64 --no-build --filter 'TestCategory=GeneratedIntegration'
 ```
 
-Launch `artifacts/M8-Avalonia/publish/win-x64/PD.Designer.App.exe` with the Windows x64 .NET 10 runtime. Build and publish outputs use `artifacts/` so they remain separate from the legacy `src/*/bin` outputs.
+Run the regular test command first to build the test binaries. For other configurations, change `Release` to `Debug` or replace both occurrences of `x64` in the regular command with `x86`. The separate generated application checks build and run temporary projects on Release x64.
 
-[Curve Review sample](samples/PD.Samples.CurveReview/README.md) · [Release verification and owner checklist](docs/M8AvaloniaVerification.md) · [Roadmap](ROADMAP.md) · [Native symbol maintenance](tools/NativeSymbolStorage/README.md)
+## ProjectPD architecture
 
-## Solution
+The SDK uses managed C# and .NET 10. MIT-licensed Avalonia provides desktop controls, layout and input. ProjectPD adds vector drawing commands, Skia replay and mathematical controls backed by QuantumDynamix.Mathematics. Studio and generated applications use the same control implementations. No commercial designer, account or activation is required.
 
-| Project | Responsibility |
-| --- | --- |
-| `PD.Geometry` | Binary64 splines, paths, functions and shared geometry |
-| `PD.Rendering` and `PD.Rendering.Skia` | Portable drawing commands and certified Skia replay |
-| `PD.Controls` | ProjectPD mathematical and specialized controls for Avalonia |
-| `PD.Themes` | Avalonia-based Designer appearance |
-| `PD.Designer` | Authoring model, registry, realization, transactions, and artboard |
-| `PD.Serialization` | Document codecs and deterministic C# export |
-| `PD.Designer.App` | Windows desktop Designer, file lifecycle, and build commands |
-| `PD.Samples.CurveReview` | Code-only runtime example with authored graph, timeline, and vector artwork |
-| `PD.Tests` | MSTest, CPU fidelity fixtures, Avalonia headless tests, and generated application verification |
+[Geometry](src/PD.Geometry) · [Rendering](src/PD.Rendering) · [Controls](src/PD.Controls) · [Authoring](src/PD.Designer) · [Persistence and C# generation](src/PD.Serialization) · [Studio](src/PD.Designer.App)
 
-The annotated `pd-native-final` tag preserves M7 and the original native framework, applications, screenshots, and tests. Windows is the qualified build target for this migration. Native desktop acceptance and other platforms require their own verification.
+## Development status
+
+**M8 — Avalonia stabilization and Windows qualification.** The latest completed run in each Windows configuration passed 189 tests (Debug and Release, x64 and x86). All three Release x64 generated application checks passed. A Debug x86 run failed the zero-allocation assertion before the same binaries passed on rerun. The intermittent measurement and large-form edit latency remain open. Headless checks and hidden startup do not establish [native desktop acceptance](docs/DesignerUserGuide.md#acceptance-checklist).
+
+Studio saves Avalonia forms as `.pdform` v7. Older v1–v6 documents can contain declarations with limited Avalonia equivalents. Review **Output** and save edited standalone legacy forms to a different file. Historical coverage is incomplete. The `pd-native-final` tag preserves the earlier native implementation. See [coverage reconciliation](docs/M8Qualification.md#coverage-reconciliation).
+
+**Planned M9 — Application Structure and Advanced Window Design** covers level-based window design, visual page navigation, reusable components and visual window relationships. Work awaits M8 acceptance and owner authorization. The [roadmap](ROADMAP.md) retains M10 for SDK and Windows distribution and M11 for separately authorized cross-platform qualification.

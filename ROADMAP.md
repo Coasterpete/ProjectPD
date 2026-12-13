@@ -44,7 +44,7 @@ See [Dispatcher architecture](docs/DispatcherArchitecture.md) for lifecycle, sch
 - Register the framework-dependent `PD.Samples.Windowing` executable. The sample selects the Windows backend at its entry point and uses the platform contracts for application behavior and deterministic disposal.
 - Verify window state, lifecycle, and dispatcher concurrency on Windows under Debug and Release in x64 and x86. ARM64 verification remains pending.
 
-See the [windowing sample guide](samples/PD.Samples.Windowing/README.md) and [Windows windowing](docs/WindowsWindowing.md).
+See the [windowing sample guide](https://github.com/Coasterpete/ProjectPD/blob/pd-native-final/samples/PD.Samples.Windowing/README.md) and [Windows windowing](docs/WindowsWindowing.md).
 
 ## M1.5 DPI awareness and display scaling
 
@@ -107,7 +107,7 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Add desktop controls with portable behavior, keyboard and pointer interaction, drawing templates, and inspectable accessibility semantics.
 - Add typed style setters, selectors, inheritance, scoped resources, and runtime theme replacement through the retained property system.
 - Add committed Unicode text editing with a portable clipboard service, binary64 ranges, scrolling, and single-selection lists and dropdowns.
-- Demonstrate the same controls with two opt-in appearances in the standalone gallery. [M4 Phase B architecture and verification](docs/M4ControlsAndThemes.md) · [Control gallery](samples/PD.Samples.Controls/README.md)
+- Demonstrate the same controls with two opt-in appearances in the standalone gallery. [M4 Phase B architecture and verification](docs/M4ControlsAndThemes.md) · [Control gallery](https://github.com/Coasterpete/ProjectPD/blob/pd-native-final/samples/PD.Samples.Controls/README.md)
 
 ## M4 Phase C application workspaces and advanced controls
 
@@ -158,7 +158,7 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 
 - Consolidate Designer commands, menu organization, shortcuts, preferences, appearance, and workspace management.
 - Add shareable Designer themes, independent interface scaling, clipboard authoring, improved artboard and plot navigation, and dockable Output and Generated Source. [Architecture, verification, and owner acceptance](docs/M7PhaseA.md)
-- Ship Overpass Mono as the Designer's default and document the workspace with actual Windows application captures. [PD Designer showcase](README.md#pd-designer)
+- Ship Overpass Mono as the Designer's default and document the workspace with actual Windows application captures. [Historical PD Designer gallery](https://github.com/Coasterpete/ProjectPD/blob/pd-native-final/README.md#pd-designer)
 - Make resources discoverable where they are used: double-click and placeholder activation, contextual commands, Inspector selectors, a dockable Resources browser, and graph, timeline, and vector editors docked beside the artboard. [Resource authoring](docs/M7PhaseA.md#resource-authoring-and-discovery)
 - Edit brushes visually everywhere they are used, with swatches, live preview, one Undo step per gesture, and explicit shared-brush editing. [Brush editing](docs/M7PhaseA.md#brush-editing)
 - Add fixed-width plot strokes that stay uniform under independent axis zoom, stored in `.pdform` v6 only when used. [Fixed-width strokes](docs/M7PhaseA.md#fixed-width-plot-strokes) · [Form version 6](docs/PdformV6.md)
@@ -169,13 +169,22 @@ M2 Phase D is complete. The recorded QuantumDynamixLib quadrature slowdown remai
 - Port visual authoring and code-only generation, protect existing applications and documents, and verify generated applications and the Designer on Windows. [Migration architecture](docs/AvaloniaArchitecture.md) · [Designer tutorial](docs/M5DesignerTutorial.md)
 - Refine the Avalonia Designer with scoped, customizable commands, per-user interface and hit-target preferences, and larger pointer targets across workspace and mathematical editing controls.
 - Integrate the verified shared mathematics function package with the visual Function Library, reusable picker, plot and transition resources, diagnostics, and independent C# exports. Restore resource search, exchange, and docked editing in the same refinement.
+- Share grid rendering and authored-coordinate snapping across the artboard and mathematical editors. Keep workspace appearance and navigation independent of generated applications.
+- Refine the PDV Studio shell, unified preferences, property and resource editors, layout workflows and project feedback. Include independent Studio colors and Low Contrast Dark across owned dialogs and editor workspaces. [Professional authoring guide](docs/DesignerUserGuide.md)
 - Complete owner desktop acceptance before advancing.
 
-[M8 qualification record](docs/M8Qualification.md) · **Incomplete pending acceptance.** PD Studio is the proposed future user-facing name. PD Designer remains the current product name. ProjectPD remains the repository and SDK identity.
+[M8 qualification record](docs/M8Qualification.md) · **Incomplete pending acceptance.** PDV Studio is the official product name. M8 includes the [temporary logo and Windows branding](assets/branding/README.md). ProjectPD remains the repository and SDK identity.
 
-## M9 — Professional visual application authoring
+## M9 — Application Structure and Advanced Window Design
 
-- Scope and prioritize professional authoring work with the owner after M8 acceptance.
+Planned only. Start after M8 acceptance and explicit owner authorization.
+
+- Organize window authoring into levels so authors can work on application structure, individual windows and the controls within each window.
+- Provide visual navigation between levels, windows and pages while retaining the current editing context.
+- Define reusable components and show where each component is used across windows.
+- Make window relationships visible and editable, including startup, ownership and modal or modeless behavior.
+
+Review the proposed workflows, compatibility and generated C# with the owner before implementation.
 
 ## M10 — SDK and Windows distribution
 
