@@ -10,10 +10,16 @@ internal static class AvaloniaProgram
     public static int Main(string[] args)
     {
         var builder = BuildAvaloniaApp();
-        if (args is ["--check-startup"])
+        if (args is ["--check-startup"] or ["--measure-startup"])
         {
             builder.SetupWithoutStarting();
             var window = new DesignerWindow();
+            if (args[0] == "--measure-startup")
+            {
+                // Pump the dispatcher with the window hidden, including queued layout work.
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                Avalonia.Threading.Dispatcher.UIThread.MainLoop(stop.Token);
+            }
             window.Close();
             return 0;
         }

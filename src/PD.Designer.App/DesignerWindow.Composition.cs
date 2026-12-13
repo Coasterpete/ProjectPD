@@ -39,7 +39,8 @@ internal sealed partial class DesignerWindow
                     {
                         case TextBox input: input.Text = value.Text; break;
                         case TextBlock label: label.Text = value.Text; break;
-                        case CheckBox check: check.IsChecked = value.IsChecked; break;
+                        case Avalonia.Controls.Primitives.RangeBase range: range.Value = value.Number!.Value; break;
+                        case Avalonia.Controls.Primitives.ToggleButton check: check.IsChecked = value.IsChecked; break;
                     }
                 }
             }

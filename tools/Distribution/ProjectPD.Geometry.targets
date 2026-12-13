@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <_PdMathDir>$(NuGetPackageRoot)/quantumdynamix.mathematics/0.1.1-functions.1</_PdMathDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(_PdMathDir)/LICENSE" Link="ThirdParty/QuantumDynamix.Mathematics/LICENSE"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="VerifyProjectPDMathematics" BeforeTargets="CoreCompile">
+    <GetFileHash Files="$(_PdMathDir)/quantumdynamix.mathematics.0.1.1-functions.1.nupkg" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="PdPackageHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(_PdMathDir)/lib/net10.0/QuantumDynamix.Mathematics.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="PdMathHash" />
+    </GetFileHash>
+    <Error Condition="'$(PdPackageHash)' != '0D20FD780F8312D77FB14EF786EA900F23F0D2A27EA50CA32515583FAEDBF292' or '$(PdMathHash)' != '502F15682FD029171CC9DF4F464BEE2F34BAC3ECCB9C400A469899D1800466B0'"
+           Text="Unqualified QuantumDynamix.Mathematics payload. Restore with the ProjectPD NuGet.Config and a fresh package cache." />
+  </Target>
+</Project>

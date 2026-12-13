@@ -13,7 +13,7 @@ internal sealed class DesignModel(DesignResources resources)
     internal HashSet<string> Names { get; } = new(StringComparer.Ordinal);
 
     internal static DesignModel Read(DesignDocument document, DesignControlRegistry registry, DesignResources? reusable = null,
-        DesignDocument? sharedLibrary = null)
+        DesignDocument? sharedLibrary = null, DesignModel? previous = null)
     {
         DesignDocument scoped = DesignApplicationFeatures.WithLibrary(document, sharedLibrary);
         var model = new DesignModel(reusable?.Fork(scoped) ?? new DesignResources(scoped, registry));
@@ -23,6 +23,11 @@ internal sealed class DesignModel(DesignResources resources)
             throw new DesignRejection("A design needs distinct document and window IDs and a positive client size.");
         }
 
+        if (previous != null)
+        {
+            model.Nodes.EnsureCapacity(previous.Nodes.Count);
+            model.Names.EnsureCapacity(previous.Names.Count);
+        }
         model.AddName(window.Name, required: true);
         foreach (var resource in document.Resources)
         {
@@ -103,10 +108,18 @@ internal sealed class DesignModel(DesignResources resources)
             }
             ReadHandlers(element.EventHandlers, descriptor.Events);
 
+            if (element.Children.IsEmpty) { return; }
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (DesignChild child in element.Children)
             {
-                var childSlot = child is null ? null : descriptor.Slots.FirstOrDefault(item => item.Id == child.SlotId);
+                DesignSlotDescriptor? childSlot = null;
+                if (child != null)
+                {
+                    foreach (var candidate in descriptor.Slots)
+                    {
+                        if (candidate.Id == child.SlotId) { childSlot = candidate; break; }
+                    }
+                }
                 if (childSlot is null || child!.Properties is null)
                 {
                     throw new DesignRejection($"'{descriptor.DisplayName}' does not have the requested child slot.");
@@ -259,9 +272,7 @@ internal sealed class DesignModel(DesignResources resources)
     private void AddName(string? name, bool required = false)
     {
         if (name is null && !required) { return; }
-        if (name is null || !DesignValues.IsIdentifier(name) || !Names.Add(name))
-        {
-            throw new DesignRejection($"'{name}' is reserved, invalid, or already used.");
-        }
+        if (name is null || !DesignValues.IsIdentifier(name)) { throw new DesignRejection(DesignValues.IdentifierError(name)); }
+        if (!Names.Add(name)) { throw new DesignRejection($"The name '{name}' is already used in this design."); }
     }
 }

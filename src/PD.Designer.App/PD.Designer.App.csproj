@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <SelfContained>false</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>$(PdStudioVersion)</Version>
+    <FileVersion>$(PdInstallerVersion).0</FileVersion>
+    <Company>ProjectPD</Company>
     <Product>PDV Studio</Product>
     <AssemblyTitle>PDV Studio</AssemblyTitle>
     <BrandingDir>../../assets/branding</BrandingDir>

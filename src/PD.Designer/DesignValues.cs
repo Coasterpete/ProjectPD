@@ -54,6 +54,26 @@ internal static class DesignValues
         "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ReferenceEquals", "ToString", "Finalize"
     };
 
+    internal static string IdentifierError(string? text)
+    {
+        string value = text ?? "";
+        var reason = value.Length == 0 ? "A C# name is required." :
+            ReservedNames.Contains(value) || value.StartsWith("__", StringComparison.Ordinal) ? $"'{value}' is reserved." :
+            char.IsDigit(value[0]) ? "A C# name cannot start with a digit." :
+            "Use a letter or underscore first, then letters, digits or underscores without spaces or punctuation.";
+        var suggestion = new StringBuilder();
+        bool capitalize = true;
+        foreach (char c in value)
+        {
+            if (!char.IsLetterOrDigit(c)) { capitalize = true; continue; }
+            if (suggestion.Length == 0 && char.IsDigit(c)) { suggestion.Append("View"); }
+            suggestion.Append(capitalize ? char.ToUpperInvariant(c) : c);
+            capitalize = false;
+        }
+        string name = suggestion.ToString();
+        return reason + $" Try '{(IsIdentifier(name) ? name : "MyView")}'.";
+    }
+
     internal static bool IsIdentifier(string value)
     {
         if (value.Length == 0 || ReservedNames.Contains(value) || value.StartsWith("__", StringComparison.Ordinal) ||

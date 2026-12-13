@@ -274,7 +274,7 @@ internal sealed class ApplicationProjectFiles(DesignDocumentCodec forms, CSharpA
         }
     }
 
-    private static void ValidateNames(DesignProjectDocument project, IReadOnlyDictionary<Guid, DesignDocument> documents)
+    internal static void ValidateNames(DesignProjectDocument project, IReadOnlyDictionary<Guid, DesignDocument> documents)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ProjectForms", "Startup" };
         var ids = new HashSet<Guid> { project.Id };

@@ -39,6 +39,15 @@ internal sealed partial class DesignerWindow
         ShortcutScope[] shell = [global, artboard, hierarchy, ShortcutScope.Inspector, ShortcutScope.Resources,
             ShortcutScope.GeneratedSource, ShortcutScope.TextEditing, preview];
 
+        Register("workspace.show.structure", "Show Application Structure", "Workspace", () => ShowPane("structure"),
+            [new(global, Key.A, ctrl | shift)], design);
+        Register("project.startup", "Set as startup window", "File", () => SetStartup(_session.Document.Id),
+            scopes: design, protect: true, can: () => _project != null && CanStart(_project.Manifest, _session.Document.Id));
+        Register("project.import", "Import component library…", "File", () => Run(ImportComponents),
+            scopes: design, protect: true, can: () => _project != null);
+        Register("project.export", "Export component library…", "File", () => Run(ExportComponents),
+            scopes: design, protect: true, can: () => _project?.Manifest.Forms.Any(f => f.ViewKind == DesignViewKind.Component) == true);
+        Register("resource.autoPlot", "Toggle automatic graph and timeline creation", "Resources", ToggleAutomaticPlots, scopes: design);
         Register("project.structure", "Application structure…", "File", () => Run(Structure), scopes: design, protect: true, can: () => _project != null);
         Register("view.sizes", "Preview at size and scale…", "Workspace", () => Run(SizePreview), scopes: design, protect: true);
         Register("file.new", "New form", "File", () => Run(NewForm), [new(global, Key.N, ctrl)], shell, protect: true);

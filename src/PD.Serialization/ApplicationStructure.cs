@@ -99,8 +99,9 @@ public sealed partial class DesignProjectCodec
             foreach (var value in c.Overrides)
             {
                 if (value == null || value.TargetId == Guid.Empty || !targets.Add(value.TargetId) ||
-                    (value.Text == null) == (value.IsChecked == null))
-                { throw Invalid("Choose one text or checked value per component field."); }
+                    (value.Text == null ? 0 : 1) + (value.IsChecked == null ? 0 : 1) + (value.Number == null ? 0 : 1) != 1 ||
+                    value.Number is double number && !double.IsFinite(number))
+                { throw Invalid("Choose one text, numeric or checked value per component field."); }
                 if (value.Text != null) { FormatRules.CheckText(value.Text, "$.structure.components"); }
             }
         }
@@ -173,10 +174,16 @@ public sealed partial class DesignProjectCodec
             foreach (var value in c.Overrides)
             {
                 var target = Find(c.DefinitionId, value.TargetId);
-                string property = value.Text != null ? "text" : "is-checked";
-                if ((value.Text != null ? target.TypeId is not ("pd.text-box" or "pd.text-block") : target.TypeId != "pd.check-box") ||
-                    documents[c.DefinitionId].Features.Bindings.Any(b => b.TargetId == target.Id && b.PropertyId == property))
-                { throw Invalid($"Check the component override for {target.Name ?? target.TypeId}. Choose an unbound text or check box field."); }
+                string property = value.Text != null ? "text" : value.Number != null ? "value" : "is-checked";
+                if (ComponentFields.Property(documents[c.DefinitionId], target) != property)
+                { throw Invalid($"Check the unbound {property} field for {target.Name ?? target.TypeId}."); }
+                if (value.Number is double x)
+                {
+                    double Limit(string key, double fallback) => target.Properties.TryGetValue(key, out var v)
+                        ? v is DesignLiteral<double> literal ? literal.Value : throw Invalid("Use literal component range limits.")
+                        : fallback;
+                    if (x < Limit("minimum", 0) || x > Limit("maximum", 100)) { throw Invalid("Component value is outside its range."); }
+                }
             }
         }
     }

@@ -20,7 +20,29 @@ public sealed record DesignProjectForm(Guid FormId, string DisplayName, string R
 public sealed record DesignNavigation(Guid SourceFormId, Guid TriggerId, DesignNavigationAction Action,
     Guid? DestinationId = null, Guid? HostId = null, DesignNavigationTransition Transition = DesignNavigationTransition.None,
     double DurationMilliseconds = 200, bool ShareDataContext = false, string? Command = null);
-public sealed record DesignComponentOverride(Guid TargetId, string? Text = null, bool? IsChecked = null);
+public sealed record DesignComponentOverride(Guid TargetId, string? Text = null, bool? IsChecked = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? Number { get; init; }
+}
+
+/// <summary>Instance fields are declared by the unbound value controls in a component definition.</summary>
+internal static class ComponentFields
+{
+    internal const string Declaration = "studio.componentField";
+    internal static string? Property(DesignDocument doc, DesignElement element, bool includePrivate = false)
+    {
+        if (!includePrivate && element.Metadata.GetValueOrDefault(Declaration) == "-") { return null; }
+        string? name = element.TypeId switch
+        {
+            "pd.text-box" or "pd.text-block" => "text",
+            "pd.check-box" or "pd.toggle-button" => "is-checked",
+            "pd.slider" or "pd.progress-bar" => "value",
+            _ => null
+        };
+        return doc.Features.Bindings.Any(b => b.TargetId == element.Id && b.PropertyId == name) ? null : name;
+    }
+}
 public sealed record DesignComponentInstance(Guid FormId, Guid HostId, Guid DefinitionId)
 {
     public ImmutableArray<DesignComponentOverride> Overrides { get; init; } = [];

@@ -17,6 +17,7 @@ public sealed class DesignerSession : IDisposable
 {
     private readonly Thread _owner = Thread.CurrentThread;
     private readonly EditHistory _history;
+    internal Func<DesignResourceKind, DesignResource?>? PlotFactory { get; set; }
     internal Action? EditRecorded { get; set; }
     internal Action<DesignDocument, DesignRealization, DesignDocument?, bool>? ComposeProject { get; set; }
 
@@ -141,7 +142,7 @@ public sealed class DesignerSession : IDisposable
         try
         {
             if (!TryRecover(out error)) { return false; }
-            var draft = new DesignDraft(_state, Registry);
+            var draft = new DesignDraft(_state, Registry) { PlotFactory = PlotFactory };
             long before = _revision;
             bool changed;
             try

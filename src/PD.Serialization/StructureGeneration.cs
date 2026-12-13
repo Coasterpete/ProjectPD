@@ -55,8 +55,8 @@ public sealed partial class CSharpFormGenerator
                          .SelectMany(c => c.Overrides).DistinctBy(f => f.TargetId).OrderBy(f => f.TargetId))
             {
                 var id = field.TargetId;
-                string type = field.Text != null ? "string" : "bool";
-                string property = field.Text != null ? "Text" : "IsChecked";
+                string type = field.Text != null ? "string" : field.Number != null ? "double" : "bool";
+                string property = field.Text != null ? "Text" : field.Number != null ? "Value" : "IsChecked";
                 string name = "__set" + id.ToString("N");
                 _helpers.Add(name, $"internal global::System.Action<{type}> {name} = null!;");
                 output.Line($"{name} = __value => {_byId[id].Variable}.{property} = __value;");
@@ -67,7 +67,8 @@ public sealed partial class CSharpFormGenerator
                 output.Line($"var {instance} = {Factory(c.DefinitionId)};");
                 foreach (var field in c.Overrides.OrderBy(f => f.TargetId))
                 {
-                    string literal = field.Text != null ? ValueCodec.Quote(field.Text) : field.IsChecked == true ? "true" : "false";
+                    string literal = field.Text != null ? ValueCodec.Quote(field.Text) :
+                        field.Number is double number ? number.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d" : field.IsChecked == true ? "true" : "false";
                     output.Line($"{instance}.__set{field.TargetId:N}({literal});");
                 }
                 output.Line($"{_byId[c.HostId].Variable}.Child = {instance};");

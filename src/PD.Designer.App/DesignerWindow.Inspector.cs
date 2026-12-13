@@ -353,19 +353,30 @@ internal sealed partial class DesignerWindow
             if (box.Text != accepted) { box.Text = accepted; }
             DataValidationErrors.ClearErrors(box);
         });
+        string? failure = null;
+        void ClearError()
+        {
+            if (failure != null && _status.Text == failure) { Report(""); }
+            failure = null;
+            DataValidationErrors.ClearErrors(box);
+        }
         void Publish()
         {
             if (!Designing || _refreshing) { return; }
             string current = box.Text ?? "";
-            if (string.Equals(original, current, StringComparison.Ordinal)) { DataValidationErrors.ClearErrors(box); return; }
-            if (commit(current)) { original = current; DataValidationErrors.ClearErrors(box); }
-            else { DataValidationErrors.SetErrors(box, new[] { _status.Text ?? "Invalid value" }); }
+            if (string.Equals(original, current, StringComparison.Ordinal)) { ClearError(); return; }
+            if (commit(current)) { original = current; ClearError(); }
+            else
+            {
+                failure = _status.Text ?? "Invalid value";
+                DataValidationErrors.SetErrors(box, new[] { failure });
+            }
         }
         box.LostFocus += (_, _) => Publish();
         box.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Enter) { Publish(); e.Handled = true; }
-            else if (e.Key == Avalonia.Input.Key.Escape) { box.Text = original; DataValidationErrors.ClearErrors(box); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Escape) { box.Text = original; ClearError(); e.Handled = true; }
         };
         return box;
     }

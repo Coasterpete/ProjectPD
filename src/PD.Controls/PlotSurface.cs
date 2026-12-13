@@ -91,6 +91,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
     private ControlTextServices? _labelServices;
     private TextFormat? _labelFormat;
     internal PlotFrame? Recording { get; private set; }
+    internal double LegendOffset { get; set; }
     internal PlotPresentation? Presentation { get; set; }
     internal PlotPresentationOptions? ReferencePresentation { get; set; }
     internal GridAppearance? GridAppearance { get; set; }
@@ -179,7 +180,7 @@ internal sealed class PlotSurface<T>(PdControl owner, Func<PlotViewport> readVie
         if (ReferencePresentation is not { ShowLegend: true } || owner.PdForeground is not { } ink ||
             frame.Bounds.Y - frame.Content.Y < 21) { return; }
 
-        double y = frame.Content.Y + 3;
+        double y = frame.Content.Y + 3 + LegendOffset;
         double x = frame.Bounds.X;
         var regions = ImmutableArray.CreateBuilder<(string, Rect2D)>();
         foreach (var (id, text, brush, selected, hidden) in entries)

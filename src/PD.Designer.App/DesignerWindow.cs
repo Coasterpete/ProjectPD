@@ -67,6 +67,7 @@ internal sealed partial class DesignerWindow : Window
         settingsDirectory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectPD", "Designer");
         _themeDirectory = Path.Combine(settingsDirectory, "Themes");
         _settings = new(Path.Combine(settingsDirectory, "avalonia-settings.json"));
+        _autoPlot = _settings.TryGet("autoPlot", out var auto) && auto?.ToString() == "true";
         RegisterCommands(settingsDirectory);
         var codec = new DesignDocumentCodec(_registry, _assets);
         _documents = new(codec);
@@ -125,6 +126,7 @@ internal sealed partial class DesignerWindow : Window
         Closed += (_, _) => DisposeSessions();
 
         Install(NewDocument("MainWindow"));
+        UpdateApplicationMap();
         Report("Drag a control from the toolbox onto the form.");
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -183,7 +185,8 @@ internal sealed partial class DesignerWindow : Window
         DockPanel.SetDock(search, Dock.Top);
         toolbox.Children.Add(search);
         toolbox.Children.Add(Scroll(palette));
-        var left = PaneTabs("left", ("toolbox", "Toolbox", toolbox, search), ("hierarchy", "Hierarchy", HierarchyPanel(), _hierarchy));
+        var left = PaneTabs("left", ("toolbox", "Toolbox", toolbox, search), ("hierarchy", "Hierarchy", HierarchyPanel(), _hierarchy),
+            ("structure", "App", Scroll(_applicationMap), null));
         var right = PaneTabs("right", ("inspector", "Inspector", InspectorPanel(), _propertySearch),
             ("resources", "Resources", Scroll(_resources), null));
         var bottom = PaneTabs("bottom", ("source", "Generated C#", _code, _code), ("output", "Output", _output, _output));
@@ -221,7 +224,7 @@ internal sealed partial class DesignerWindow : Window
         _menu.ItemsSource = new[]
         {
             Group("_File", "file.new", "file.open", "file.save", "file.saveAs", "file.newProject", "file.addForm",
-                "project.structure", "file.previousForm", "file.nextForm", "file.exit"),
+                "project.structure", "project.startup", "project.import", "project.export", "file.previousForm", "file.nextForm", "file.exit"),
             Group("_Edit", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.pasteInPlace", "edit.duplicate",
                 "edit.delete", "edit.rename", "edit.selectAll", "edit.selectParent", "edit.clearSelection"),
             Group("_Arrange", "arrange.align.left", "arrange.align.horizontalCenter", "arrange.align.right", "arrange.align.top",
@@ -230,12 +233,12 @@ internal sealed partial class DesignerWindow : Window
             MenuGroup("_View", Command("view.palette"), Command("view.preview"), Command("view.sizes"), Command("view.fit"), Command("view.frameSelection"),
                 Command("view.zoomIn"), Command("view.zoomOut"), Command("view.zoomActual"), Command("view.grid"), Command("view.snap"),
                 Command("view.rulers"), Command("view.guides"), Group("Workspace", "workspace.artboard", "workspace.show.toolbox",
-                    "workspace.show.hierarchy", "workspace.show.inspector", "workspace.show.resources", "workspace.show.source",
+                    "workspace.show.hierarchy", "workspace.show.structure", "workspace.show.inspector", "workspace.show.resources", "workspace.show.source",
                     "workspace.show.output", "workspace.toggle.left", "workspace.toggle.right", "workspace.toggle.bottom")),
             Group("_Code", "code.readable", "code.qualified", "code.namespace", "code.refresh", "code.copy", "code.export",
                 "application.declarations", "application.export", "application.build", "application.run"),
             Group("_Resources", "resource.manager", "resource.functionLibrary", "resource.new", "resource.import",
-                "resource.importLibrary", "resource.exportLibrary", "workspace.show.resources"),
+                "resource.autoPlot", "resource.importLibrary", "resource.exportLibrary", "workspace.show.resources"),
             Group("_Preferences", "preferences.all", "preferences.interface", "preferences.appearance", "preferences.grid.Artboard", "preferences.grid.Graph",
                 "preferences.grid.Timeline", "preferences.grid.Vector", "preferences.shortcuts", "appearance.toggle", "appearance.openTheme", "appearance.editTheme"),
             Group("_Help", "help.about")
@@ -324,6 +327,9 @@ internal sealed partial class DesignerWindow : Window
             try { candidate.ComposeProject(candidate.Document, candidate.Realization, active.Library, false); }
             catch { candidate.Dispose(); throw; }
         }
+        candidate.PlotFactory = kind => _autoPlot
+            ? new DesignResource(Guid.NewGuid(), UniqueResourceName(ResourceCatalog.DisplayName(kind)), kind, DefaultResource(kind))
+            : null;
         var surface = new DesignerSurface(candidate) { ShowLayoutGuides = true, UseDesignerKeymap = true };
         surface.ZoomChanged += () => { if (_surface == surface) { UpdateZoom(); } };
         surface.InteractionFinished += (_, _) =>
@@ -418,14 +424,17 @@ internal sealed partial class DesignerWindow : Window
             var previous = _shownRevision < 0 ? null : _shownDocument;
             bool selectionChanged = !_shownSelection.SequenceEqual(_session.SelectedIds);
             bool changed = _shownRevision != _session.DocumentRevision;
+            bool treeChanged = false;
             if (changed)
             {
+                if (previous != null && _welcome != null) { _welcome.IsVisible = false; }
                 _shownRevision = _session.DocumentRevision;
                 _shownDocument = document;
                 if (previous is null || previous.Window.Name != document.Window.Name ||
                     !SameHierarchy(previous.Window.Content, document.Window.Content))
                 {
                     RebuildHierarchy();
+                    treeChanged = true;
                 }
                 Sample("tree");
                 _sourcePending = true;
@@ -439,7 +448,8 @@ internal sealed partial class DesignerWindow : Window
                 Sample("resources");
             }
             else if (selectionChanged && Equals(_resourceFilter.SelectedItem, ResourceCatalog.SelectionFilter)) { RefreshResources(); }
-            if (changed || selectionChanged) { SelectTree(); RefreshToolbar(); }
+            if (treeChanged || selectionChanged) { SelectTree(); }
+            if (changed || selectionChanged) { RefreshToolbar(); }
             Sample("selection");
             if (changed || selectionChanged)
             {
@@ -539,6 +549,7 @@ internal sealed partial class DesignerWindow : Window
         if (edit is null || !Designing) { return false; }
         bool applied = _session.TryApply(edit, out var error);
         if (!applied && error is not null) { Report(error); }
+        else if (applied) { Report("Applied."); }
         return applied;
     }
 

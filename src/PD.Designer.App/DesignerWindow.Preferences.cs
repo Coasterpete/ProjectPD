@@ -270,7 +270,7 @@ internal sealed partial class DesignerWindow
             foreach (var id in _hiddenPanelSizes.Keys.ToArray()) { TogglePanel(id); }
             foreach (var id in _panes.Keys.ToArray())
             {
-                MovePane(id, id is "toolbox" or "hierarchy" ? "left" : id is "source" or "output" ? "bottom" : "right");
+                MovePane(id, id is "toolbox" or "hierarchy" or "structure" ? "left" : id is "source" or "output" ? "bottom" : "right");
             }
             foreach (var id in new[] { "toolbox", "inspector", "output" }) { _panes[id].Host.SelectedItem = _panes[id].Tab; }
             _work.ColumnDefinitions[0].Width = new(225);

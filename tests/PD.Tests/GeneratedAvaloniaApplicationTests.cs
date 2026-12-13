@@ -239,7 +239,11 @@ public sealed class GeneratedAvaloniaApplicationTests
     {
         using var deps = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(app, ".deps.json")));
         var names = deps.RootElement.GetProperty("libraries").EnumerateObject().Select(item => item.Name.Split('/')[0]).ToHashSet();
-        Assert.AreEqual(needsProjectPD, names.Contains("PD.Controls"));
+        if (Environment.GetEnvironmentVariable("PD_SDK_CONFIG") == null)
+        { Assert.AreEqual(needsProjectPD, names.Contains("PD.Controls")); }
+        else
+        { Assert.AreEqual(needsProjectPD, names.Contains("ProjectPD.Controls")); }
+        Assert.AreEqual(needsProjectPD, File.Exists(Path.Combine(Path.GetDirectoryName(app)!, "PD.Controls.dll")));
         Assert.AreEqual(needsProjectPD, names.Contains("QuantumDynamix.Mathematics"));
         if (needsProjectPD)
         {
@@ -269,6 +273,10 @@ public sealed class GeneratedAvaloniaApplicationTests
 
         internal IndependentExport(string record) { _record = record; }
 
+        private static string RuntimeSource(string repo) =>
+            Environment.GetEnvironmentVariable("PD_SDK_CONFIG") is string config
+                ? "-p:RestoreConfigFile=" + Path.GetFullPath(config) : "-p:ProjectPDRoot=" + repo;
+
         internal async Task<string> Build(string sourceProject, string repo)
         {
             string name = Path.GetFileNameWithoutExtension(sourceProject);
@@ -277,7 +285,7 @@ public sealed class GeneratedAvaloniaApplicationTests
             string target = Path.Combine(destination, Path.GetFileName(sourceProject));
             string output = Path.Combine(destination, "publish");
             await Dotnet(destination, name + "-build", "publish", target, "-c", "Release", "-r", "win-x64", "--self-contained", "false",
-                "-p:ProjectPDRoot=" + repo, "-o", output, "-v:m");
+                RuntimeSource(repo), "-o", output, "-v:m");
             return Path.Combine(output, name + ".exe");
         }
 
@@ -300,7 +308,7 @@ public sealed class GeneratedAvaloniaApplicationTests
                 """);
             File.WriteAllText(Path.Combine(directory, "Program.cs"), Launcher);
             await Dotnet(directory, name + "-headless", "run", "--project", project, "-c", "Release",
-                "-p:ProjectPDRoot=" + repo, "--", scenario);
+                RuntimeSource(repo), "--", scenario);
         }
 
         private static readonly string Launcher = """
@@ -332,6 +340,8 @@ public sealed class GeneratedAvaloniaApplicationTests
                     throw new Exception("Expected two independent component instances.");
                 if (visuals.OfType<CheckBox>().Count(c => c.IsChecked == true) != 1 || visuals.OfType<CheckBox>().Count(c => c.IsChecked == false) != 1)
                     throw new Exception("Expected an independent checked state per instance.");
+                if (visuals.OfType<Slider>().Count(s => s.Value == Math.PI) != 1)
+                    throw new Exception("Expected one exact numeric component override.");
                 Click("openPage");
                 var first = Page();
                 if (!Equals(((Control)first).DataContext, "local")) throw new Exception("Overwrote the page model.");
@@ -434,7 +444,12 @@ public sealed class GeneratedAvaloniaApplicationTests
             start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
             start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
             start.Environment["UseSharedCompilation"] = "false";
-            if (stage.EndsWith("-headless", StringComparison.Ordinal))
+            if (Environment.GetEnvironmentVariable("PD_SDK_CONFIG") != null)
+            {
+                start.Environment.Remove("ProjectPDRoot");
+                start.Environment["NUGET_PACKAGES"] = Path.Combine(_work.FullName, "packages");
+            }
+            else if (stage.EndsWith("-headless", StringComparison.Ordinal))
             {
                 start.Environment["NUGET_PACKAGES"] = Path.Combine(Repository(), "artifacts", "nuget");
             }

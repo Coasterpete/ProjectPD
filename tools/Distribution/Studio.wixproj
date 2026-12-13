@@ -1,0 +1,9 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>PDV-Studio-$(PdStudioVersion)-win-$(InstallerPlatform)</OutputName>
+    <DefineConstants>Payload=$(Payload);InstallerVersion=$(PdInstallerVersion);StudioVersion=$(PdStudioVersion)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="[5.0.2]" />
+  </ItemGroup>
+</Project>

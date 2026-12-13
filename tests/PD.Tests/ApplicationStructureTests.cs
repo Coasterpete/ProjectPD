@@ -29,7 +29,8 @@ public sealed class ApplicationStructureTests
         var slide = Element("pd.button", "slide");
         var main = Form("MainWindow", host, slot, second, go, next, back, forward, shared, modal, fade, slide);
         var check = Element("pd.check-box", "done");
-        var card = Form("Card", label, check);
+        var reading = Element("pd.slider", "reading");
+        var card = Form("Card", label, check, reading);
         var page = Form("FirstPage", Element("pd.text-box", "notes"));
         var sharedPage = Element("pd.button", "alsoRunShared");
         var other = Form("SecondPage", sharedPage);
@@ -43,7 +44,7 @@ public sealed class ApplicationStructureTests
                 Member(dialog) with { WindowKind = DesignWindowKind.Modal, OwnerFormId = main.Id }],
             null, new("Generated", style, DesignRuntimeTarget.Windows))
         {
-            Components = [new(main.Id, slot.Id, card.Id) { Overrides = [new(label.Id, "override"), new(check.Id, IsChecked: true)] },
+            Components = [new(main.Id, slot.Id, card.Id) { Overrides = [new(label.Id, "override"), new(check.Id, IsChecked: true), new(reading.Id) { Number = Math.PI }] },
                 new(main.Id, second.Id, card.Id)],
             Navigation = [new(main.Id, go.Id, DesignNavigationAction.Navigate, page.Id, host.Id, Command: "ReadNotes"),
                 new(main.Id, next.Id, DesignNavigationAction.Navigate, other.Id, host.Id, ShareDataContext: true),
