@@ -41,7 +41,7 @@ public static partial class ProjectForms
 
 Two controls using the same ApplicationCommand reference the same ICommand object. A form's existing command declaration belongs to its own handwritten class. For views, Opened and Closed map to Loaded and Unloaded, which can occur more than once. Window Closing supports cancellation through `WindowClosingEventArgs.Cancel`. Modal factories return a Task. For an explicit shutdown policy connect a Shutdown trigger or call the Avalonia desktop lifetime's Shutdown method from your code.
 
-Creating an application writes one handwritten constructor per member. Regenerating replaces only owned files. After adding a class to an already scaffolded application, supply a matching public partial class with a parameterless constructor calling `InitializeComponent();` and implement any new required handlers or partial properties. A fresh scaffold in an empty folder shows the signatures. Keep handwritten files outside Generated. Build math consumers with `-p:ProjectPDRoot=C:\DEV1\ProjectPD` when the checkout is outside the application tree. Generated imports select the checkout's NuGet configuration for those dependencies.
+Creating an application writes one handwritten constructor per member. Regenerating replaces only owned files. After adding a class to an already scaffolded application, supply a matching public partial class with a parameterless constructor calling `InitializeComponent();` and implement any new required handlers or partial properties. A fresh scaffold in an empty folder shows the signatures. Keep handwritten files outside Generated. For a source-based build, compile math consumers with `-p:ProjectPDRoot=C:\DEV1\ProjectPD` when the checkout is outside the application tree. Generated imports select the checkout's NuGet configuration for those dependencies.
 
 ## Read the generated C#
 
@@ -85,7 +85,7 @@ dotnet build .\MyApplication.csproj -c Release -r win-x64
 dotnet run --project .\MyApplication.csproj -c Release
 ```
 
-Projects using standard controls need the Avalonia packages. Projects using ProjectPD mathematical controls also need the runtime source checkout or an equivalent developer-managed runtime reference. An exported project outside the checkout can be built as follows.
+Projects using standard controls need the Avalonia packages. Mathematical exports outside a checkout use the [packaged runtime SDK](SDK.md). Restore with its NuGet.Config, then build with `--no-restore`. To select source projects instead, provide the checkout explicitly.
 
 ```powershell
 dotnet build .\CurveReview.csproj -c Release -r win-x64 `
@@ -93,6 +93,10 @@ dotnet build .\CurveReview.csproj -c Release -r win-x64 `
 ```
 
 For a native-era form, open the original and inspect Output for compatibility notes. Save a changed standalone design as a new file. Keep a native-era export against the pd-native-final tag and create a separate Avalonia application for migration.
+
+## Runtime plotting and component exchange
+
+[TelemetryPlot](EngineeringPlots.md) accepts ordered binary64 samples. GraphEditor continues to edit mathematical definitions. [Portable components](ComponentLibraries.md) use per-instance typed setters in the generated view class. The host constructor creates a fresh UserControl, assigns explicit overrides and sets the Border child. Fields retain element IDs even if their display names change. No library loader runs in the application.
 
 ## Function Library and plots
 

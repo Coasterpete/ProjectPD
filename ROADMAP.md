@@ -185,11 +185,16 @@ Implemented on `development/application-structure` while M8 remains open. [Imple
 - Make window relationships visible and editable, including startup, ownership and modal or modeless behavior.
 - Maintain compatible form and project reads, a verified local mathematics feed, safe generation and independent consumer verification.
 
-Owner review and native acceptance remain open. M10 and M11 remain deferred.
+Owner review and native acceptance remain open. M10 was authorized while these checks remain outstanding.
 
 ## M10 — SDK and Windows distribution
 
-- Qualify independent applications, packaging and per-architecture distributions with separate symbols.
+Implemented locally on `development/windows-distribution`. [Qualification and release gates](docs/M10Qualification.md) · [Measurements](docs/M10Performance.md)
+
+- Provide graphical x64 and x86 Windows installers, self-contained and framework-dependent ZIP editions, separate symbols and SHA-256 inventories.
+- Package the runtime SDK and verify independent consumers and generated applications.
+- Refine structure navigation, component exchange, validation and mathematical resource creation. Add engineering telemetry using the existing vector replay path.
+- Keep installer lifecycle, clean Windows, native usability, historical parity and intermittent x86 allocation checks open. Owner review precedes publication. No release has been published.
 
 ## M11 — Cross-platform qualification
 

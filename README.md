@@ -8,7 +8,9 @@
 
 [User guide](docs/DesignerUserGuide.md) · [Tutorial](docs/M5DesignerTutorial.md) · [Build and test](#build-and-test) · [Architecture](docs/AvaloniaArchitecture.md) · [Roadmap](ROADMAP.md)
 
-> **[M9 is ready for owner review](docs/M9Qualification.md).** Windows development builds are available for x64 and x86. [M8 qualification](docs/M8Qualification.md) remains open for native desktop acceptance and historical compatibility review.
+**[M10 Windows prerelease candidate](docs/M10Qualification.md)** · [Install Studio](docs/WindowsDistribution.md) · [Use the runtime SDK](docs/SDK.md) · [Exchange components](docs/ComponentLibraries.md) · [Plot live data](docs/EngineeringPlots.md)
+
+The local alpha is for owner evaluation. M8 and M9 native acceptance, installer lifecycle and clean-machine checks remain open.
 
 ## Use PDV Studio
 
@@ -49,41 +51,36 @@ The Studio host is available for x64 and x86. The in-app Build command targets x
 
 ### Windows prerequisites
 
-Use PowerShell from the repository root on `development/application-structure`. Install the .NET 10 SDK or a newer SDK that can target .NET 10. Install the **.NET 10 runtime matching each executable** you want to run, including the x86 runtime for 32-bit Studio on 64-bit Windows.
+Use PowerShell from the repository root on `development/windows-distribution`. Install the .NET 10 SDK or a newer SDK that can target .NET 10. Framework-dependent builds need a matching .NET 10 runtime, including the x86 runtime for 32-bit Studio. The portable ZIPs and installers include the runtime.
 
 [NuGet.Config](NuGet.Config) selects the [qualified mathematics archive](third_party/Mathematics/README.md) and NuGet.org. The checkout uses its own cache under `artifacts/nuget`. No developer feed or QuantumDynamixLib checkout is needed. Leave `NUGET_PACKAGES` unset to use this cache. The build checks both hashes.
 
-On another Windows computer, clone a repository that contains the M9 commits. This development branch is local until the owner shares it. For a transfer from the development computer, enter the path of the accessible Git repository when prompted.
+On another Windows computer, clone a repository that contains the M10 commits. This development branch is local until the owner shares it. For a transfer from the development computer, enter the path of the accessible Git repository when prompted.
 
 ```powershell
 $repository = Read-Host 'Repository path or URL'
-git clone --branch development/application-structure $repository ProjectPD
+git clone --branch development/windows-distribution $repository ProjectPD
 Set-Location ProjectPD
 dotnet build ProjectPD.slnx -c Release
 ```
 
 ### Build and install locally
 
-Run either command for the desired architecture. Each creates a framework-dependent application folder.
+From the repository root with PowerShell 7.4 or later, use a fresh output directory. The build creates both Windows architectures and a versioned runtime SDK. Keep existing packages immutable. See the [Windows distribution guide](docs/WindowsDistribution.md) for verification.
 
 ```powershell
-dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x64 --self-contained false -o artifacts/M9/win-x64
-dotnet publish src/PD.Designer.App/PD.Designer.App.csproj -c Release -r win-x86 --self-contained false -o artifacts/M9/win-x86
+pwsh -File tools/Distribution/Build.ps1
+.\artifacts\M10\release\win-x64\portable\PDV.Studio.exe
 ```
 
-Open the matching folder and double-click **PD.Designer.App.exe**. To install locally elsewhere, copy the entire folder to a new location, including its DLLs, branding and third-party notices. You can create a shortcut named **PDV Studio** to the executable. Keep the checkout and SDK available for builds that reference ProjectPD controls.
-
-| Windows target | Studio executable |
-| --- | --- |
-| x64 | `artifacts\M9\win-x64\PD.Designer.App.exe` |
-| x86 | `artifacts\M9\win-x86\PD.Designer.App.exe` |
+Use `win-x86` in the path for the 32-bit edition. The **downloads** folder contains installers, portable and framework-dependent ZIPs, the SDK archive and SHA256SUMS. A plain `dotnet build` still produces PD.Designer.App.
 
 ### Developer checks
 
 ```powershell
 dotnet build ProjectPD.slnx -c Release
-dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M9/build/x64 --filter 'TestCategory!=GeneratedIntegration'
-dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M9/build/x64 --no-build --filter 'TestCategory=GeneratedIntegration'
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M10/build/x64 --filter 'TestCategory!=GeneratedIntegration'
+dotnet test tests/PD.Tests -c Release -r win-x64 --artifacts-path artifacts/M10/build/x64 --no-build --filter 'TestCategory=GeneratedIntegration'
 ```
 
 Run the regular test command first to build the test binaries. For other configurations, change `Release` to `Debug` or replace both occurrences of `x64` in the regular command with `x86`. The separate generated application checks build and run temporary projects on Release x64.
@@ -100,4 +97,6 @@ The SDK uses managed C# and .NET 10. MIT-licensed Avalonia provides desktop cont
 
 Studio saves Avalonia forms as `.pdform` v7. Older v1–v6 documents can contain declarations with limited Avalonia equivalents. Review **Output** and save edited standalone legacy forms to a different file. Historical coverage is incomplete. The `pd-native-final` tag preserves the earlier native implementation. See [coverage reconciliation](docs/M8Qualification.md#coverage-reconciliation).
 
-**M9 — Application Structure and Advanced Window Design** adds the [Structure workspace](docs/DesignerUserGuide.md#application-structure), nested editing, page and component composition, project commands and responsive preview. See the [implementation and qualification record](docs/M9Qualification.md). The [roadmap](ROADMAP.md) retains M10 for SDK and Windows distribution and M11 for separately authorized cross-platform qualification.
+**M9 — Application Structure and Advanced Window Design** adds the [Structure workspace](docs/DesignerUserGuide.md#application-structure), nested editing, page and component composition, project commands and responsive preview. See the [implementation and qualification record](docs/M9Qualification.md). The [roadmap](ROADMAP.md) retains M11 for separately authorized cross-platform qualification.
+
+**M10 — Windows distribution and SDK.** Studio adds the dockable App pane, typed component overrides, component exchange and optional plot creation. ProjectPD.Controls adds a UI-thread telemetry plot. Read the [qualification report](docs/M10Qualification.md) before using these unsigned builds. The existing screenshots illustrate earlier Studio builds.
