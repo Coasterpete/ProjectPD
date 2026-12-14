@@ -1,16 +1,16 @@
 # PDV Studio user guide
 
-This guide covers the [M9 Structure workspace](#application-structure) and the M8 interface and grid refinements. **Desktop acceptance is pending.** The procedures below describe what to try and what to check. Use disposable copies of designs and a separate empty application folder. Keep a copy of your keymap and note your interface settings before testing.
+This guide covers [Application Structure](#application-structure), component exchange and Studio workspace preferences. **Desktop acceptance is pending.** The procedures below describe what to try and what to check. Use disposable copies of designs and a separate empty application folder. Keep a copy of your keymap and note your interface settings before testing.
 
 [Start and navigate](#start-and-navigate) · [Application structure](#application-structure) · [Files and projects](#files-and-projects) · [Design and arrange](#design-and-arrange) · [Preferences](#preferences) · [Inspector](#inspector) · [Resources](#resources) · [Functions](#functions) · [Docked editors](#docked-editors) · [Code and applications](#code-and-applications) · [Acceptance checklist](#acceptance-checklist)
 
 ## Start and navigate
 
-These local builds are ignored by Git. For a fresh checkout, follow the [build instructions](../README.md#build-and-test) and use the resulting output path. From `C:\DEV1\ProjectPD`, launch one of the M9 builds with its matching Windows .NET 10 runtime. Run the other separately. Omit `--check-startup`, which closes the window.
+These local builds are ignored by Git. For a fresh checkout, follow the [build instructions](../README.md#build-and-test) and use the resulting output path. From `C:\DEV1\ProjectPD`, launch one of the self-contained M10 builds. See [Windows setup](WindowsDistribution.md) for other editions. Run the other separately. Omit `--check-startup`, which closes the window.
 
 ```powershell
-.\artifacts\M9\win-x64\PD.Designer.App.exe
-.\artifacts\M9\win-x86\PD.Designer.App.exe
+.\artifacts\M10\release\win-x64\portable\PDV.Studio.exe
+.\artifacts\M10\release\win-x86\portable\PDV.Studio.exe
 ```
 
 The title shows the window name, an asterisk for unsaved changes, and **PDV Studio**. On a blank launch, check the welcome logo and choose **Dismiss**. Open **Help > About PDV Studio** to see the logo and version. Start on the central 740 × 550 **MainWindow** Canvas. Read the bottom status message after each operation. Open **View > Workspace > Show Output** for compatibility notes, exceptions and build output. A later operation can replace the message.
@@ -59,6 +59,10 @@ Right-click a pane tab and choose **Move pane to left**, **Move pane to right** 
 
 ## Application structure
 
+Press **Ctrl+Shift+A** or choose **View → Workspace → Show Application Structure**. The **App** tab can move between panels from its tab menu. Select a window, dialog, page or component to edit it. Bold marks the active design. The star marks startup. Follow owner or definition links, or choose **Shared resources…**. Right-click an independent window and choose **Set as startup window**. The File menu command applies to the active design. Change startup before assigning its old window an owner.
+
+Use **File → Export component library…** and **Import component library…** to [exchange components](ComponentLibraries.md). Under **Resources**, **Toggle automatic graph and timeline creation** switches future placements between blank and preassigned. Studio reports the new state and remembers it. A single Undo removes both the new editor and its automatically created resource. A placed editor can also use **Create and assign…** in Inspector. Double-click an assigned plot to edit it. Welcome dismisses on a design change or opening or creating a document.
+
 Create or open an application project under **File**. Choose **Structure** on the toolbar or **File → Application structure…**. The left side groups windows, pages and the component library. Click any name, owner, destination, component count or resource consumer to switch designs. **Design this…** returns to the active artboard. Studio retains each open design's selection and camera. Apply each change before switching. **Done** closes the workspace. Use Ctrl+S to write the project.
 
 - **Windows**. Type a unique C# class name and choose **+ Window**. Select Independent, Owned (modeless) or Modal. Choose its owner for the latter two. Only an independent window can be startup. Check **Make startup window** on the desired one. Set the shutdown mode and choose **Apply window and application**. Explicit shutdown requires a Shutdown action or handwritten lifetime call.
@@ -66,7 +70,7 @@ Create or open an application project under **File**. Choose **Structure** on th
 - **Opening**. On the owner, add a Button or an actionable MenuItem. In Structure choose the trigger, OpenWindow and its destination, then **Connect or replace action**. Assign CloseWindow on the child or use its close decoration. Ownership alone does not display the child.
 - **Pages**. Choose **+ Page**, design its controls and set the page lifetime. Add an empty Border on the source design and a button for each destination. In Structure choose the trigger, Navigate, destination and page host. Choose None, Fade or Slide and enter milliseconds. Connect Back and Forward triggers to the same host. In Preview try both directions. A persistent page retains its controls within the host. A transient content page is recreated on return. Check **Share source DataContext** for inherited state. A separate page can supply its own model in handwritten code.
 - **Tabs**. Use an empty TabControl as the page host. Navigation creates a tab or selects the existing destination. Back and Forward select neighboring tabs. Reopening a transient destination replaces its content. Tab selection uses Avalonia's tab presentation. Content transitions apply to Border hosts.
-- **Components**. Create a definition with **+ Component** or enter a name and choose **Copy design as component** to start from the active control tree. The original remains independent. Window properties, window callbacks and open/close actions belong to windows. On the consumer, add an empty Border per instance. In Structure pick the Border and definition. Check **Override** beside each unbound TextBox, TextBlock or CheckBox you want to change. Enter the text or choose the checked state, then **Place or replace component**. Clear an override and apply again to follow the definition. Size, placement and inherited appearance come from each host and its parent layout. Edit the definition once and revisit its consumers. **Detach** frees a host. Remove links before deleting triggers, hosts or override targets.
+- **Components**. Create a definition with **+ Component** or enter a name and choose **Copy design as component** to start from the active control tree. The original remains independent. Window properties, window callbacks and open/close actions belong to windows. On the consumer, add an empty Border per instance. In Structure pick the Border and definition. Check **Override** beside each unbound TextBox, TextBlock, CheckBox, ToggleButton, Slider or ProgressBar you want to change. Enter text, choose the checked state or enter an in-range value, then **Place or replace component**. Clear an override and apply again to follow the definition. Size, placement and inherited appearance come from each host and its parent layout. Edit the definition once and revisit its consumers. **Detach** frees a host. Remove links before deleting triggers, hosts or override targets.
 - **Commands and events**. Select ApplicationCommand, enter a C# name and connect. Reuse the name on other windows or pages. For page navigation, buttons and menu items with the same optional command name and matching settings on one view share a command. Application startup and exit names identify optional methods on the generated ProjectForms partial class. See the [C# example](AvaloniaDeveloperReference.md#application-structure-in-c).
 - **Resources**. Choose **Shared resources…** for the Resource Manager. Copying a local entry includes its local dependencies with fresh identities. Use the project copy in each consuming design, then assign it. Structure shows direct consumers. Editing a shared entry validates the participating documents. A broken link blocks publication.
 
@@ -374,7 +378,7 @@ Use the top **Code** menu. **View > Workspace > Show Generated C#** reveals a re
 1. Save the design first. For a standalone form, **Export generated C#…** prompts for a folder unless a build project path is already remembered, in which case it uses that project's directory. Creating a standalone application also writes a design copy. Continue editing the intended design file.
 2. Projects export all forms to the manifest's output directory (new default `Generated`). With a remembered build path and no manifest ExistingProjectPath, export uses `Generated` beside the selected C# project. **Create runnable application…** sets the build path. Build can also set it. **Check the target before exporting**, especially after building an unrelated external project. New/open resets the remembered build path and result.
 3. In the application folder inspect `Program.cs`, the project file and handwritten partials separately from generated files. Add a harmless comment to a handwritten file in your test copy. Change a design value, Save, **Export generated C#…** and compare. A new handler declared after scaffolding can require a handwritten method. For a new member added after scaffolding, [add its handwritten constructor](AvaloniaDeveloperReference.md#application-structure-in-c). Investigate ownership or external-change conflicts before continuing.
-4. Build uses the remembered project, otherwise the manifest's existing project path if present, otherwise the picker. Only build trusted projects. MSBuild can run project-defined code. Designer requests Release win-x64 even from the x86 shell, under `bin/ProjectPD-Designer/<unique ID>`. It expects one matching executable/runtime configuration and the right architecture. ProjectPD-dependent projects may require checkout discovery. Inspect the build log.
+4. Build uses the remembered project, otherwise the manifest's existing project path if present, otherwise the picker. Only build trusted projects. MSBuild can run project-defined code. Designer requests Release win-x64 even from the x86 shell, under `bin/ProjectPD-Designer/<unique ID>`. It expects one matching executable/runtime configuration and the right architecture. For mathematical exports outside the checkout, configure the [SDK feed](SDK.md). Inspect the build log.
 5. Run starts the last verified disk output. Unsaved or unexported design changes need not invalidate that output. Repeat **Save → Export generated C#… → Build Windows x64… → Run last build** after edits. There is no combined regenerate/build/run action.
 
 ### Implemented capabilities without a direct shell control
@@ -385,6 +389,10 @@ Use the top **Code** menu. **View > Workspace > Show Generated C#** reveals a re
 * Plot models support more geometry, sampling options and partition data than the toolbar exposes. Vector tangent links apply to adjacent cubic segments. Other geometry retains its own editing rules. The shell offers the controls described above. A compatibility note, stored declaration or keymap listing alone does not establish corresponding runtime behavior.
 
 ## Acceptance checklist
+
+### Windows prerelease
+
+Use the [installation checklist](WindowsDistribution.md) in an isolated Windows environment. Exercise the App tab on all three panels. Switch by owner, instance and definition, undo a startup change and reopen after saving. Check automatic and manual resource creation, identifier suggestions and error clearing. Import a small library in a different project, then try a duplicate import. Edit a definition and confirm that explicit zero, false and empty text stay distinct from defaults. Run the SDK example separately and compare its measurements with the source samples.
 
 ### Studio refinement
 

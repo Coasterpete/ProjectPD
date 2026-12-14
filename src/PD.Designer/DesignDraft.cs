@@ -191,6 +191,8 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
         };
     }
 
+    internal Func<DesignResourceKind, DesignResource?>? PlotFactory { get; init; }
+
     private void Place(DesignEdit.Place edit)
     {
         var descriptor = registry.Get(edit.TypeId);
@@ -198,6 +200,12 @@ internal sealed class DesignDraft(DesignState original, DesignControlRegistry re
         var template = descriptor.CreateInitialTemplate?.Invoke() ?? BuiltInDesignControls.Empty(edit.TypeId);
         if (template.TypeId != edit.TypeId) { throw new DesignRejection("The template type does not match the descriptor."); }
 
+        if (edit.TypeId is "pd.graph-editor" or "pd.timeline-editor" && template.PlotResourceId == null &&
+            PlotFactory?.Invoke(edit.TypeId == "pd.graph-editor" ? DesignResourceKind.Graph : DesignResourceKind.Timeline) is { } resource)
+        {
+            Apply(new DesignEdit.SetResourceEntry(resource));
+            template = template with { PlotResourceId = resource.Id };
+        }
         var properties = template.Properties;
         if (slot.Layout == DesignLayoutKind.Canvas && descriptor.InitialCanvasSize is { } size)
         {

@@ -30,6 +30,7 @@ internal sealed partial class DesignerWindow
         } });
         body.Children.Add(feedback);
         body.Children.Add(grid);
+        name.TextChanged += (_, _) => feedback.Text = "";
         Render();
         await dialog.ShowDialog(this);
         if (resources) { await OpenResourceManager(); }
@@ -44,8 +45,9 @@ internal sealed partial class DesignerWindow
         {
             string type = name.Text?.Trim() ?? "";
             SyncProject(project);
-            if (!DesignValues.IsIdentifier(type) || project.Documents.Values.Any(d => d.Window.Name.Equals(type, StringComparison.OrdinalIgnoreCase)))
-            { throw new ArgumentException("Enter a unique C# class name."); }
+            if (!DesignValues.IsIdentifier(type)) { throw new ArgumentException(DesignValues.IdentifierError(type)); }
+            if (project.Documents.Values.Any(d => d.Window.Name.Equals(type, StringComparison.OrdinalIgnoreCase)))
+            { throw new ArgumentException("A design already uses this C# class name."); }
             var doc = NewDocument(type);
             if (copy)
             {
@@ -85,7 +87,10 @@ internal sealed partial class DesignerWindow
             }
             _projectDirty = true;
             RefreshForms();
-            SwitchForm(doc.Id);
+            MarkActive(doc.Id);
+            _refreshing = true;
+            _forms.SelectedItem = form;
+            _refreshing = false;
             name.Text = "";
         });
 
@@ -161,15 +166,28 @@ internal sealed partial class DesignerWindow
             void Commit(DesignProjectDocument candidate) => Attempt(() => ChangeStructure(candidate));
             if (current.ViewKind == DesignViewKind.Window)
             {
-                var role = Choice("Window type", Enum.GetValues<DesignWindowKind>(), current.WindowKind);
-                var owner = OptionsFor("Owner", [(Guid.Empty, "None"), .. p.Forms.Where(f => f.ViewKind == DesignViewKind.Window && f.FormId != id)
+                bool CanOwn(DesignProjectForm possible)
+                {
+                    if (possible.ViewKind != DesignViewKind.Window) { return false; }
+                    while (possible.FormId != id)
+                    {
+                        if (possible.OwnerFormId is not Guid parent) { return true; }
+                        possible = p.Forms.Single(f => f.FormId == parent);
+                    }
+                    return false;
+                }
+                var owners = p.Forms.Where(CanOwn).ToArray();
+                bool fixedRole = id == p.StartupFormId || owners.Length == 0;
+                var role = Choice("Window type", fixedRole ? [DesignWindowKind.Independent] : Enum.GetValues<DesignWindowKind>(), current.WindowKind);
+                role.IsEnabled = !fixedRole;
+                var owner = OptionsFor("Owner", [(Guid.Empty, "None"), .. owners
                     .Select(f => (f.FormId, f.DisplayName))], current.OwnerFormId);
                 var startup = new CheckBox { Content = "Make startup window", IsChecked = p.StartupFormId == id };
                 editor.Children.Add(startup);
                 var shutdown = Choice("Shutdown", Enum.GetValues<DesignShutdownPolicy>(), p.ShutdownPolicy);
                 var start = Input("Optional application startup method", p.StartupHandler);
                 var exit = Input("Optional application exit method", p.ExitHandler);
-                editor.Children.Add(ActionButton("Apply window and application", () =>
+                var applyWindow = ActionButton("Apply window and application", () =>
                 {
                     var kind = (DesignWindowKind)role.SelectedItem!;
                     Commit(p with
@@ -179,7 +197,28 @@ internal sealed partial class DesignerWindow
                         ShutdownPolicy = (DesignShutdownPolicy)shutdown.SelectedItem!,
                         StartupHandler = Clean(start), ExitHandler = Clean(exit)
                     });
-                }));
+                });
+                editor.Children.Add(applyWindow);
+                void UpdateRole()
+                {
+                    bool independent = role.SelectedItem is DesignWindowKind.Independent;
+                    owner.IsEnabled = !independent;
+                    startup.IsEnabled = independent && p.StartupFormId != id;
+                    if (!independent) { startup.IsChecked = false; }
+                    var issue = new[] { Clean(start), Clean(exit) }.FirstOrDefault(s => s != null && !DesignValues.IsIdentifier(s));
+                    Guid? parent = Value(owner);
+                    string error = issue != null ? DesignValues.IdentifierError(issue) :
+                        !independent && parent == null ? "Select an owner for this window." :
+                        !independent && p.Navigation.Any(n => n.DestinationId == id && n.SourceFormId != parent)
+                            ? "Disconnect opening actions from other owners first." : "";
+                    applyWindow.IsEnabled = error.Length == 0;
+                    feedback.Text = error;
+                }
+                role.SelectionChanged += (_, _) => UpdateRole();
+                owner.SelectionChanged += (_, _) => UpdateRole();
+                start.TextChanged += (_, _) => UpdateRole();
+                exit.TextChanged += (_, _) => UpdateRole();
+                UpdateRole();
                 var features = _session.Document.Features;
                 var placement = Choice("Startup position", Enum.GetValues<WindowStartupPlacement>(), features.StartupPlacement);
                 editor.Children.Add(ActionButton("Apply position", () => Attempt(() => SetFeatures(features with
@@ -201,6 +240,35 @@ internal sealed partial class DesignerWindow
             var elements = _session.Realization.Model.Nodes.Values.Select(n => n.Element).ToArray();
             string Label(DesignElement e) => (e.Name ?? _registry.Get(e.TypeId).DisplayName) + " · " + e.Id.ToString("N")[..6];
             Guid selected = _session.SelectedIds.FirstOrDefault();
+            if (current.ViewKind == DesignViewKind.Component)
+            {
+                if (_session.Document.Window.Content?.Metadata.GetValueOrDefault("studio.libraryVersion") is string version)
+                { editor.Children.Add(Heading("Imported from library " + version)); }
+                editor.Children.Add(Heading("Instance properties"));
+                foreach (var field in elements)
+                {
+                    string? property = ComponentFields.Property(_session.Document, field, includePrivate: true);
+                    if (property == null) { continue; }
+                    var alias = field.Metadata.GetValueOrDefault(ComponentFields.Declaration);
+                    var expose = new CheckBox { Content = Label(field) + " · " + property, IsChecked = alias != "-" };
+                    var input = new TextBox { PlaceholderText = "Optional property name", Text = alias == "-" ? "" : alias, Width = 200 };
+                    input.IsEnabled = expose.IsChecked == true;
+                    expose.IsCheckedChanged += (_, _) => input.IsEnabled = expose.IsChecked == true;
+                    var save = ActionButton("Apply", () => Attempt(() =>
+                    {
+                        string? name = expose.IsChecked == true ? Clean(input) : "-";
+                        if (name != null && expose.IsChecked == true)
+                        {
+                            if (!DesignValues.IsIdentifier(name)) { throw new ArgumentException(DesignValues.IdentifierError(name)); }
+                            if (elements.Any(e => e.Id != field.Id && (e.Metadata.GetValueOrDefault(ComponentFields.Declaration) ?? e.Name) == name))
+                            { throw new ArgumentException("Another component property uses this name."); }
+                        }
+                        if (!_session.TryApply(new DesignEdit.SetMetadata(field.Id, ComponentFields.Declaration, name), out var error))
+                        { throw new InvalidOperationException(error); }
+                    }));
+                    editor.Children.Add(new WrapPanel { ItemSpacing = 6, Children = { expose, input, save } });
+                }
+            }
             var triggers = elements.Where(e => e.TypeId is "pd.button" or "pd.menu-item").ToArray();
             var hosts = elements.Where(e => e.TypeId is "pd.border" or "pd.tab-control" && e.Children.IsEmpty).ToArray();
             editor.Children.Add(Heading("Navigation and window actions"));
@@ -212,7 +280,8 @@ internal sealed partial class DesignerWindow
             if (triggers.Length > 0)
             {
                 var trigger = OptionsFor("Trigger", [.. triggers.Select(e => (e.Id, Label(e)))], selected);
-                var action = Choice("Action", Enum.GetValues<DesignNavigationAction>(), DesignNavigationAction.Navigate);
+                var action = Choice("Action", Enum.GetValues<DesignNavigationAction>().Where(a =>
+                    current.ViewKind == DesignViewKind.Window || a is not (DesignNavigationAction.OpenWindow or DesignNavigationAction.CloseWindow)).ToArray(), DesignNavigationAction.Navigate);
                 var destination = OptionsFor("Destination", [.. p.Forms.Where(f => f.ViewKind != DesignViewKind.Component)
                     .OrderByDescending(f => f.ViewKind).Select(f => (f.FormId, f.DisplayName))], null);
                 var host = OptionsFor("Page host", [.. hosts.Select(e => (e.Id, Label(e)))], null);
@@ -221,6 +290,21 @@ internal sealed partial class DesignerWindow
                 var share = new CheckBox { Content = "Share source DataContext" };
                 editor.Children.Add(share);
                 var command = Input("Command name (required for ApplicationCommand)", null);
+                void UpdateAction()
+                {
+                    var kind = (DesignNavigationAction)action.SelectedItem!;
+                    bool page = kind is DesignNavigationAction.Navigate or DesignNavigationAction.Back or DesignNavigationAction.Forward;
+                    destination.IsEnabled = share.IsEnabled = kind is DesignNavigationAction.Navigate or DesignNavigationAction.OpenWindow;
+                    host.IsEnabled = effect.IsEnabled = duration.IsEnabled = page;
+                    var choices = p.Forms.Where(f => page ? f.ViewKind == DesignViewKind.Page :
+                        f.ViewKind == DesignViewKind.Window && (f.OwnerFormId == null || f.OwnerFormId == id))
+                        .Select(f => (f.FormId, f.DisplayName)).ToArray();
+                    destination.Tag = choices;
+                    destination.ItemsSource = choices.Select(c => c.DisplayName).ToArray();
+                    destination.SelectedIndex = choices.Length == 0 ? -1 : 0;
+                }
+                action.SelectionChanged += (_, _) => UpdateAction();
+                UpdateAction();
                 void LoadRoute()
                 {
                     var route = p.Navigation.FirstOrDefault(n => n.SourceFormId == id && n.TriggerId == Value(trigger));
@@ -232,6 +316,7 @@ internal sealed partial class DesignerWindow
                     share.IsChecked = route?.ShareDataContext == true;
                     command.Text = route?.Command;
                 }
+                command.TextChanged += (_, _) => feedback.Text = "";
                 trigger.SelectionChanged += (_, _) => LoadRoute();
                 LoadRoute();
                 var reusable = p.Navigation.Where(n => n.Action == DesignNavigationAction.ApplicationCommand)
@@ -246,7 +331,8 @@ internal sealed partial class DesignerWindow
                 }
                 editor.Children.Add(ActionButton("Connect or replace action", () =>
                 {
-                    if (!TryNumber(duration.Text, out var time)) { feedback.Text = "Enter a duration in milliseconds."; return; }
+                    if (Clean(command) is string cmd && !DesignValues.IsIdentifier(cmd)) { feedback.Text = DesignValues.IdentifierError(cmd); return; }
+                    if (!TryNumber(duration.IsEnabled ? duration.Text : "200", out var time)) { feedback.Text = "Enter a duration in milliseconds."; return; }
                     var kind = (DesignNavigationAction)action.SelectedItem!;
                     bool opens = kind is DesignNavigationAction.Navigate or DesignNavigationAction.OpenWindow;
                     bool page = kind is DesignNavigationAction.Navigate or DesignNavigationAction.Back or DesignNavigationAction.Forward;
@@ -291,14 +377,19 @@ internal sealed partial class DesignerWindow
                     var doc = project.Documents[key];
                     void Visit(DesignElement e)
                     {
-                        bool check = e.TypeId == "pd.check-box";
-                        if ((check || e.TypeId is "pd.text-box" or "pd.text-block") &&
-                            !doc.Features.Bindings.Any(b => b.TargetId == e.Id && b.PropertyId == (check ? "is-checked" : "text")))
+                        if (ComponentFields.Property(doc, e) is { } property)
                         {
                             var value = values.GetValueOrDefault(e.Id);
-                            var use = new CheckBox { Content = "Override " + Label(e), IsChecked = value != null };
+                            var use = new CheckBox { Content = "Override " + (e.Metadata.GetValueOrDefault(ComponentFields.Declaration) ?? Label(e)), IsChecked = value != null };
                             var row = new WrapPanel { ItemSpacing = 8, Children = { use } };
-                            if (check)
+                            if (property == "value")
+                            {
+                                var input = new TextBox { Text = value?.Number?.ToString("R", CultureInfo.InvariantCulture), PlaceholderText = "Value", Width = 140 };
+                                row.Children.Add(input);
+                                readers.Add(() => use.IsChecked != true ? null : TryNumber(input.Text, out double x)
+                                    ? new(e.Id) { Number = x } : throw new ArgumentException("Enter a finite component value."));
+                            }
+                            else if (property == "is-checked")
                             {
                                 var toggle = new CheckBox { Content = "Checked", IsChecked = value?.IsChecked ?? false };
                                 row.Children.Add(toggle);
@@ -325,12 +416,12 @@ internal sealed partial class DesignerWindow
                 }
                 host.SelectionChanged += (_, _) => LoadInstance();
                 LoadInstance();
-                editor.Children.Add(ActionButton("Place or replace component", () =>
+                editor.Children.Add(ActionButton("Place or replace component", () => Attempt(() =>
                 {
                     var link = new DesignComponentInstance(id, Value(host)!.Value, Value(definition)!.Value)
                     { Overrides = [.. readers.Select(read => read()).OfType<DesignComponentOverride>()] };
-                    Commit(p with { Components = p.Components.RemoveAll(c => c.FormId == id && c.HostId == link.HostId).Add(link) });
-                }));
+                    ChangeStructure(p with { Components = p.Components.RemoveAll(c => c.FormId == id && c.HostId == link.HostId).Add(link) });
+                })));
             }
             else { editor.Children.Add(Heading("Add an empty Border and a component definition.")); }
         }

@@ -60,9 +60,13 @@ Use **Preferences > Interface** to set interface scale and font size, choose Com
 4. Use **Export generated C#** to regenerate after design changes. Add the new members shown in generated diagnostics when you change declarations after scaffolding. The Designer protects existing handwritten files and checks generated-file ownership before replacing files.
 5. Choose **Build Windows x64**. Review **Output**, then choose **Run last build**. The same project also builds from the .NET SDK without the Designer.
 
-For more than one window, create a `.pdproject`, add forms, and use the form selector. **Create runnable application** exports the startup form and its related windows as one project. The generated `ProjectForms` class exposes creation and owner/modal helpers for relationships declared in the project file.
+For more than one window, create a `.pdproject`, add forms, and press **Ctrl+Shift+A** for the docked App pane. Right-click a second independent window and choose **Set as startup window**. Notice how the startup indicator changes. Undo, then compare `ProjectForms.CreateStartup()` in each generated version. **Create runnable application** exports the startup form and its related windows as one project. The generated `ProjectForms` class exposes creation and owner/modal helpers for relationships declared in the project file.
 
 To define application shortcuts, select the form and use **Edit application declarations**. Supported declarations generate Avalonia `KeyBinding` entries that call application commands. Designer shortcut preferences belong to the editor session and profile.
+
+## Try a reusable control
+
+Create a component containing a Slider, then place the definition in two empty Borders. Override the value on one instance. Read the generated setter and locate the two constructor calls. Each call creates a different object. The assigned double belongs to one instance. See [component libraries](ComponentLibraries.md) to move the definition into a second project and [the SDK guide](SDK.md) to build a mathematical export away from the checkout.
 
 ## Open an older design
 

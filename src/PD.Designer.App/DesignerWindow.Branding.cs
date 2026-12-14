@@ -6,6 +6,10 @@ namespace PD.Designer.App;
 
 internal sealed partial class DesignerWindow
 {
+    private static string StudioVersion => System.Reflection.CustomAttributeExtensions
+        .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DesignerWindow).Assembly)!
+        .InformationalVersion.Split('+')[0];
+
     private readonly Avalonia.Media.Imaging.Bitmap _logo;
 
     private Image StudioLogo(double size) => new()
@@ -47,7 +51,7 @@ internal sealed partial class DesignerWindow
         panel.Children.Add(StudioLogo(128));
         panel.Children.Add(new TextBlock
         {
-            Text = $"PDV Studio {typeof(DesignerWindow).Assembly.GetName().Version}\nVisual C# authoring with ProjectPD",
+            Text = $"PDV Studio {StudioVersion}\nVisual C# authoring with ProjectPD",
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap
         });
         var close = DialogCommand(dialog, "dialog.cancel", "Close", dialog.Close);

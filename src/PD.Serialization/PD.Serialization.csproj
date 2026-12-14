@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="ProjectPDSdk" Value="$(PdSdkVersion)" />
     <EmbeddedResource Include="PageHistory.cs" LogicalName="PageHistory.cs" />
     <ProjectReference Include="../PD.Designer/PD.Designer.csproj" />
     <InternalsVisibleTo Include="PD.Tests" />

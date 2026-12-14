@@ -52,22 +52,32 @@ public sealed class M8RefreshTests
                     samples[name].Add(value);
                 }
                 window.RefreshSample = (name, ticks) => Record(name, ticks * 1000d / Stopwatch.Frequency);
+                int collections = 0;
+                double maxWithoutCollection = 0, maxWithCollection = 0;
                 for (int i = -5; i < 30; i++)
                 {
                     if (i == 0) { samples.Clear(); }
                     var edit = new DesignEdit.SetProperty(id, "text", new DesignLiteral<string>($"Value{i}"));
+                    int gen0 = GC.CollectionCount(0);
                     long bytes = GC.GetAllocatedBytesForCurrentThread();
                     long start = Stopwatch.GetTimestamp();
                     Assert.IsTrue(session.TryApply(edit, out string? error), error);
                     long middle = Stopwatch.GetTimestamp();
                     window.Refresh();
                     long end = Stopwatch.GetTimestamp();
+                    if (i >= 0)
+                    {
+                        double elapsed = Stopwatch.GetElapsedTime(start, middle).TotalMilliseconds;
+                        if (GC.CollectionCount(0) != gen0) { collections++; maxWithCollection = Math.Max(maxWithCollection, elapsed); }
+                        else { maxWithoutCollection = Math.Max(maxWithoutCollection, elapsed); }
+                    }
                     Record("bytes", GC.GetAllocatedBytesForCurrentThread() - bytes);
                     Record("edit", Stopwatch.GetElapsedTime(start, middle).TotalMilliseconds);
                     Record("shell", Stopwatch.GetElapsedTime(middle, end).TotalMilliseconds);
                 }
                 process.Refresh();
                 File.AppendAllText(report, $"{count} private={process.PrivateMemorySize64} managed={GC.GetTotalMemory(false)} handles={process.HandleCount}\n");
+                File.AppendAllText(report, $"collectionEdits={collections} maxWith={maxWithCollection:F4} maxWithout={maxWithoutCollection:F4}\n");
                 foreach (var (name, values) in samples)
                 {
                     values.Sort();

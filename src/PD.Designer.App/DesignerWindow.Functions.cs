@@ -485,6 +485,8 @@ internal sealed partial class DesignerWindow
         project.Library = candidate;
         project.LibraryDirty = candidate is not null;
         project.Manifest = project.Manifest with { SharedLibraryPath = path };
+        UpdateApplicationMap();
+        MarkActive(_session.Document.Id);
         _projectDirty = true;
         foreach (var (session, draft) in prepared) { session.InstallSharedLibrary(candidate, draft); }
         record?.Invoke();

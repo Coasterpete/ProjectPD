@@ -81,6 +81,7 @@ internal sealed partial class DesignerWindow
         string? name = await Prompt("Add a project form", "C# window class name", "DetailsWindow");
         if (string.IsNullOrWhiteSpace(name)) { return; }
         name = name.Trim();
+        if (!DesignValues.IsIdentifier(name)) { Report(DesignValues.IdentifierError(name)); return; }
         if (project.Documents.Values.Any(document => document.Window.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
         {
             Report("A form already uses this name.");
@@ -104,6 +105,7 @@ internal sealed partial class DesignerWindow
             tab.Surface.TrySetMode(DesignerMode.Design, out _);
             tab.Session.Dispose();
         }
+        if (_welcome != null) { _welcome.IsVisible = false; }
         _lastLibraryPath = project?.Manifest.SharedLibraryPath;
         _projectHistory.Clear();
         _projectTabs.Clear();
@@ -124,6 +126,7 @@ internal sealed partial class DesignerWindow
     private void RefreshForms()
     {
         _refreshing = true;
+        UpdateApplicationMap();
         _forms.IsVisible = _project is not null;
         _forms.ItemsSource = _project?.Manifest.Forms;
         _forms.DisplayMemberBinding = new Avalonia.Data.ReflectionBinding(nameof(DesignProjectForm.DisplayName));
@@ -156,6 +159,7 @@ internal sealed partial class DesignerWindow
         }
         _refreshing = true;
         _forms.SelectedItem = project.Manifest.Forms.First(member => member.FormId == id);
+        MarkActive(id);
         _refreshing = false;
     }
 

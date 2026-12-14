@@ -988,18 +988,20 @@ public sealed partial class CSharpFormGenerator(DesignControlRegistry registry)
     /// <summary>The MSBuild reference to ProjectPD's controls, for applications that use them.</summary>
     internal static void ProjectPDReference(SourceWriter props)
     {
-        props.Line("  <!-- This application uses ProjectPD controls or values. PDV Studio passes ProjectPDRoot when it builds; -->");
+        props.Line("  <!-- This application uses ProjectPD. Outside a checkout restore from the distributed SDK feed. -->");
         props.Line("  <!-- command-line builds find a ProjectPD checkout above the project, or take -p:ProjectPDRoot=path. -->");
         props.Line("  <PropertyGroup>");
         props.Line("    <ProjectPDRoot Condition=\"'$(ProjectPDRoot)' == ''\">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'ProjectPD.slnx'))</ProjectPDRoot>");
-        props.Line("    <RestoreConfigFile Condition=\"'$(RestoreConfigFile)' == '' and Exists('$(ProjectPDRoot)/NuGet.Config')\">$(ProjectPDRoot)/NuGet.Config</RestoreConfigFile>");
+        props.Line("    <RestoreConfigFile Condition=\"'$(RestoreConfigFile)' == '' and '$(ProjectPDRoot)' != '' and Exists('$(ProjectPDRoot)/NuGet.Config')\">$(ProjectPDRoot)/NuGet.Config</RestoreConfigFile>");
         props.Line("  </PropertyGroup>");
         props.Line("  <ItemGroup Condition=\"'$(ProjectPDRoot)' != '' and Exists('$(ProjectPDRoot)/src/PD.Controls/PD.Controls.csproj')\">");
         props.Line("    <ProjectReference Include=\"$(ProjectPDRoot)/src/PD.Controls/PD.Controls.csproj\" />");
         props.Line("  </ItemGroup>");
-        props.Line("  <Target Name=\"CheckProjectPDRoot\" BeforeTargets=\"PrepareForBuild\" Condition=\"'$(ProjectPDRoot)' == '' or !Exists('$(ProjectPDRoot)/src/PD.Controls/PD.Controls.csproj')\">");
-        props.Line("    <Error Code=\"PD1001\" Text=\"This application uses ProjectPD controls, but the ProjectPD source was not found. ProjectPDRoot='$(ProjectPDRoot)'. Build from PDV Studio or pass -p:ProjectPDRoot=&quot;C:\\path\\to\\ProjectPD&quot;.\" />");
-        props.Line("  </Target>");
+        var sdk = System.Reflection.CustomAttributeExtensions.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(
+            typeof(CSharpFormGenerator).Assembly).Single(a => a.Key == "ProjectPDSdk").Value;
+        props.Line("  <ItemGroup Condition=\"'$(ProjectPDRoot)' == '' or !Exists('$(ProjectPDRoot)/src/PD.Controls/PD.Controls.csproj')\">");
+        props.Line($"    <PackageReference Include=\"ProjectPD.Controls\" Version=\"[{sdk}]\" />");
+        props.Line("  </ItemGroup>");
     }
 
     internal sealed class SourceWriter

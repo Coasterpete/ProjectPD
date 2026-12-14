@@ -152,17 +152,27 @@ public sealed class FunctionPicker : UserControl
             };
         }
 
+        WrapPanel Group(string title)
+        {
+            _fields.Children.Add(new TextBlock { Text = title, FontWeight = Avalonia.Media.FontWeight.SemiBold });
+            var group = new WrapPanel { ItemSpacing = 8, LineSpacing = 4 };
+            _fields.Children.Add(group);
+            return group;
+        }
+        var numbers = Group("Domain and endpoints");
         var min = AddNumber("Domain minimum", definition.Domain.Minimum);
         var max = AddNumber("Domain maximum", definition.Domain.Maximum);
         bool transition = CategoryOf(definition.Kind) == FunctionPickerCategory.Transitions;
         var start = transition ? AddNumber("Start value", definition.Endpoints?.Start ?? 0) : null;
         var end = transition ? AddNumber("End value", definition.Endpoints?.End ?? 1) : null;
+        numbers = Group("Output");
         var scale = AddNumber("Amplitude scale", definition.Scale);
         var offset = AddNumber("Value offset", definition.Offset);
         var reverse = new CheckBox { Content = "Reverse argument", IsChecked = definition.Reverse };
         _fields.Children.Add(reverse);
         var parameters = Parameters(definition.Kind);
         bool coefficients = definition.Kind == FunctionKind.Polynomial;
+        if (!definition.Parameters.IsEmpty && !coefficients) { numbers = Group("Shape"); }
         var inputs = definition.Parameters.Select((value, index) => coefficients ? null : AddNumber(parameters[index], value)).ToArray();
         var polynomial = new TextBox { Text = string.Join(" ", definition.Parameters.Select(Format)) };
         if (coefficients) { _fields.Children.Add(Row("Coefficients, ascending powers", polynomial)); }
@@ -248,7 +258,9 @@ public sealed class FunctionPicker : UserControl
         TextBox AddNumber(string label, double value)
         {
             var box = new TextBox { Text = Format(value) };
-            _fields.Children.Add(Row(label, box));
+            box.MinWidth = 142;
+            Avalonia.Automation.AutomationProperties.SetName(box, label);
+            numbers.Children.Add(new StackPanel { Children = { new TextBlock { Text = label }, box } });
             return box;
         }
     }

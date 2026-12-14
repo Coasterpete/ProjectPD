@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UsedAvaloniaProducts></UsedAvaloniaProducts>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ProjectPD.Controls" Version="[0.10.0-preview.1]" />
+    <PackageReference Include="Avalonia.Win32" Version="[12.2.1]" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="[12.2.1]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.2.1]" />
+  </ItemGroup>
+</Project>

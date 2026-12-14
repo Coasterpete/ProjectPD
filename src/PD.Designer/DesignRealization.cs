@@ -283,7 +283,7 @@ internal sealed class DesignRealization : IDisposable
         }
 
         RealizationDiagnostics.Current?.Probe?.Invoke("validation");
-        var next = DesignModel.Read(candidate, registry, Model.Resources);
+        var next = DesignModel.Read(candidate, registry, Model.Resources, previous: Model);
         next.ValidateRelationships(candidate, registry);
         List<DesignElement> changed = [];
         if (!Same(current.Window.Content, candidate.Window.Content)) { return false; }

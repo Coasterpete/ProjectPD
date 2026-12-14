@@ -1,0 +1,40 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="PDV Studio" Manufacturer="ProjectPD" Version="$(var.InstallerVersion)"
+           UpgradeCode="4784781B-1886-4573-BBB0-0434E26F704C" Scope="perMachine" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of PDV Studio is installed."
+                  Schedule="afterInstallInitialize" />
+    <Upgrade Id="4784781B-1886-4573-BBB0-0434E26F704C">
+      <UpgradeVersion Minimum="$(var.InstallerVersion)" IncludeMinimum="yes" Maximum="$(var.InstallerVersion)"
+                      IncludeMaximum="yes" Property="PDVSAMEVERSION" OnlyDetect="yes" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT PDVSAMEVERSION"
+            Message="This PDV Studio version is already installed. Remove it before changing architectures." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Studio.ico" SourceFile="$(var.Payload)\Branding\PDVStudio.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Studio.ico" />
+    <Property Id="ARPCOMMENTS" Value="PDV Studio $(var.StudioVersion) for Windows" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Coasterpete/ProjectPD" />
+    <Property Id="INSTALLLEVEL" Value="1" />
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="PDV Studio" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+    <Feature Id="Studio" Title="PDV Studio" Description="Visual C# design environment and private .NET runtime."
+             ConfigurableDirectory="INSTALLFOLDER" AllowAbsent="no" Level="1">
+      <Files Include="$(var.Payload)\**" Directory="INSTALLFOLDER" />
+      <Component Id="StartMenuLink" Directory="ProgramMenuFolder" Guid="A815A12A-D5A0-49FA-9E93-59810F9B625D">
+        <Shortcut Id="StartLink" Name="PDV Studio" Target="[INSTALLFOLDER]PDV.Studio.exe" WorkingDirectory="INSTALLFOLDER" Icon="Studio.ico" />
+        <RegistryValue Root="HKCU" Key="Software\ProjectPD\StudioSetup" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+    <Feature Id="Desktop" Title="Desktop shortcut" Description="Add a PDV Studio shortcut to the desktop." Level="2">
+      <Component Id="DesktopLink" Directory="DesktopFolder" Guid="085F474A-47A5-447B-91DD-B9D8D4A29934">
+        <Shortcut Id="DesktopShortcut" Name="PDV Studio" Target="[INSTALLFOLDER]PDV.Studio.exe" WorkingDirectory="INSTALLFOLDER" Icon="Studio.ico" />
+        <RegistryValue Root="HKCU" Key="Software\ProjectPD\StudioSetup" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <WixVariable Id="WixUILicenseRtf" Value="Notices.rtf" />
+  </Package>
+</Wix>
